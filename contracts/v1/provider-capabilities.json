@@ -4020,9 +4020,9 @@
                 "tests/integration/paddle-flows.test.ts"
               ]
             },
-            "note": "Sandbox only; one fixed recurring item with quantity one and no trial. Real Paddle checkout and signed projection delivery observed.",
+            "note": "Sandbox fixed subscriptions only. A PostgreSQL worker test with a simulated Paddle cancellation verified recovery after a missed webhook.",
             "status": "conditional",
-            "verifiedOn": "2026-10-03"
+            "verifiedOn": "2026-12-15"
           }
         },
         "subscription.uncancel": {

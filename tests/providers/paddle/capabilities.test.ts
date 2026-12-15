@@ -46,7 +46,7 @@ describe("Paddle sandbox capability declaration", () => {
 			expect(verdict.outcome).toBe("available");
 			expect(entry.verification).toMatchObject({
 				status: "conditional",
-				verifiedOn: "2026-10-03",
+				verifiedOn: operation === "subscription.reconcile" ? "2026-12-15" : "2026-10-03",
 				evidence: { tests: ["tests/integration/paddle-flows.test.ts"] },
 			});
 			expect(entry.notes).toContain("Sandbox fixed subscription scope");

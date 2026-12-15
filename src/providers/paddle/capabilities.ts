@@ -315,8 +315,11 @@ const paddleDeclaration: ProviderCapabilityDeclaration = {
 					conditions: [],
 					verification: {
 						status: "conditional",
-						verifiedOn: "2026-10-03",
-						note: "Sandbox only; one fixed recurring item with quantity one and no trial. Real Paddle checkout and signed projection delivery observed.",
+						verifiedOn: operation === "subscription.reconcile" ? "2026-12-15" : "2026-10-03",
+						note:
+							operation === "subscription.reconcile"
+								? "Sandbox fixed subscriptions only. A PostgreSQL worker test with a simulated Paddle cancellation verified recovery after a missed webhook."
+								: "Sandbox only; one fixed recurring item with quantity one and no trial. Real Paddle checkout and signed projection delivery observed.",
 						evidence: {
 							tests: ["tests/integration/paddle-flows.test.ts"],
 							scenarios: [],
