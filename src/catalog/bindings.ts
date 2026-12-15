@@ -131,7 +131,10 @@ const googleBindingAdoptionSchema = z
 	.strict()
 	.superRefine(refineNativeBinding);
 
-export const bindingAdoptionSchema = z.discriminatedUnion("provider", [
+// `provider` is optional on the Stripe branch for compatibility with older adoption files, so the
+// branches are not mutually exclusive. A union says that honestly; a discriminated union would
+// become an OpenAPI `oneOf` whose branches overlap.
+export const bindingAdoptionSchema = z.union([
 	stripeBindingAdoptionSchema,
 	appleBindingAdoptionSchema,
 	googleBindingAdoptionSchema,

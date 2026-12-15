@@ -87,8 +87,11 @@ do not create project credentials or alter the stdio credential policy.
 4. Run `quotum migrate status` from the target image. Stop if integrity verification fails;
    follow the schema policy before proceeding. On a compatible or freshly recreated disposable
    database, run `quotum migrate`. The runner takes an advisory lock, applies pending files in
-   order, and runs each transactionally unless the file contains `CREATE INDEX CONCURRENTLY` or
-   opts out with `-- migrate: no-transaction`.
+   order, and runs each transactionally unless the file performs a concurrent index operation
+   or opts out with `-- migrate: no-transaction`. A non-transactional file must contain exactly
+   one concurrent index operation (`CREATE`, `DROP` or `REINDEX`). The runner validates every
+   file before applying any of them. Check for a partially built index after an interrupted
+   operation and repair or remove it before rerunning.
 5. Start the new version and confirm `/ready`.
 
 ## Rollback
@@ -573,8 +576,8 @@ a whole table.
 
 ### Subscription reconciliation retries
 
-The reconciliation worker reads an Apple, Google or Stripe subscription back from the provider when
-it was last reconciled more than `BILLING_PROVIDER_RECONCILIATION_STALE_AFTER_MS` ago or is about to
+The reconciliation worker reads an Apple, Google, Stripe or Paddle subscription back from the
+provider when it was last reconciled more than `BILLING_PROVIDER_RECONCILIATION_STALE_AFTER_MS` ago or is about to
 expire. That read is what repairs a subscription after a lost provider notification. A read that
 fails keeps its reason in `provider_reconciliation_error`, adds to
 `provider_reconciliation_attempts` and waits before the next one: one minute after the first
@@ -601,7 +604,8 @@ ORDER BY provider_reconciliation_attempts DESC;
 ```
 
 `POST /v1/admin/reconciliation/subscriptions/run` runs one pass without waiting for the poll; it
-claims only subscriptions that are due.
+claims only subscriptions that are due. It needs the project credential, `X-Billing-Operator-Key` and
+`X-Billing-Actor`.
 
 ### Recurring billing retries
 
@@ -612,11 +616,14 @@ The recurring billing worker applies due subscription changes and invoices close
 subscription change releases the promotion use it reserved and fails the catalog migration job
 waiting on it.
 
-The window is deliberately shorter than the 24 hours Stripe keeps idempotency keys. Inside it every
-retry repeats the keyed calls of the first attempt, so an invoice is created once. Stripe also
-replays the first result of a key, an error included, for that long: a retry cannot see a recovery
-on a call that already answered with a `5xx` or a card decline, and a failure that never reached
-Stripe (network, rate limit, missing connection or configuration) is the kind a retry fixes.
+Delays, downtime and operator retries can outlive Stripe's idempotency keys. The first claim
+records a database timestamp. Creation checkpoints the invoice ID under the worker's lease
+before adding lines, finalizing or paying. If that checkpoint fails, the worker stops. For
+the first twelve hours a job without an ID can repeat its original create key. From twelve
+hours on it must find one invoice by job metadata. Missing, ambiguous or incomplete search
+results stop collection. A retry retrieves a known invoice and verifies the customer, job,
+currency and any existing line. A matching paid invoice finishes locally. An open invoice
+with a previous payment attempt or partial payment needs reconciliation before collection.
 
 Find parked jobs with:
 
@@ -630,15 +637,26 @@ FROM usage_invoice_adjustments WHERE status = 'failed';
 ```
 
 Fix the cause, then put a job back with a fresh budget through the operator routes
-(`X-Billing-Operator-Key`): `POST /v1/admin/subscription-changes/:changeId/retry`,
+(`X-Billing-Operator-Key` and `X-Billing-Actor`): `POST /v1/admin/subscription-changes/:changeId/retry`,
 `/v1/admin/usage-invoice-periods/:periodId/retry` or
 `/v1/admin/usage-invoice-adjustments/:adjustmentId/retry`. Another project's job, or none, answers
 `404`; one that is not `failed` answers `409 RECURRING_JOB_NOT_FAILED`. A parked change that carried
 a promotion or a catalog migration, or whose subscription has a newer pending change, answers
-`409 SUBSCRIPTION_CHANGE_NOT_RETRYABLE`: request the change again. A retry more than about ten hours
-after parking runs after Stripe forgot the keys, so a usage invoice that had been created is created
-again; void the earlier invoice, whose metadata names `usageInvoicePeriodId`. Jobs parked by an
-earlier release after eight attempts can be requeued the same way.
+`409 SUBSCRIPTION_CHANGE_NOT_RETRYABLE`: request the change again. A parked usage invoice without a
+confirmed `external_invoice_id` is refused with `409 PERSISTENCE_CONFLICT` once its idempotency
+window has expired (24 hours). Resetting attempts does not renew that window. Compare the
+job and customer metadata, period, amount, currency and payment state in the original Stripe
+account. If the ID is missing or the evidence conflicts, keep the job parked for manual
+reconciliation. Do not create a replacement invoice or reset the attempt timestamp. A confirmed
+invoice ID allows recovery at any age subject to the same identity and payment checks.
+
+### Automatic top-up cooldowns
+
+Scheduling and claiming use database time. A new safety interval resets its purchase and spend
+counters while an unexpired cooldown remains in force. Only the job that established it can
+start its initial charge or reclaim a stale processing lease during that cooldown. Other charges
+and pending retries wait until the deadline without spending attempts. Reconciliation and local
+credit of an existing payment can proceed during the wait.
 
 ### Default-plan passes
 

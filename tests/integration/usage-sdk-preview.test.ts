@@ -250,8 +250,11 @@ localDescribe("public usage SDK contract", () => {
 		);
 		const first = await context.repository.usageApi.consume(project, input);
 		for (const attempt of attempts) {
-			if (attempt.status === "fulfilled") expect(attempt.value).toEqual(first);
-			else expect(attempt.reason).toMatchObject({ code: "OPERATION_IN_PROGRESS" });
+			expect(attempt.status === "fulfilled" ? attempt.value : attempt.reason).toEqual(
+				attempt.status === "fulfilled"
+					? first
+					: expect.objectContaining({ code: "OPERATION_IN_PROGRESS" }),
+			);
 		}
 		const [row] =
 			await context.sql`SELECT count(*)::int AS events FROM usage_events WHERE project_id = ${project.projectInstanceId}`;

@@ -9,6 +9,8 @@ export interface FakeStripeIdempotency {
 	 * failure would have thrown, so an injected failure is a request Stripe never executed.
 	 */
 	claim(idempotencyKey: string | undefined, request: string, params?: unknown): void;
+	/** Forgets every key, as Stripe does once its 24 hour retention has passed. */
+	expireAll(): void;
 }
 
 /** Stripe's idempotency keys, per account: one request per key, whatever the endpoint. */
@@ -24,6 +26,9 @@ export function createFakeStripeIdempotency(): FakeStripeIdempotency {
 				return;
 			}
 			if (first !== fingerprint) throw stripeIdempotencyError(idempotencyKey);
+		},
+		expireAll() {
+			requests.clear();
 		},
 	};
 }

@@ -13,6 +13,7 @@ import type {
 } from "../src/admin/types";
 import { createApp as createBillingApp } from "../src/app";
 import type { AppDependencies } from "../src/app/types";
+import { sha256Hex } from "../src/billing/decimal";
 import { EntitlementService } from "../src/billing/entitlements";
 import { BillingError, InternalBillingError } from "../src/billing/errors";
 import { type BillingLogger, createPinoBillingLogger } from "../src/observability/logger";
@@ -792,6 +793,7 @@ describe("billing app", () => {
 			testRequest(app, "/v1/catalog", {
 				headers: {
 					"x-billing-project-key": `unknown-${suffix}`,
+					"x-billing-credential-access": "full",
 					"cf-connecting-ip": ip,
 				},
 			});
@@ -963,7 +965,10 @@ describe("billing app", () => {
 			}),
 		});
 
-		const gatewayHeaders = { "x-billing-project-key": "acme" };
+		const gatewayHeaders = {
+			"x-billing-project-key": "acme",
+			"x-billing-credential-access": "full",
+		};
 		const entitlement = await testRequest(app, "/v1/billing-accounts/user_1/entitlements", {
 			headers: gatewayHeaders,
 		});
@@ -992,7 +997,11 @@ describe("billing app", () => {
 		);
 		const replay = await testRequest(app, `/v1/admin/store-events/${validStoreEventId}/replay`, {
 			method: "POST",
-			headers: { ...gatewayHeaders, "x-billing-operator-key": "operator-secret-key" },
+			headers: {
+				...gatewayHeaders,
+				"x-billing-operator-key": "operator-secret-key",
+				"x-billing-actor": "gateway-test",
+			},
 		});
 
 		expect(entitlement.status).toBe(200);
@@ -1077,7 +1086,7 @@ describe("billing app", () => {
 		});
 
 		const gateway = await testRequest(app, "/v1/billing-accounts/user_1/entitlements", {
-			headers: { "x-billing-project-key": "acme" },
+			headers: { "x-billing-project-key": "acme", "x-billing-credential-access": "full" },
 		});
 		const webhook = await testRequest(app, "/v1/projects/acme/webhooks/apple", {
 			method: "POST",
@@ -1200,6 +1209,7 @@ describe("billing app", () => {
 			headers: {
 				authorization: "Bearer secret",
 				"x-billing-operator-key": "operator-secret-key",
+				"x-billing-actor": "operator-test",
 			},
 		});
 
@@ -1207,7 +1217,11 @@ describe("billing app", () => {
 		expect(calls).toEqual([{ projectKey: "acme", eventId: validStoreEventId }]);
 		expect(infos).toContainEqual({
 			message: "Billing admin store event replay requested",
-			context: { projectKey: "acme", eventId: validStoreEventId },
+			context: {
+				actorDigest: sha256Hex("operator-test"),
+				projectKey: "acme",
+				eventId: validStoreEventId,
+			},
 		});
 		expect(await response.json()).toEqual({
 			success: true,
@@ -1239,6 +1253,7 @@ describe("billing app", () => {
 			headers: {
 				authorization: "Bearer secret",
 				"x-billing-operator-key": "operator-secret-key",
+				"x-billing-actor": "operator-test",
 			},
 		});
 
@@ -1294,6 +1309,7 @@ describe("billing app", () => {
 			headers: {
 				authorization: "Bearer secret",
 				"x-billing-operator-key": "operator-secret-key",
+				"x-billing-actor": "operator-test",
 			},
 		});
 
@@ -1301,7 +1317,7 @@ describe("billing app", () => {
 		expect(calls).toBe(1);
 		expect(infos).toContainEqual({
 			message: "Billing admin subscription reconciliation requested",
-			context: { projectKey: "acme" },
+			context: { actorDigest: sha256Hex("operator-test"), projectKey: "acme" },
 		});
 		expect(await response.json()).toEqual({
 			success: true,
@@ -1341,6 +1357,7 @@ describe("billing app", () => {
 				headers: {
 					authorization: "Bearer secret",
 					"x-billing-operator-key": "operator-secret-key",
+					"x-billing-actor": "operator-test",
 				},
 			},
 		);
@@ -1379,6 +1396,7 @@ describe("billing app", () => {
 		const headers = {
 			authorization: "Bearer secret",
 			"x-billing-operator-key": "operator-secret-key",
+			"x-billing-actor": "operator-test",
 		};
 
 		for (const [path, jobKind, jobId] of [
@@ -1423,6 +1441,66 @@ describe("billing app", () => {
 		expect(calls).toHaveLength(3);
 	});
 
+	it("requires X-Billing-Actor on operator recovery mutations before calling a handler", async () => {
+		const calls: string[] = [];
+		const app = createApp({
+			env,
+			adminOperations: new BillingAdminOperations({
+				replayWorker: {
+					runOne() {
+						calls.push("replay");
+						throw new Error("Unexpected replay run");
+					},
+				},
+				reconciliationWorker: {
+					runOnce() {
+						calls.push("reconcile");
+						throw new Error("Unexpected reconciliation run");
+					},
+				},
+				projectionRepository: {
+					retryProjectionSyncJob() {
+						calls.push("projection");
+						throw new Error("Unexpected projection retry");
+					},
+				},
+				recurringJobRepository: {
+					retryRecurringJob() {
+						calls.push("recurring");
+						throw new Error("Unexpected recurring retry");
+					},
+				},
+			}),
+		});
+
+		for (const path of [
+			`/v1/admin/store-events/${validStoreEventId}/replay`,
+			"/v1/admin/reconciliation/subscriptions/run",
+			`/v1/admin/projection-jobs/${validProjectionJobId}/retry`,
+			`/v1/admin/subscription-changes/${validProjectionJobId}/retry`,
+			`/v1/admin/usage-invoice-periods/${validProjectionJobId}/retry`,
+			"/v1/admin/usage-invoice-adjustments/12/retry",
+		]) {
+			for (const actor of [undefined, "", "   ", "x".repeat(201)]) {
+				const headers: Record<string, string> = {
+					authorization: "Bearer secret",
+					"x-billing-operator-key": "operator-secret-key",
+				};
+				if (actor !== undefined) headers["x-billing-actor"] = actor;
+				const response = await testRequest(app, path, { method: "POST", headers });
+				expect(response.status, `${path} actor=${JSON.stringify(actor)}`).toBe(400);
+				expect(await response.json()).toMatchObject({
+					success: false,
+					error: {
+						code: "INVALID_REQUEST",
+						message: "X-Billing-Actor header must contain between 1 and 200 characters",
+					},
+				});
+			}
+		}
+		expect(calls).toEqual([]);
+	});
+
 	it("returns not-configured errors for admin routes without injected operations", async () => {
 		const app = createApp({ env });
 
@@ -1439,6 +1517,7 @@ describe("billing app", () => {
 				headers: {
 					authorization: "Bearer secret",
 					"x-billing-operator-key": "operator-secret-key",
+					"x-billing-actor": "operator-test",
 				},
 			});
 

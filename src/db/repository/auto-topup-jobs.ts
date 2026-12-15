@@ -34,6 +34,13 @@ interface ClaimedJobRow {
 	amount_minor: string | number | bigint | null;
 	currency: string | null;
 	attempts: number;
+	job_status:
+		| "pending"
+		| "processing"
+		| "succeeded"
+		| "failed"
+		| "provider_action_required"
+		| "requires_review";
 	external_invoice_id: string | null;
 	provider_result: AutoTopupChargeSucceeded | null;
 	completion_attempts: number;
@@ -50,6 +57,8 @@ interface ClaimedJobRow {
 	purchases_in_interval: number;
 	spend_minor_in_interval: string | number | bigint;
 	consecutive_failures: number;
+	cooldown_until: Date | string | null;
+	cooldown_job_id: string | null;
 }
 
 interface LockedJobRow extends ClaimedJobRow {
@@ -68,7 +77,6 @@ interface LockedJobRow extends ClaimedJobRow {
 	external_invoice_id: string | null;
 	external_payment_id: string | null;
 	charged_amount_minor: string | number | bigint | null;
-	cooldown_until: Date | string | null;
 }
 
 export class AutoTopupJobRepository extends RepositoryModule {
@@ -411,12 +419,12 @@ async function lockClaimedJob(
 		SELECT job.id, job.project_id, project.key AS project_key, job.provider,
 			job.provider_account_id, job.policy_id, job.customer_id,
 			customer.billing_account_id, provider_customer.external_customer_id,
-			job.store_product_id, store.external_price_id, job.amount_minor, job.currency, job.attempts, job.external_invoice_id, job.provider_result, job.completion_attempts, job.phase,
+			job.store_product_id, store.external_price_id, job.amount_minor, job.currency, job.attempts, job.status AS job_status, job.external_invoice_id, job.provider_result, job.completion_attempts, job.phase,
 			job.budget_reserved_at, job.budget_interval_started_at, policy.active AS policy_active,
 			policy.limit_interval_seconds, policy.max_purchases_per_interval, policy.max_spend_minor,
 			policy.max_consecutive_failures, state.status AS state_status,
 			state.interval_started_at, state.purchases_in_interval, state.spend_minor_in_interval,
-			state.consecutive_failures
+			state.consecutive_failures, state.cooldown_until, state.cooldown_job_id
 		FROM auto_topup_jobs job
 		JOIN projects project ON project.id = job.project_id
 		JOIN customers customer ON customer.project_id = job.project_id AND customer.id = job.customer_id
@@ -456,6 +464,31 @@ async function prepareClaimedJob(
 	const amount = safeMinor(row.amount_minor, "scheduled auto top-up amount");
 	if (amount <= 0 || row.currency === null) {
 		await suspendUnclaimableJob(executor, row, "Auto top-up price is unavailable", now);
+		return null;
+	}
+	// The initial charge and its stale lease reclaim own the scheduling cooldown. Pending
+	// retries wait for it. Reconciling or crediting an existing payment must always proceed.
+	const ownsCooldown =
+		row.cooldown_job_id === row.id && (row.attempts === 0 || row.job_status === "processing");
+	if (
+		!recovering &&
+		!ownsCooldown &&
+		row.cooldown_until !== null &&
+		new Date(row.cooldown_until).getTime() > now.getTime()
+	) {
+		await executeOne(
+			executor,
+			drizzleSql`
+			UPDATE auto_topup_jobs
+			SET status = 'pending', locked_by = NULL, locked_at = NULL,
+				next_attempt_at = GREATEST(next_attempt_at, state.cooldown_until),
+				updated_at = ${now.toISOString()}::timestamptz
+			FROM auto_topup_states state
+			WHERE auto_topup_jobs.project_id = ${row.project_id} AND auto_topup_jobs.id = ${row.id}
+				AND state.project_id = auto_topup_jobs.project_id AND state.policy_id = auto_topup_jobs.policy_id
+			RETURNING auto_topup_jobs.id
+		`,
+		);
 		return null;
 	}
 	const reservationIsCurrent = sameInstant(
@@ -545,7 +578,7 @@ async function lockJobForCompletion(
 			policy.limit_interval_seconds, policy.max_purchases_per_interval, policy.max_spend_minor,
 			policy.max_consecutive_failures, state.status AS state_status,
 			state.interval_started_at, state.purchases_in_interval, state.spend_minor_in_interval,
-			state.consecutive_failures, state.cooldown_until
+			state.consecutive_failures, state.cooldown_until, state.cooldown_job_id
 		FROM auto_topup_jobs job
 		JOIN projects project ON project.id = job.project_id
 		JOIN customers customer ON customer.project_id = job.project_id AND customer.id = job.customer_id
@@ -576,9 +609,14 @@ async function normalizeInterval(
 		| "limit_interval_seconds"
 		| "purchases_in_interval"
 		| "spend_minor_in_interval"
+		| "cooldown_until"
 	>,
 	now: Date,
-): Promise<{ intervalStartedAt: Date; purchases: number; spend: number }> {
+): Promise<{
+	intervalStartedAt: Date;
+	purchases: number;
+	spend: number;
+}> {
 	let intervalStartedAt = new Date(row.interval_started_at);
 	let purchases = row.purchases_in_interval;
 	let spend = safeMinor(row.spend_minor_in_interval, "auto top-up interval spend");
@@ -593,10 +631,10 @@ async function normalizeInterval(
 			executor,
 			drizzleSql`
 			UPDATE auto_topup_states
-			SET interval_started_at = ${now.toISOString()}, purchases_in_interval = 0,
+			SET interval_started_at = ${now.toISOString()}::timestamptz, purchases_in_interval = 0,
 				spend_minor_in_interval = 0,
-				status = CASE WHEN cooldown_until > now() THEN 'cooldown' ELSE 'ready' END,
-				circuit_opened_at = NULL, updated_at = now()
+				status = CASE WHEN cooldown_until > ${now.toISOString()}::timestamptz THEN 'cooldown' ELSE 'ready' END,
+				circuit_opened_at = NULL, updated_at = ${now.toISOString()}::timestamptz
 			WHERE project_id = ${row.project_id} AND policy_id = ${String(row.policy_id)}::bigint
 			RETURNING policy_id
 		`,

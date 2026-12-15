@@ -1,8 +1,22 @@
 {
 	"total": 95.34,
+	"src/admin/": 97.3,
+	"src/app/": 99.02,
 	"src/billing/": 94.95,
+	"src/catalog/": 98.84,
+	"src/composition/": 91.01,
+	"src/db/": 95.41,
 	"src/db/repository/": 93.94,
-	"src/providers/": 94.72,
+	"src/events/": 98.37,
+	"src/http/": 99.5,
+	"src/mcp/": 94.79,
+	"src/observability/": 95.73,
+	"src/operations/": 99.5,
 	"src/platform/": 97.06,
-	"src/http/": 99.5
+	"src/projections/": 98.62,
+	"src/projects/": 85.09,
+	"src/providers/": 97.9,
+	"src/sdk/": 95.87,
+	"src/shared/": 98.37,
+	"src/workers/": 99.05
 }

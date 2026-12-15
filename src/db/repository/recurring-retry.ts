@@ -3,8 +3,8 @@ import { sql as drizzleSql } from "drizzle-orm";
 /**
  * Subscription changes and usage invoices (periods and late adjustments) are retried with growing
  * delays and parked as `failed` after this many attempts. The delays sum to about 14 hours, which
- * stays inside the 24 hours Stripe keeps idempotency keys: a retry inside that window repeats the
- * keyed calls of the first attempt instead of creating a second invoice.
+ * is only a schedule. Invoice recovery separately bounds key reuse with a durable timestamp,
+ * since either outages or operator retries may take a job past Stripe's retention window.
  */
 export const RECURRING_JOB_MAX_ATTEMPTS = 20;
 

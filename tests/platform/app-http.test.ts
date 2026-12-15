@@ -101,6 +101,26 @@ describe("merchant request bodies", () => {
 		});
 	});
 
+	it("refuses a body nested deeper than the limit before it reaches a handler", async () => {
+		const app = merchantApp();
+		for (const depth of [100, 30_000]) {
+			const response = await app.handle(
+				mutation("/api/platform/signup-intent", {
+					headers: { "content-type": "application/json" },
+					body: `{"nested":${"[".repeat(depth)}0${"]".repeat(depth)}}`,
+				}),
+			);
+			expect(response.status, String(depth)).toBe(400);
+			expect(await response.json()).toMatchObject({
+				success: false,
+				error: {
+					code: "INVALID_REQUEST",
+					message: "Request body must not nest more than 64 levels.",
+				},
+			});
+		}
+	});
+
 	it("does not require a body on operations that never read one", async () => {
 		const app = merchantApp();
 		for (const path of [

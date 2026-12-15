@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { artifactJson, syncGeneratedFile } from "../../scripts/openapi";
@@ -32,8 +32,9 @@ describe("syncGeneratedFile", () => {
 		await syncGeneratedFile(path, "one\n", { check: false, stale });
 		expect(readFileSync(path, "utf8")).toBe("one\n");
 
+		const untouched = new Date("2026-01-01T00:00:00.000Z");
+		utimesSync(path, untouched, untouched);
 		const written = statSync(path).mtimeMs;
-		await Bun.sleep(5);
 		await syncGeneratedFile(path, "one\n", { check: false, stale });
 		expect(statSync(path).mtimeMs).toBe(written);
 

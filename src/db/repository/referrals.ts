@@ -1030,7 +1030,6 @@ async function settleReward(
 		type: "referral.reward_issued",
 		sourceKey: `referral_reward:${reward.rewardId}:${outcome.status}`,
 		customerId: reward.customerId,
-		occurredAt: new Date(),
 		data: {
 			reward: {
 				id: reward.rewardId,

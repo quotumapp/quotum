@@ -275,11 +275,10 @@ export class StoreEventReplayWorker {
 			return "retryable";
 		}
 
-		await this.repository.markStoreEventReplayJobSucceeded(
-			event.project_id,
-			event.id,
-			this.workerId,
-		);
+		if (!(await this.markSucceededSafely(event))) {
+			this.recordEventResult(event, "failed", undefined);
+			return "failed";
+		}
 		this.recordEventResult(event, result.status, undefined);
 		return result.status;
 	}
@@ -383,6 +382,25 @@ export class StoreEventReplayWorker {
 				provider: event.provider,
 				workerId: this.workerId,
 				result: "deferred",
+			});
+			return false;
+		}
+	}
+
+	private async markSucceededSafely(event: StoreEventReplayJobRow): Promise<boolean> {
+		try {
+			await this.repository.markStoreEventReplayJobSucceeded(
+				event.project_id,
+				event.id,
+				this.workerId,
+			);
+			return true;
+		} catch (markerError) {
+			safelyLogError(this.logger, "Store event replay success marker failed", markerError, {
+				eventId: event.id,
+				provider: event.provider,
+				workerId: this.workerId,
+				result: "failed",
 			});
 			return false;
 		}

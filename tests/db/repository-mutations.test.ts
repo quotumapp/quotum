@@ -40,7 +40,7 @@ describe("BillingRepository mutations", () => {
 		);
 
 		database.assertConsumed();
-		expect(database.queries).toHaveLength(13);
+		expect(database.queries).toHaveLength(14); // includes the database clock read for generatedAt
 		const queries = database.queries.join("\n");
 		expect(queries).toContain("purchases.status = 'completed' AND EXCLUDED.status <> 'completed'");
 		expect(queries).toMatch(/EXCLUDED\.status = 'completed'\s+AND purchases\.status = 'completed'/);

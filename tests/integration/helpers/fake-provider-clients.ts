@@ -297,12 +297,15 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 			id: string;
 			metadata: unknown;
 			lines: Stripe.InvoiceAddLinesParams.Line[];
+			customer: string | null;
 			total: number;
 			status: "draft" | "open" | "paid" | "void";
 			currency: string;
 			paymentIntentId: string;
 		}
 	>();
+	const invoicesByIdempotencyKey = new Map<string, string>();
+	const invoiceLineKeys = new Set<string>();
 	let checkoutSessionFailuresRemaining = options.createCheckoutSessionFailures ?? 0;
 	const deletedCustomers = new Set<string>();
 	const idempotency = createFakeStripeIdempotency();
@@ -357,6 +360,15 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 		/** The next create stores the subscription, then throws, as a response that never arrived. */
 		loseNextSubscriptionCreate() {
 			loseNextSubscriptionCreate = true;
+		},
+		/** Forgets every idempotency key and replay, simulating Stripe's 24 hour expiry. */
+		expireIdempotencyKeys() {
+			idempotency.expireAll();
+			promotions.expireIdempotencyKeys();
+			subscriptionsByIdempotencyKey.clear();
+			invoicesByIdempotencyKey.clear();
+			invoiceLineKeys.clear();
+			refundsByIdempotencyKey.clear();
 		},
 		defaultPaymentMethodWrites,
 		invoiceCreateParams,
@@ -681,24 +693,54 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 				if (!invoice) throw new Error("Unknown fake invoice");
 				return {
 					...stripeInvoiceReceipt(invoice),
+					customer: invoice.customer,
+					attempted: invoice.status === "paid",
 					metadata: invoice.metadata,
-					lines: { data: invoice.lines, has_more: false },
+					lines: {
+						data: invoice.lines.map((line) => ({
+							...line,
+							amount: line.amount ?? line.price_data?.unit_amount,
+							currency: invoice.currency,
+						})),
+						has_more: false,
+					},
 				};
+			},
+			async findInvoicesByMetadata(metadata: Record<string, string>) {
+				const entries = Object.entries(metadata);
+				return [...invoices.values()]
+					.filter((invoice) => {
+						if (typeof invoice.metadata !== "object" || invoice.metadata === null) return false;
+						const saved = invoice.metadata as Record<string, unknown>;
+						return entries.every(([key, value]) => saved[key] === value);
+					})
+					.map((invoice) => ({
+						...stripeInvoiceReceipt(invoice),
+						metadata: invoice.metadata,
+						lines: { data: invoice.lines, has_more: false },
+					}));
 			},
 			async createInvoice(params: Stripe.InvoiceCreateParams, idempotencyKey: string) {
 				calls.push(`createInvoice:${idempotencyKey}`);
 				idempotency.claim(idempotencyKey, "POST /v1/invoices", params);
 				invoiceCreateParams.push(params);
-				const id = `in_integration_${idempotencyKey}`;
+				const replayId = invoicesByIdempotencyKey.get(idempotencyKey);
+				if (replayId !== undefined) return { id: replayId };
+				const baseId = `in_integration_${idempotencyKey}`;
+				let id = baseId;
+				let suffix = 1;
+				while (invoices.has(id)) id = `${baseId}_${++suffix}`;
 				invoices.set(id, {
+					customer: params.customer ?? null,
 					metadata: params.metadata,
 					lines: [],
 					id,
 					total: 0,
 					status: "draft",
 					currency: params.currency ?? "usd",
-					paymentIntentId: `pi_integration_${idempotencyKey}`,
+					paymentIntentId: `pi_integration_${id}`,
 				});
+				invoicesByIdempotencyKey.set(idempotencyKey, id);
 				return { id };
 			},
 			async addInvoiceLines(
@@ -710,8 +752,10 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 				idempotency.claim(idempotencyKey, `POST /v1/invoices/${invoiceId}/add_lines`, params);
 				const invoice = invoices.get(invoiceId);
 				if (invoice === undefined) throw new Error(`Unknown fake Stripe invoice: ${invoiceId}`);
+				if (invoiceLineKeys.has(idempotencyKey)) return stripeInvoiceReceipt(invoice);
 				invoice.total = seededStripeEchoCreditsAmount;
 				invoice.lines.push(...params.lines);
+				invoiceLineKeys.add(idempotencyKey);
 				return stripeInvoiceReceipt(invoice);
 			},
 			async finalizeInvoice(invoiceId: string, idempotencyKey: string) {

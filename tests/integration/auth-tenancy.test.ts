@@ -198,8 +198,7 @@ localDescribe("billing auth and tenancy integration", () => {
 
 				expect(privateResponse.status).toBe(401);
 				expect(webhookResponse.status).toBe(lifecycleStatus === "inactive" ? 403 : 200);
-				if (lifecycleStatus === "inactive") expect(apple.calls.length).toBe(callsBeforeWebhook);
-				else expect(apple.calls.length).toBeGreaterThan(callsBeforeWebhook);
+				expect(apple.calls.length === callsBeforeWebhook).toBe(lifecycleStatus === "inactive");
 			}
 		} finally {
 			await context.sql`UPDATE projects SET lifecycle_status = 'active' WHERE key = 'globex'`;
@@ -268,7 +267,7 @@ localDescribe("billing auth and tenancy integration", () => {
 
 		const missing = await testRequest(app, "/v1/billing-accounts/gateway_user/entitlements");
 		const allowed = await testRequest(app, "/v1/billing-accounts/gateway_user/entitlements", {
-			headers: { "x-billing-project-key": "acme" },
+			headers: { "x-billing-project-key": "acme", "x-billing-credential-access": "full" },
 		});
 
 		expect(missing.status).toBe(401);
@@ -295,11 +294,14 @@ localDescribe("billing auth and tenancy integration", () => {
 			repository: context.repository,
 		});
 		const unknown = await testRequest(app, "/v1/billing-accounts/gateway_user/entitlements", {
-			headers: { "x-billing-project-key": "does-not-exist" },
+			headers: { "x-billing-project-key": "does-not-exist", "x-billing-credential-access": "full" },
 		});
 		expect(unknown.status).toBe(404);
 		const internal = await testRequest(app, "/v1/billing-accounts/gateway_user/entitlements", {
-			headers: { "x-billing-project-key": "billing-internal" },
+			headers: {
+				"x-billing-project-key": "billing-internal",
+				"x-billing-credential-access": "full",
+			},
 		});
 		expect(internal.status).toBe(404);
 	});
@@ -310,13 +312,14 @@ localDescribe("billing auth and tenancy integration", () => {
 			repository: context.repository,
 		});
 		const ignored = await testRequest(app, "/v1/billing-accounts/gateway_user/entitlements", {
-			headers: { "x-billing-project-key": "acme" },
+			headers: { "x-billing-project-key": "acme", "x-billing-credential-access": "full" },
 		});
 		expect(ignored.status).toBe(401);
 		const mismatched = await testRequest(app, "/v1/billing-accounts/gateway_user/entitlements", {
 			headers: {
 				...authHeaders("acme"),
 				"x-billing-project-key": "globex",
+				"x-billing-credential-access": "full",
 			},
 		});
 		expect(mismatched.status).toBe(200);

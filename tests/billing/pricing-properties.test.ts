@@ -19,6 +19,7 @@ import {
 	type RateDecision,
 } from "../../src/db/repository/metering-persistence";
 import { FakeDatabase } from "../db/repository-fixture";
+import { PROPERTY_SEED } from "../helpers/property";
 
 const NUM_RUNS = Number(process.env.FC_NUM_RUNS ?? 300);
 
@@ -99,7 +100,7 @@ describe("rate-card conversion properties", () => {
 					expect((wallet - 1n) * denominator).toBeLessThan(exact === 0n ? 1n : exact);
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -116,7 +117,7 @@ describe("rate-card conversion properties", () => {
 					expect(charge(card, units, meterScale, walletScale)).toBeGreaterThan(0n);
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -137,7 +138,7 @@ describe("rate-card conversion properties", () => {
 					expect(split).toBeGreaterThanOrEqual(charge(card, whole, meterScale, walletScale));
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -156,7 +157,7 @@ describe("rate-card conversion properties", () => {
 					expect(charge(card, actual, meterScale, walletScale)).toBeLessThanOrEqual(quote);
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -183,7 +184,7 @@ describe("rate-card conversion properties", () => {
 					).toBe(calculateRateCardQuantity({ ...common, pricingModel: "flat" }));
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -259,7 +260,7 @@ describe("overage charge properties", () => {
 					);
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -290,7 +291,7 @@ describe("overage charge properties", () => {
 					expect(overage(usage + extra)).toBeGreaterThanOrEqual(overage(usage));
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -370,7 +371,7 @@ describe("overage charge properties", () => {
 					}
 				},
 			),
-			{ numRuns: 150 },
+			{ seed: PROPERTY_SEED, numRuns: 150 },
 		);
 	});
 });
@@ -400,7 +401,7 @@ describe("fixed discount allocation", () => {
 					});
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 });

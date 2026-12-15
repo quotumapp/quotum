@@ -83,6 +83,10 @@ CREATE TABLE platform_auth_two_factors (
 	-- An authenticator being set up or replaced waits here until it produces a valid code, so the
 	-- active secret keeps working in the meantime.
 	pending_secret text,
+	-- Until when the pending authenticator may still be confirmed; null when none is pending.
+	pending_secret_expires_at timestamptz,
+	-- The bootstrap or merchant session that proved it could start this enrolment.
+	pending_session_id text,
 	-- The newest TOTP step accepted. A code is valid once: only a later step is accepted after it.
 	last_used_step bigint,
 	enrolled_at timestamptz,

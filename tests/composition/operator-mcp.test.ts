@@ -449,8 +449,12 @@ describe("local operator MCP", () => {
 		await writeFile(join(outside, "secrets.json"), '{"key":"secret-value"}');
 		await symlink(join(outside, "secrets.json"), join(directory, "linked.json"));
 		await writeFile(join(directory, "invalid.json"), "private-content-not-json");
-		await expect(operatorFile(directory, "../escape", true)).rejects.toThrow();
-		await expect(operatorFile(directory, "linked.json", true)).rejects.toThrow();
+		await expect(operatorFile(directory, "../escape", true)).rejects.toThrow(
+			"Use a filename in the configured setup directory, without path separators.",
+		);
+		await expect(operatorFile(directory, "linked.json", true)).rejects.toThrow(
+			"The secrets file must be a regular JSON file of at most 64 KB.",
+		);
 		const { client, commands } = await connect({ directory });
 		const result = await client.callTool({
 			name: "draft_connection",

@@ -31,12 +31,11 @@ describe("organization MCP tools", () => {
 		const { tools } = await connection.client.listTools();
 		for (const tool of tools) {
 			const required = tool.inputSchema.required ?? [];
-			if (["list_projects", "find_api_operations", "get_api_operation"].includes(tool.name)) {
-				expect(required).not.toContain("projectKey");
-			} else {
-				expect(required).toContain("projectKey");
-				expect(required).toContain("environment");
-			}
+			const unscoped = ["list_projects", "find_api_operations", "get_api_operation"].includes(
+				tool.name,
+			);
+			expect(required.includes("projectKey"), tool.name).toBe(!unscoped);
+			expect(required.includes("environment"), tool.name).toBe(!unscoped);
 		}
 		expect((await connection.client.callTool({ name: "get_catalog", arguments: {} })).isError).toBe(
 			true,

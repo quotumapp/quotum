@@ -58,9 +58,10 @@ export async function getEntitlementSnapshot(
 		customer === null ? Promise.resolve([]) : readEntitlementRows(executor, projectId, customer.id),
 		readPendingDefaultEntitlements(executor, projectId, customer?.id ?? null),
 	]);
+	const generatedAt = (await readAccountingClock(executor)).toISOString();
 	return {
 		billingAccountId,
-		generatedAt: new Date().toISOString(),
+		generatedAt,
 		entitlements: withPendingEntitlements(stored, pending),
 	};
 }
@@ -354,7 +355,11 @@ export async function recomputeCustomerEntitlements(
 	`,
 	);
 	if (customer === null) {
-		return { billingAccountId, generatedAt: new Date().toISOString(), entitlements: [] };
+		return {
+			billingAccountId,
+			generatedAt: (await readAccountingClock(executor)).toISOString(),
+			entitlements: [],
+		};
 	}
 	// Every place a base plan starts or ends recomputes here, so the default plan follows it:
 	// an account that loses its last base plan falls back to it without a caller action.

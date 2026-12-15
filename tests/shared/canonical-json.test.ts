@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import fc from "fast-check";
 import { canonicalJson } from "../../src/shared/canonical-json";
+import { PROPERTY_SEED } from "../helpers/property";
 
 describe("canonicalJson", () => {
 	it("is invariant to object key insertion order", () => {
@@ -20,6 +21,12 @@ describe("canonicalJson", () => {
 		expect(canonicalJson({ Z: null, _u: 1, b: 1 })).toBe('{"Z":null,"_u":1,"b":1}');
 	});
 
+	it("canonicalizes deeply nested values without exhausting the call stack", () => {
+		let value: unknown = 0;
+		for (let depth = 0; depth < 50_000; depth += 1) value = [value];
+		expect(canonicalJson(value)).toBe(`${"[".repeat(50_000)}0${"]".repeat(50_000)}`);
+	});
+
 	it("does not change JSON-equivalent dictionaries when keys are reversed", () => {
 		fc.assert(
 			fc.property(fc.dictionary(fc.string(), fc.jsonValue()), (value) => {
@@ -27,6 +34,7 @@ describe("canonicalJson", () => {
 				expect(canonicalJson(reversed)).toBe(canonicalJson(value));
 				expect(JSON.parse(canonicalJson(value))).toEqual(JSON.parse(JSON.stringify(value)));
 			}),
+			{ seed: PROPERTY_SEED },
 		);
 	});
 });

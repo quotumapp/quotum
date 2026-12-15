@@ -23,7 +23,7 @@ describe("BillingRepository core", () => {
 			repository.getEntitlementSnapshot(projectInstanceContext("globex"), "user-1"),
 		).resolves.toEqual({
 			billingAccountId: "user-1",
-			generatedAt: expect.any(String),
+			generatedAt: "2026-06-01T00:00:00.000Z",
 			entitlements: [
 				{
 					key: "premium",
@@ -34,6 +34,7 @@ describe("BillingRepository core", () => {
 			],
 		});
 		const queries = database.queries.join("\n");
+		expect(queries).toContain("SELECT clock_timestamp() AS accounting_now");
 		// The only project read is the published default plan, by the context's id.
 		expect(queries.match(/FROM projects/g)?.length).toBe(
 			queries.match(/FROM projects project\s+JOIN catalog_revisions/g)?.length,

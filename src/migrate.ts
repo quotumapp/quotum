@@ -2,6 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { SQL } from "bun";
 import {
+	assertSafeMigrationExecution,
 	calculateMigrationChecksum,
 	type MigrationSource,
 	shouldRunMigrationInTransaction,
@@ -74,9 +75,8 @@ async function getMigrationFiles(): Promise<string[]> {
 	return files.filter((file) => file.endsWith(".sql")).sort();
 }
 
-async function runMigration(filename: string): Promise<void> {
+async function runMigration(filename: string, content: string): Promise<void> {
 	const migrationId = filename.replace(/\.sql$/, "");
-	const content = await Bun.file(join(migrationsDir, filename)).text();
 	const checksum = calculateMigrationChecksum(content);
 
 	logger.info("Running migration", { filename });
@@ -86,28 +86,50 @@ async function runMigration(filename: string): Promise<void> {
 			await tx`INSERT INTO migrations (id, checksum) VALUES (${migrationId}, ${checksum})`;
 		});
 	} else {
-		await sql.unsafe(content);
+		try {
+			await sql.unsafe(content);
+		} catch (error) {
+			throw new Error(
+				`Non-transactional migration ${filename} failed and may have left partial objects behind; inspect the schema, repair or remove them, then rerun. No applied row was recorded.`,
+				{ cause: error },
+			);
+		}
 		await sql`INSERT INTO migrations (id, checksum) VALUES (${migrationId}, ${checksum})`;
 	}
 	logger.info("Applied migration", { filename });
 }
 
+async function readMigrationFiles(): Promise<Map<string, string>> {
+	const files = new Map<string, string>();
+	for (const file of await getMigrationFiles()) {
+		const content = await readMigration(file);
+		if (content === null) {
+			throw new Error(`Migration file disappeared while reading: ${file}`);
+		}
+		assertSafeMigrationExecution(file, content);
+		files.set(file, content);
+	}
+	return files;
+}
+
 async function migrate(): Promise<void> {
+	// Validate every local file before connecting or locking: a non-transactional file with
+	// non-idempotent SQL would be unrecoverable after a partial failure, so fail with remediation
+	// before running anything.
+	const files = await readMigrationFiles();
 	await withMigrationAdvisoryLock(async () => {
 		await ensureMigrationsTable();
 		const applied = await getAppliedMigrations();
 		await verifyAppliedMigrations(applied, readMigration);
 
-		const pending = (await getMigrationFiles()).filter(
-			(file) => !applied.has(file.replace(/\.sql$/, "")),
-		);
+		const pending = [...files.keys()].filter((file) => !applied.has(file.replace(/\.sql$/, "")));
 		if (pending.length === 0) {
 			logger.info("No pending migrations");
 			return;
 		}
 
 		for (const file of pending) {
-			await runMigration(file);
+			await runMigration(file, files.get(file) ?? "");
 		}
 	});
 }
@@ -122,11 +144,12 @@ async function withMigrationAdvisoryLock(callback: () => Promise<void>): Promise
 }
 
 async function status(): Promise<void> {
+	const files = await readMigrationFiles();
 	await ensureMigrationsTable();
 	const applied = await getAppliedMigrations();
 	await verifyAppliedMigrations(applied, readMigration);
 
-	for (const file of await getMigrationFiles()) {
+	for (const file of files.keys()) {
 		const id = file.replace(/\.sql$/, "");
 		writeStdout(`${applied.has(id) ? "applied" : "pending"} ${file}`);
 	}

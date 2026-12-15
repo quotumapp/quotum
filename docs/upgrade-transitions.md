@@ -14,6 +14,41 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Usage invoice recovery and authenticator enrolment
+
+Upgrading from v0.41.0 changes two baseline checksums. Existing databases require a backup
+and restore. A disposable development database can be recreated.
+
+1. Before the cutover, update trusted gateways to strip both billing headers supplied by clients
+   and set their own `X-Billing-Project-Key` and `X-Billing-Credential-Access` (`full` or
+   `read_only`). Block direct access to the API in gateway mode. Send `X-Billing-Actor` on
+   store replay, subscription reconciliation, projection retries and all three recurring retries.
+   Use exact correction quantities without surrounding whitespace and the documented Stripe
+   portal fields. Check catalogs for a rate-card meter that also has a usage window before
+   publishing again.
+2. Stop API writers, polling workers and operator commands. Record any processing or failed
+   invoice periods and adjustments, including their provider, customer, job and invoice IDs.
+   Take a restorable backup and retain the matching image and encryption keys. Follow steps
+   1, 2, 4 and 6 of [stored job provider identity](#stored-job-provider-identity). Restore data
+   into a separate database freshly migrated with the target image, using explicit column
+   names. Preserve job statuses, attempt counts, errors, original timestamps, provider
+   identities, invoice IDs, top-up budgets and cooldowns. Leave the new nullable fields empty.
+   Never overwrite the migration ledger to bypass the checksum check.
+3. `migrations/003_metering_and_pricing.sql` adds `invoice_attempted_at` on
+   `usage_invoice_periods` and `usage_invoice_adjustments`, and `cooldown_job_id` on
+   `auto_topup_states`. A previously attempted job with no timestamp uses the earlier of
+   creation and last update as a conservative bound. Review unresolved jobs against Stripe
+   before resuming collection. An expired operator retry without an invoice ID returns
+   `409 PERSISTENCE_CONFLICT`. Follow [recurring billing retries](operations.md#recurring-billing-retries).
+   A restored cooldown with no owner delays new charges until its deadline.
+4. `migrations/004_merchant.sql` adds `pending_secret_expires_at` and `pending_session_id`
+   on `platform_auth_two_factors`. Existing authenticators and recovery codes keep working.
+   Anyone with a setup in progress must start it again in the same session used to confirm it.
+5. Verify restored counts and totals, migration status and `/ready` before routing traffic.
+   Watch the first billing polls for parked jobs. To roll back, stop the new processes and
+   restore the old backup with its matching binary and keys. Reconcile all writes and provider
+   activity since that backup before allowing the old workers to collect payments.
+
 ## Referral programs
 
 The metering baseline adds `referral_programs`, `referral_codes`, `referrals` and

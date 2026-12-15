@@ -865,6 +865,30 @@ describe("catalog control plane feature kinds", () => {
 		expect(await messageOf(card("credits"))).toBe("normalized");
 	});
 
+	it("refuses a rate-card meter that also has a usage window", async () => {
+		const card = {
+			rateCards: [{ meterFeatureKey: "credits", walletFeatureKey: "wallet", ratePerUnit: "1" }],
+		};
+		const items: CatalogPlanItemIntent[] = [
+			{ ...resettingItem("meter_limit", "month"), featureKey: "credits", quantity: "10" },
+			{
+				featureKey: "credits",
+				itemKind: "unlimited_usage",
+				quantity: null,
+				resetInterval: null,
+				expiresAfterSeconds: null,
+				overagePolicy: "blocked",
+				price: null,
+			},
+		];
+		for (const item of items) {
+			expect(await messageOf({ ...card, plans: [plan({ items: [item] })] })).toBe(
+				"Feature credits cannot use both a usage window and a rate-card meter",
+			);
+		}
+		expect(await messageOf({ ...card, plans: [plan({ items: [] })] })).toBe("normalized");
+	});
+
 	it("takes only letters as a spend limit's currency", async () => {
 		const limited = (currency: string) =>
 			messageOf({

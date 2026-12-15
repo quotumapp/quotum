@@ -23,11 +23,23 @@ import * as platformResponses from "../platform/platform-responses";
 import * as platformSchemas from "../platform/schemas";
 import { MerchantStore } from "../platform/store";
 import type { ProjectInstanceContextResolver } from "../projects/context";
-import { errorSchema, OPERATION_DOC, type OperationDoc } from "../shared/http";
+import { ERROR_SCHEMA_REF, errorSchema, OPERATION_DOC, type OperationDoc } from "../shared/http";
+import { operatorKeyPaths } from "../shared/operator-key-paths";
 import { generateAuthOpenApi } from "./auth-openapi";
 import { connectionEventDetail } from "./connection-events";
 import { rewriteStaffOperationsForMerchantBilling } from "./merchant-openapi";
-import { STANDARD_ERROR_STATUSES, standardErrorResponse } from "./openapi-shared";
+import {
+	MERCHANT_IDEMPOTENCY_KEY_SCHEMA,
+	REQUEST_ID_HEADER,
+	RETRY_AFTER_HEADER,
+	rateLimitResponseHeaders,
+	requestIdHeader,
+	retryAfterHeader,
+	STANDARD_ERROR_STATUSES,
+	standardErrorResponse,
+	V1_CHECKOUT_IDEMPOTENCY_KEY_SCHEMA,
+	V1_IDEMPOTENCY_KEY_SCHEMA,
+} from "./openapi-shared";
 import { remoteMcpOpenApi } from "./remote-mcp-openapi";
 import { stripeAppEventDetail } from "./stripe-app-events";
 
@@ -147,10 +159,13 @@ function schemaNames(): Map<z.ZodType, string> {
 /** Renders Zod schemas into OpenAPI 3.1 JSON Schema and collects the named components they use. */
 class SchemaRenderer {
 	readonly components: Record<string, JsonSchema> = {};
-	private readonly registry = z.registry<{ id: string }>();
+	private readonly registry = z.registry<{ id: string; description?: string }>();
 
 	constructor(names: ReadonlyMap<z.ZodType, string>) {
-		for (const [schema, id] of names) this.registry.add(schema, { id });
+		for (const [schema, id] of names) {
+			const description = schema.meta()?.description;
+			this.registry.add(schema, { id, ...(description === undefined ? {} : { description }) });
+		}
 	}
 
 	render(schema: z.ZodType, io: SchemaIo): JsonSchema {
@@ -263,6 +278,8 @@ interface DocumentedRoute {
 	params?: z.ZodType;
 	query?: z.ZodType;
 	body?: z.ZodType;
+	/** Setup-only ingress apps have their own rate limiter and no request-id middleware. */
+	ingress?: boolean;
 }
 
 function documentedRoutes(apps: readonly Elysia[]): DocumentedRoute[] {
@@ -325,7 +342,7 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 	if (route.path.startsWith("/api/platform/"))
 		headers.push(
 			header("X-CSRF-Token", mutation),
-			header("Idempotency-Key", mutation),
+			header("Idempotency-Key", mutation, MERCHANT_IDEMPOTENCY_KEY_SCHEMA),
 			header("X-Quotum-Step-Up-Grant", false),
 		);
 	if (route.path.startsWith("/v1/") && mutation) {
@@ -339,9 +356,13 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 			tags.includes("provider-customers") ||
 			tags.includes("customer-erasures") ||
 			tags.includes("webhooks") ||
-			route.path.endsWith("/corrections");
+			route.path.endsWith("/corrections") ||
+			operatorKeyPaths.admin(route.path);
+		const paddleCheckout = route.path.endsWith("/providers/paddle/checkout-sessions");
+		const stripeCheckout = route.path.endsWith("/providers/stripe/checkout-sessions");
 		const idempotent =
-			route.path.endsWith("/providers/paddle/checkout-sessions") ||
+			paddleCheckout ||
+			stripeCheckout ||
 			(tags.includes("metering") && !route.path.endsWith("/check")) ||
 			tags.includes("balance-adjustments") ||
 			tags.includes("provider-customers") ||
@@ -370,10 +391,48 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 			);
 		if (idempotent)
 			headers.push(
-				header("Idempotency-Key", true, { type: "string", minLength: 1, maxLength: 200 }),
+				header(
+					"Idempotency-Key",
+					!stripeCheckout,
+					paddleCheckout || stripeCheckout
+						? V1_CHECKOUT_IDEMPOTENCY_KEY_SCHEMA
+						: V1_IDEMPOTENCY_KEY_SCHEMA,
+				),
 			);
 	}
 	if (route.path.startsWith("/api/") && mutation) headers.push(header("Origin", true));
+	return headers;
+}
+
+/** `/v1` operations behind a project-scoped limiter mirror its headers on every answer they give. */
+function hasRateLimitHeaders(route: DocumentedRoute): boolean {
+	if (route.ingress === true) return true;
+	if (!route.path.startsWith("/v1/")) return false;
+	return (
+		route.path.startsWith("/v1/admin/") ||
+		/^\/v1\/billing-accounts\/[^/]+\/(?:usage|balances)\//.test(route.path) ||
+		route.path === "/v1/purchases/verify" ||
+		/^\/v1\/billing-accounts\/[^/]+\/promotion-(?:codes\/validate|redemptions(?:\/[^/]+\/apple-signatures)?)$/.test(
+			route.path,
+		) ||
+		/^\/v1\/billing-accounts\/[^/]+\/referral-redemptions$/.test(route.path) ||
+		/^\/v1\/projects\/[^/]+\/webhooks\/(?:apple|google|stripe|paddle)$/.test(route.path)
+	);
+}
+
+function responseHeadersFor(
+	route: DocumentedRoute,
+	status: number,
+): Record<string, Record<string, unknown>> {
+	const headers: Record<string, Record<string, unknown>> = {};
+	if (route.ingress !== true) headers[REQUEST_ID_HEADER] = requestIdHeader();
+	if (hasRateLimitHeaders(route) || (status === 429 && route.path.startsWith("/v1/")))
+		Object.assign(headers, rateLimitResponseHeaders());
+	if (status === 429) headers[RETRY_AFTER_HEADER] = retryAfterHeader();
+	else if (status === 503 && (route.path.startsWith("/v1/") || route.path.startsWith("/api/")))
+		headers[RETRY_AFTER_HEADER] = retryAfterHeader(
+			"Present when a provider outage supplied a retry window.",
+		);
 	return headers;
 }
 
@@ -400,6 +459,7 @@ function operationObject(renderer: SchemaRenderer, route: DocumentedRoute): Oper
 	for (const [status, schema] of Object.entries(doc.responses))
 		responses[status] = {
 			description: Number(status) < 400 ? "Successful response" : "Error response",
+			headers: responseHeadersFor(route, Number(status)),
 			content: {
 				[doc.contentType ?? "application/json"]: { schema: renderer.render(schema, "output") },
 			},
@@ -463,6 +523,7 @@ export async function generateOpenApi(version: string) {
 			title: "Quotum API",
 			version,
 			description: "Complete implemented HTTP contract. Pre-GA; no stable v1 guarantee is implied.",
+			license: { name: "Apache-2.0", identifier: "Apache-2.0" },
 		},
 		paths,
 		components: {
@@ -478,7 +539,7 @@ export async function generateOpenApi(version: string) {
 					in: "header",
 					name: "X-Billing-Project-Key",
 					description:
-						"Only accepted from the configured trusted gateway. The gateway may also send X-Billing-Credential-Access: read_only to restrict the request to the operations marked x-quotum-credential-access; absent or full means full access, and any other value is a 400.",
+						"Only accepted from the configured trusted gateway. The gateway must also send X-Billing-Credential-Access: full or read_only; read_only restricts the request to the operations marked x-quotum-credential-access. A missing or any other value is a 400.",
 				},
 				merchantSession: {
 					type: "apiKey",
@@ -533,6 +594,7 @@ export async function generateOpenApi(version: string) {
 		if (document.paths?.[path]) throw new Error(`Duplicate merchant billing path: ${path}`);
 		document.paths = { ...document.paths, [path]: item };
 	}
+	addDocumentedResponseHeaders(document);
 
 	document.servers = [
 		{
@@ -569,6 +631,69 @@ function documentedIngressRoutes(): DocumentedRoute[] {
 			doc,
 			params: doc.request?.params,
 			body: doc.request?.body,
+			ingress: true,
 		};
 	});
+}
+
+const INGRESS_PATHS = new Set([
+	"/v1/projects/{projectKey}/connections/{versionId}/webhooks/{provider}",
+	"/v1/stripe-app/webhooks/{mode}",
+]);
+const OPERATIONAL_PATHS = new Set(["/health", "/livez", "/ready", "/metrics"]);
+type JsonObject = Record<string, unknown>;
+
+function ensureResponseHeader(response: JsonObject, name: string, value: JsonObject): void {
+	const headers = (response.headers ?? {}) as JsonObject;
+	if (!(name in headers)) headers[name] = value;
+	response.headers = headers;
+}
+
+/** Adds runtime headers to hand-written Better Auth, MCP and operational responses too. */
+function addDocumentedResponseHeaders(document: OpenAPIObject): void {
+	for (const [path, item] of Object.entries(document.paths ?? {})) {
+		if (!item) continue;
+		const merchant = path.startsWith("/api/");
+		const staff = path.startsWith("/v1/") && !INGRESS_PATHS.has(path);
+		const operational = OPERATIONAL_PATHS.has(path);
+		const remoteMcp = !merchant && !path.startsWith("/v1/") && !operational;
+		const ingress = INGRESS_PATHS.has(path);
+		if (!merchant && !staff && !operational && !remoteMcp && !ingress) continue;
+		for (const method of ["get", "post", "put", "delete", "patch"] as const) {
+			const operation = item[method];
+			const responses = operation?.responses as Record<string, JsonObject> | undefined;
+			if (!responses) continue;
+			for (const [status, response] of Object.entries(responses)) {
+				if (!response || typeof response !== "object" || "$ref" in response) continue;
+				const content = response.content as
+					| Record<string, { schema?: { $ref?: string } }>
+					| undefined;
+				const isStandardError =
+					content?.["application/json"]?.schema?.$ref === ERROR_SCHEMA_REF &&
+					typeof response.description === "string" &&
+					response.description.startsWith("Request failed (");
+				// Shared error responses keep one canonical shape so the publisher can reference them.
+				if (isStandardError) continue;
+				if (staff || merchant || operational || remoteMcp)
+					ensureResponseHeader(response, REQUEST_ID_HEADER, requestIdHeader());
+				if (ingress || (staff && hasRateLimitHeaders({ path, method } as DocumentedRoute))) {
+					// Ingress gates and `/v1` project limiters attach the limiter headers to every answer.
+					for (const [name, value] of Object.entries(rateLimitResponseHeaders()))
+						ensureResponseHeader(response, name, value);
+				}
+				if (status === "429") {
+					ensureResponseHeader(response, RETRY_AFTER_HEADER, retryAfterHeader());
+					if (staff || ingress)
+						for (const [name, value] of Object.entries(rateLimitResponseHeaders()))
+							ensureResponseHeader(response, name, value);
+				} else if (status === "503" && (staff || merchant)) {
+					ensureResponseHeader(
+						response,
+						RETRY_AFTER_HEADER,
+						retryAfterHeader("Present when a provider outage supplied a retry window."),
+					);
+				}
+			}
+		}
+	}
 }

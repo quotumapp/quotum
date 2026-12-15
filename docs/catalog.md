@@ -102,6 +102,10 @@ a consumable one, and a plan `controls` spend limit names its currency as three 
 intent that breaks one of these answers `400 INVALID_REQUEST` naming the plan and the feature; a
 catalog published before a rule existed stays readable.
 
+A feature cannot be both a rate-card meter and a usage window in the same catalog. A window
+takes precedence over wallet charging for an existing combination. Choose one pricing model
+before publishing again. A usage limit can cap the rated meter while retaining its wallet.
+
 An allocation or top-up `expiry` is `{ "mode": "forever" }`, a calendar cadence such as
 `{ "mode": "after", "interval": "year", "intervalCount": 1 }`, or an exact duration such as
 `{ "mode": "after_seconds", "seconds": 86400 }`. An allocation's expiry counts from its window

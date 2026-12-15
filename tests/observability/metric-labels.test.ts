@@ -142,7 +142,9 @@ describe("public metric labels", () => {
 			status = 200;
 			await delivery.deliver(projection(projectKey));
 			status = 503;
-			await expect(delivery.deliver(projection(projectKey))).rejects.toThrow();
+			await expect(delivery.deliver(projection(projectKey))).rejects.toThrow(
+				`Projection delivery failed for project ${projectKey} with status 503`,
+			);
 		}
 
 		// Projection sync worker: both tenants succeed, one fails.

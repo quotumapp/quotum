@@ -27,7 +27,8 @@ export async function recordBillingEvent<T extends DomainEventType>(
 		type: T;
 		sourceKey: string;
 		customerId: string | null;
-		occurredAt: Date;
+		/** Omitted for a Quotum fact, whose occurrence is the database transaction's clock. */
+		occurredAt?: Date;
 		data: DomainEventData<T>;
 	},
 ): Promise<string | null> {
@@ -132,7 +133,6 @@ export async function recordSubscriptionChange(
 		type,
 		sourceKey: `${type}:${change.subscriptionId}:${change.changeKey}`,
 		customerId: change.customerId,
-		occurredAt: new Date(),
 		data: { subscription, previousAttributes },
 	});
 }
@@ -351,14 +351,14 @@ export async function recordProjectionFactEvents(
 	const { reversal, trial, planGrant, subscription } = job.payload;
 	const record = async <T extends DomainEventType>(
 		type: T,
-		occurredAt: Date,
+		occurredAt: Date | undefined,
 		data: DomainEventData<T>,
 	) =>
 		await recordBillingEvent(executor, projectId, {
 			type,
 			sourceKey: `${type}:${job.idempotencyKey}`,
 			customerId: job.customerId,
-			occurredAt,
+			...(occurredAt === undefined ? {} : { occurredAt }),
 			data,
 		});
 	if (reversal !== undefined) {
@@ -371,14 +371,14 @@ export async function recordProjectionFactEvents(
 	if (trial !== undefined) {
 		await record(
 			trial.event === "ended" ? "trial.ended" : "trial.ending",
-			trial.event === "ended" ? new Date(trial.trialEndsAt) : new Date(),
+			trial.event === "ended" ? new Date(trial.trialEndsAt) : undefined,
 			{ trial },
 		);
 	}
 	if (planGrant !== undefined) {
 		await record(
 			planGrant.event === "ended" ? "plan_grant.ended" : "plan_grant.ending",
-			planGrant.event === "ended" ? new Date(planGrant.endsAt) : new Date(),
+			planGrant.event === "ended" ? new Date(planGrant.endsAt) : undefined,
 			{ planGrant },
 		);
 	}
@@ -419,7 +419,6 @@ export async function recordUsageAlertTriggered(
 		type,
 		sourceKey: `${type}:${crossing.alertId}:${crossing.window.start.toISOString()}:${crossing.crossing}`,
 		customerId: crossing.customerId,
-		occurredAt: new Date(),
 		data: {
 			alert: {
 				id: crossing.alertId,
@@ -497,7 +496,6 @@ export async function recordAutoTopupOutcome(
 		type: outcome.type,
 		sourceKey: `${outcome.type}:${outcome.jobId}`,
 		customerId: outcome.customerId,
-		occurredAt: new Date(),
 		data: { autoTopup },
 	});
 }

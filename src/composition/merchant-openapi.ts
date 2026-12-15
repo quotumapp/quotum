@@ -2,6 +2,11 @@ import type { OpenAPIObject } from "openapi3-ts/oas31";
 import { merchantBillingOperations } from "../platform/application/billing-port";
 import { merchantBillingRoute } from "../platform/billing";
 import { CREDENTIAL_ACCESS_EXTENSION } from "../shared/http";
+import {
+	MERCHANT_IDEMPOTENCY_KEY_SCHEMA,
+	RATE_LIMIT_REMAINING_HEADER,
+	RATE_LIMIT_RESET_HEADER,
+} from "./openapi-shared";
 
 /**
  * Re-expose the /v1 staff operations that the merchant BFF proxies as /api/billing operations.
@@ -53,7 +58,7 @@ export function rewriteStaffOperationsForMerchantBilling(
 							in: "header",
 							name: "Idempotency-Key",
 							required: true,
-							schema: { type: "string" },
+							schema: MERCHANT_IDEMPOTENCY_KEY_SCHEMA,
 						},
 					]
 				: []),
@@ -74,6 +79,15 @@ export function rewriteStaffOperationsForMerchantBilling(
 			...parameters.filter((parameter) => parameter.in !== "header"),
 			...headerParameters,
 		];
+		// The merchant surface uses the shared error envelope and retry headers, not the staff rate limiter.
+		const responses = rewritten.responses as Record<string, Record<string, unknown>> | undefined;
+		if (responses !== undefined)
+			for (const [status, response] of Object.entries(responses)) {
+				const headers = response.headers as Record<string, unknown> | undefined;
+				if (headers === undefined || status === "429") continue;
+				delete headers[RATE_LIMIT_REMAINING_HEADER];
+				delete headers[RATE_LIMIT_RESET_HEADER];
+			}
 		const documentPath = path.replace(/:([A-Za-z][A-Za-z0-9]*)/g, "{$1}");
 		paths[documentPath] = {
 			// Several methods share one path (e.g. controls GET+PUT); merge instead of overwrite.

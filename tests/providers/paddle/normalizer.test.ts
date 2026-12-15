@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { ZodError } from "zod";
 import { normalizePaddleEvent } from "../../../src/providers/paddle/normalizer";
 import { event, id, subscription, transaction } from "./fixtures";
 
@@ -109,7 +110,7 @@ describe("Paddle event normalization", () => {
 		).toMatchObject({ requiresPurchaseReconciliation: true });
 	});
 	it("rejects malformed known events and ignores unrelated event types", () => {
-		expect(() => normalizePaddleEvent(event("subscription.updated", {}))).toThrow();
+		expect(() => normalizePaddleEvent(event("subscription.updated", {}))).toThrow(ZodError);
 		expect(normalizePaddleEvent(event("customer.updated", {}))).toMatchObject({ kind: "ignored" });
 	});
 });

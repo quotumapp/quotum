@@ -48,9 +48,11 @@ describe("MCP configuration", () => {
 		expect(production).toContain("pqrk_");
 		expect(production).not.toContain(productionKey);
 
-		for (const key of ["", "qpk_v1_legacy", `${sandboxKey}x`, sandboxKey.slice(0, -1)]) {
+		expect(failure({ ...base, QUOTUM_MCP_API_KEY: "" })).toBe("QUOTUM_MCP_API_KEY is required");
+		for (const key of ["qpk_v1_legacy", `${sandboxKey}x`, sandboxKey.slice(0, -1)]) {
 			const message = failure({ ...base, QUOTUM_MCP_API_KEY: key });
-			if (key !== "") expect(message).not.toContain(key);
+			expect(message).not.toContain(key);
+			expect(message).toContain("not a project API key this server accepts");
 		}
 	});
 

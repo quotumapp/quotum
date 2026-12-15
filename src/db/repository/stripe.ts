@@ -78,8 +78,13 @@ import type {
 	StripeWebStoreProductRow,
 } from "./types";
 import { requireNonBlank, requireStripeCustomerId, stripNulls } from "./validation";
+import { readWorkerClock } from "./worker-clock";
 
 export class StripeBillingRepository extends RepositoryModule {
+	async readStripeClock(): Promise<Date> {
+		return await readWorkerClock(this.database);
+	}
+
 	async listStripeCatalog(project: ProjectInstanceContext): Promise<StripeCatalog> {
 		const projectId = project.projectInstanceId;
 		const rows = await executeRows<{
@@ -2437,7 +2442,7 @@ async function upsertSubscriptionInvoiceFact(
 			customerId: fact.customerId,
 			occurredAt:
 				input.providerEventCreated === undefined || input.providerEventCreated === 0
-					? new Date()
+					? input.purchasedAt
 					: new Date(input.providerEventCreated * 1000),
 			invoice: {
 				id: invoiceId,

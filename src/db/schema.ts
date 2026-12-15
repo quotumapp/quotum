@@ -3889,6 +3889,7 @@ export const usageInvoicePeriods = pgTable(
 			.notNull()
 			.default("pending"),
 		externalInvoiceId: text("external_invoice_id"),
+		invoiceAttemptedAt: timestamp("invoice_attempted_at", { withTimezone: true }),
 		attempts: integer("attempts").notNull().default(0),
 		lastError: text("last_error"),
 		lockedAt: timestamp("locked_at", { withTimezone: true }),
@@ -3984,6 +3985,7 @@ export const usageInvoiceAdjustments = pgTable(
 			.notNull()
 			.default("pending"),
 		externalInvoiceId: text("external_invoice_id"),
+		invoiceAttemptedAt: timestamp("invoice_attempted_at", { withTimezone: true }),
 		attempts: integer("attempts").notNull().default(0),
 		lastError: text("last_error"),
 		lockedAt: timestamp("locked_at", { withTimezone: true }),
@@ -4644,6 +4646,7 @@ export const autoTopupStates = pgTable(
 			.default(0),
 		consecutiveFailures: integer("consecutive_failures").notNull().default(0),
 		cooldownUntil: timestamp("cooldown_until", { withTimezone: true }),
+		cooldownJobId: uuid("cooldown_job_id"),
 		circuitOpenedAt: timestamp("circuit_opened_at", { withTimezone: true }),
 		lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
 		lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),

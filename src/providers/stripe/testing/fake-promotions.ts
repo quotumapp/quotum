@@ -24,6 +24,7 @@ export function createFakeStripePromotions(
 	idempotency: FakeStripeIdempotency = createFakeStripeIdempotency(),
 ): StripePromotionClient & {
 	state: FakeStripePromotionState;
+	expireIdempotencyKeys(): void;
 } {
 	const state: FakeStripePromotionState = {
 		coupons: new Map(),
@@ -34,6 +35,9 @@ export function createFakeStripePromotions(
 	let sequence = 0;
 	return {
 		state,
+		expireIdempotencyKeys() {
+			replays.clear();
+		},
 		async createCoupon(params, idempotencyKey) {
 			state.calls.push(`createCoupon:${params.id ?? ""}`);
 			idempotency.claim(idempotencyKey, "POST /v1/coupons", params);

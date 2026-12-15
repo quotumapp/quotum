@@ -485,6 +485,10 @@ export class ProjectScopedBillingRepository {
 		return await this.repository.recordStripeSkippedEvent(this.project, input);
 	}
 
+	async readStripeClock(): Promise<Date> {
+		return await this.repository.readStripeClock();
+	}
+
 	async recordStoreKitTransactionAndEnqueueProjection(
 		input: RecordStoreKitTransactionProjectionInput,
 	): Promise<StoreKitRecordingResult> {

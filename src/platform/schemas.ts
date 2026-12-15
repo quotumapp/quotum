@@ -195,6 +195,8 @@ export const MerchantErrorBodySchema = z.object({
 	error: z.object({
 		code: z.string(),
 		message: z.string(),
+		/** Structured context for the code; opaque here so the envelope names no domain schema. */
+		details: z.record(z.string(), z.unknown()).optional(),
 		retryAfter: z.number().optional(),
 		requestId: z.string().optional(),
 	}),

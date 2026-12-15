@@ -16,7 +16,8 @@ export interface DomainEventInput {
 	/** Names the fact, so recording it again (a redelivered webhook, a retried job) is a no-op. */
 	sourceKey: string;
 	customerId: string | null;
-	occurredAt: Date;
+	/** Omitted for a Quotum fact, whose occurrence is the database transaction's clock. */
+	occurredAt?: Date;
 	data: Record<string, unknown>;
 }
 
@@ -37,7 +38,8 @@ export async function recordDomainEvent(
 		drizzleSql`
 			INSERT INTO domain_events (project_id, customer_id, type, source_key, data, occurred_at)
 			SELECT ${projectId}, ${input.customerId}::uuid, ${input.type}, ${input.sourceKey},
-				${jsonb(input.data)}, ${input.occurredAt.toISOString()}::timestamptz
+				${jsonb(input.data)},
+				COALESCE(${input.occurredAt?.toISOString() ?? null}::timestamptz, now())
 			WHERE EXISTS (
 					SELECT 1 FROM webhook_endpoints endpoint
 					WHERE endpoint.project_id = ${projectId}

@@ -26,6 +26,7 @@ import {
 	parseSubscriptionListQuerySchema,
 } from "../admin/query";
 import type { AdminBillingReader, AdminListResult } from "../admin/types";
+import { sha256Hex } from "../billing/decimal";
 import { BillingError } from "../billing/errors";
 import type { RecurringJobKind } from "../billing/recurring";
 import { projectScopedRateLimitGuard } from "../http/rate-limit";
@@ -36,7 +37,7 @@ import { operationDetail } from "../shared/http";
 import { operatorKeyPaths } from "../shared/operator-key-paths";
 import * as responses from "./contracts/admin-responses";
 import { readOnlyCredentialError } from "./credential-access";
-import { privateProject } from "./request-context";
+import { privateProject, requireActor } from "./request-context";
 import type { BillingElysia, PostAuthGuard } from "./types";
 
 /** Customer-scoped lists take the customer from the path; a `customerId` query value is ignored. */
@@ -447,10 +448,12 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/store-events/:eventId/replay",
-		async ({ params, project }) => {
+		async ({ params, project, request }) => {
+			const actorDigest = sha256Hex(requireActor(request.headers));
 			const scopedProject = privateProject(project);
 			const eventId = params.eventId;
 			safelyLogInfo(billingLogger, "Billing admin store event replay requested", {
+				actorDigest,
 				projectKey: scopedProject.projectInstanceKey,
 				eventId,
 			});
@@ -474,9 +477,11 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/reconciliation/subscriptions/run",
-		async ({ project }) => {
+		async ({ project, request }) => {
+			const actorDigest = sha256Hex(requireActor(request.headers));
 			const scopedProject = privateProject(project);
 			safelyLogInfo(billingLogger, "Billing admin subscription reconciliation requested", {
+				actorDigest,
 				projectKey: scopedProject.projectInstanceKey,
 			});
 			const result =
@@ -496,10 +501,12 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/projection-jobs/:jobId/retry",
-		async ({ params, project }) => {
+		async ({ params, project, request }) => {
+			const actorDigest = sha256Hex(requireActor(request.headers));
 			const scopedProject = privateProject(project);
 			const jobId = params.jobId;
 			safelyLogInfo(billingLogger, "Billing admin projection retry requested", {
+				actorDigest,
 				projectKey: scopedProject.projectInstanceKey,
 				jobId,
 			});
@@ -525,9 +532,12 @@ export function registerAdminRoutes({
 		project: Parameters<typeof privateProject>[0],
 		jobKind: RecurringJobKind,
 		jobId: string,
+		headers: Headers,
 	) => {
+		const actorDigest = sha256Hex(requireActor(headers));
 		const scopedProject = privateProject(project);
 		safelyLogInfo(billingLogger, "Billing admin recurring job retry requested", {
+			actorDigest,
 			projectKey: scopedProject.projectInstanceKey,
 			jobKind,
 			jobId,
@@ -542,7 +552,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/subscription-changes/:changeId/retry",
-		({ params, project }) => retryRecurringJob(project, "subscription-change", params.changeId),
+		({ params, project, request }) =>
+			retryRecurringJob(project, "subscription-change", params.changeId, request.headers),
 		{
 			parse: "none",
 			params: z.object({ changeId: z.string().min(1) }),
@@ -559,7 +570,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/usage-invoice-periods/:periodId/retry",
-		({ params, project }) => retryRecurringJob(project, "usage-invoice-period", params.periodId),
+		({ params, project, request }) =>
+			retryRecurringJob(project, "usage-invoice-period", params.periodId, request.headers),
 		{
 			parse: "none",
 			params: z.object({ periodId: z.string().min(1) }),
@@ -576,8 +588,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/usage-invoice-adjustments/:adjustmentId/retry",
-		({ params, project }) =>
-			retryRecurringJob(project, "usage-invoice-adjustment", params.adjustmentId),
+		({ params, project, request }) =>
+			retryRecurringJob(project, "usage-invoice-adjustment", params.adjustmentId, request.headers),
 		{
 			parse: "none",
 			params: z.object({ adjustmentId: z.string().min(1) }),

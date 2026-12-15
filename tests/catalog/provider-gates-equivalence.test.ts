@@ -14,6 +14,7 @@ import type {
 	CatalogTopupIntent,
 } from "../../src/catalog/types";
 import type { CatalogProviderCompatibility } from "../../src/providers/catalog-compatibility-types";
+import { PROPERTY_SEED } from "../helpers/property";
 
 /**
  * Pins the order in which catalog validation rejects an intent: every structural check of
@@ -541,7 +542,7 @@ describe("catalog validation order", () => {
 					expect(await firstOutcome(catalogOf(plans, topups))).toEqual(expected);
 				},
 			),
-			{ seed: 42, numRuns: 500 },
+			{ seed: PROPERTY_SEED, numRuns: 500 },
 		);
 		// The corpus is worthless unless it reaches every branch of the recorded order.
 		expect([...seen].sort()).toEqual([

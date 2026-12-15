@@ -29,7 +29,7 @@ import { RepositoryModule } from "./base";
 import { defaultPlanAllowanceEndingSql } from "./default-plan-sql";
 import { type MeterLimitWindowBalance, readMeterLimitWindowBalances } from "./entitlements";
 import { type PendingAllowance, readPendingAllowances } from "./plan-grant-windows";
-import { executeOne, executeRows } from "./query";
+import { executeOne, executeRows, readAccountingClock } from "./query";
 import type { QueryExecutor } from "./types";
 
 interface CustomerRow {
@@ -249,8 +249,9 @@ export class BillingInsightsRepository extends RepositoryModule {
 				readPendingAllowances(this.database, projectId, null, null),
 				readMeterLimitWindowBalances(this.database, projectId, null),
 			]);
+			const generatedAt = await readAccountingClock(this.database);
 			return {
-				...emptySummary(billingAccountId),
+				...emptySummary(billingAccountId, generatedAt.toISOString()),
 				balances: summaryBalances(withPendingBalances([], pending), limits),
 			};
 		}
@@ -356,11 +357,12 @@ export class BillingInsightsRepository extends RepositoryModule {
 		]);
 		const balances = withPendingBalances(allocationBalances, pending);
 		const limits = await readMeterLimitWindowBalances(this.database, projectId, customer.id);
+		const generatedAt = await readAccountingClock(this.database);
 		return {
 			schemaVersion: 1,
 			billingAccountId,
 			customerExists: true,
-			generatedAt: new Date().toISOString(),
+			generatedAt: generatedAt.toISOString(),
 			subscriptions: subscriptions.map((row) => ({
 				id: row.id,
 				provider: row.provider,
@@ -637,12 +639,12 @@ function summaryBalances(
 	);
 }
 
-function emptySummary(billingAccountId: string): CustomerBillingSummary {
+function emptySummary(billingAccountId: string, generatedAt: string): CustomerBillingSummary {
 	return {
 		schemaVersion: 1,
 		billingAccountId,
 		customerExists: false,
-		generatedAt: new Date().toISOString(),
+		generatedAt,
 		subscriptions: [],
 		balances: [],
 		usage: [],

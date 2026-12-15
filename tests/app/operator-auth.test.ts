@@ -219,12 +219,13 @@ describe("operator-key contracts", () => {
 			const verb = method.toUpperCase();
 			const requestPath = fillPath(path);
 			const variants = [
-				// Elysia matches `/x/` as `/x` unless strictPath is set.
-				new Request(`http://localhost${requestPath}/`),
-				// Elysia skips the first 11 URL characters when it looks for the path, so a
-				// one-character Host shifts the routed path away from `new URL(url).pathname`.
-				new Request(`http://a/xx${requestPath}`),
-				new Request(`http://a/x${requestPath}`),
+				// Elysia matches `/x/` as `/x` unless strictPath is set, so strict routing leaves it unmatched.
+				{ url: `http://localhost${requestPath}/`, status: 404 },
+				// Elysia skips the first 11 URL characters when it looks for the path, so the extra
+				// segment makes the router see the real `/v1/...` path and run the operator guard.
+				{ url: `http://a/xx${requestPath}`, status: 403 },
+				// With one segment, the shifted path does not match a route.
+				{ url: `http://a/x${requestPath}`, status: 404 },
 			];
 			for (const variant of variants) {
 				const response = await app.handle(
@@ -234,7 +235,7 @@ describe("operator-key contracts", () => {
 						body: verb === "GET" ? undefined : "{}",
 					}),
 				);
-				expect([403, 404], `${verb} ${variant.url}`).toContain(response.status);
+				expect(response.status, `${verb} ${variant.url}`).toBe(variant.status);
 			}
 		}
 	});

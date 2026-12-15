@@ -13,6 +13,7 @@ import {
 	unitsToDecimal,
 } from "../../src/billing/decimal";
 import { InvalidRequestError } from "../../src/billing/errors";
+import { PROPERTY_SEED } from "../helpers/property";
 
 const renderedDecimalPattern = /^-?(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/;
 
@@ -236,6 +237,7 @@ describe("decimal properties", () => {
 					expect(signedDecimalToUnits(unitsToDecimal(units, scale), scale)).toBe(units);
 				},
 			),
+			{ seed: PROPERTY_SEED },
 		);
 	});
 
@@ -251,6 +253,7 @@ describe("decimal properties", () => {
 					expect(rendered).toMatch(renderedDecimalPattern);
 				},
 			),
+			{ seed: PROPERTY_SEED },
 		);
 	});
 });

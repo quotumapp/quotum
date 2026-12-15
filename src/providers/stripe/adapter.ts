@@ -4,7 +4,11 @@ import type {
 	AutoTopupJob,
 } from "../../billing/auto-topup";
 import { changeBillingPolicyFromStripe } from "../../billing/pricing";
-import type { SubscriptionChangeOperation, UsageInvoiceJob } from "../../billing/recurring";
+import type {
+	SubscriptionChangeOperation,
+	UsageInvoiceCheckpoint,
+	UsageInvoiceJob,
+} from "../../billing/recurring";
 import type { ProviderRegistryEntry, ProviderServiceSource } from "../contract";
 import { adapterGroup, type OperationTiming, type ProviderAdapter } from "../contract";
 import { stripeCapabilities } from "./capabilities";
@@ -64,8 +68,15 @@ export function wrapStripeService(
 			createUsageInvoice === undefined
 				? undefined
 				: {
-						async collectFinalizedCharge(job) {
-							const externalChargeId = await createUsageInvoice.call(service, job);
+						async collectFinalizedCharge(
+							job,
+							checkpoint?: UsageInvoiceCheckpoint,
+							beforeWrite?: () => Promise<void>,
+						) {
+							const externalChargeId =
+								checkpoint === undefined
+									? await createUsageInvoice.call(service, job)
+									: await createUsageInvoice.call(service, job, checkpoint, beforeWrite);
 							return {
 								outcome: "committed",
 								externalChargeId,

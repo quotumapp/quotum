@@ -1233,6 +1233,7 @@ localDescribe("Phase 3 controls and automatic top-ups", () => {
 		await context.sql`
 			UPDATE auto_topup_jobs SET next_attempt_at = now() - INTERVAL '1 second'
 		`;
+		await context.sql`UPDATE auto_topup_states SET cooldown_until = now() - INTERVAL '1 second'`;
 		const succeeded = await runAutoTopupWorkerOnce({
 			repository: context.repository,
 			provider: stripeService,
@@ -1282,6 +1283,7 @@ localDescribe("Phase 3 controls and automatic top-ups", () => {
 				consecutive_failures AS failures, status FROM auto_topup_states
 		`;
 		expect(afterRetry).toEqual({ purchases: 0, spend: "0", failures: 1, status: "cooldown" });
+		await context.sql`UPDATE auto_topup_states SET cooldown_until = now() - INTERVAL '1 second'`;
 
 		const [second] = await context.repository.claimAutoTopupJobs("auto-worker", 10, 300_000);
 		expect(

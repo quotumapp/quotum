@@ -138,25 +138,35 @@ describe("Paddle gateway", () => {
 		}
 	});
 	it("rejects incomplete, foreign and looping pagination and foreign customer objects", async () => {
-		for (const response of [
-			() => Response.json({ data: [] }),
-			() =>
-				page([], {
-					has_more: true,
-					next: `https://attacker.example/transactions?after=${id("txn")}`,
-				}),
-			() =>
-				page([], {
-					has_more: true,
-					next: `https://sandbox-api.paddle.com/transactions?after=${id("txn")}`,
-				}),
-			() => page([{ ...transaction, customer_id: id("ctm", "b") }]),
-		]) {
+		const cases: Array<[() => Response, string]> = [
+			[() => Response.json({ data: [] }), "Paddle pagination is incomplete"],
+			[
+				() =>
+					page([], {
+						has_more: true,
+						next: `https://attacker.example/transactions?after=${id("txn")}`,
+					}),
+				"Paddle pagination is invalid",
+			],
+			[
+				() =>
+					page([], {
+						has_more: true,
+						next: `https://sandbox-api.paddle.com/transactions?after=${id("txn")}`,
+					}),
+				"Paddle pagination is invalid",
+			],
+			[
+				() => page([{ ...transaction, customer_id: id("ctm", "b") }]),
+				"Paddle returned another customer's transaction",
+			],
+		];
+		for (const [response, message] of cases) {
 			const gateway = new PaddleGateway(
 				client(async () => response()),
 				config,
 			);
-			await expect(gateway.recoverCheckout(recover)).rejects.toThrow();
+			await expect(gateway.recoverCheckout(recover)).rejects.toThrow(message);
 		}
 	});
 	it("bounds reconciliation scans", async () => {
@@ -206,13 +216,20 @@ describe("Paddle gateway", () => {
 			sessionId: transaction.id,
 			url: transaction.checkout?.url as string,
 		});
-		for (const checkout of [
-			null,
-			{ url: null },
-			{ url: "https://attacker.example" },
-			{ url: `${config.paymentPageUrl}?_ptxn=${id("txn", "b")}` },
-		]) {
-			expect(() => gateway.checkoutResult({ ...transaction, checkout })).toThrow();
+		const invalidCheckouts = [
+			{ checkout: null, message: "Paddle transaction has no checkout link" },
+			{ checkout: { url: null }, message: "Paddle transaction has no checkout link" },
+			{
+				checkout: { url: "https://attacker.example" },
+				message: "Paddle returned a different payment page",
+			},
+			{
+				checkout: { url: `${config.paymentPageUrl}?_ptxn=${id("txn", "b")}` },
+				message: "Paddle returned a different payment page",
+			},
+		];
+		for (const { checkout, message } of invalidCheckouts) {
+			expect(() => gateway.checkoutResult({ ...transaction, checkout })).toThrow(message);
 		}
 	});
 	it("creates short-lived portal links without storing them and pins their destination", async () => {

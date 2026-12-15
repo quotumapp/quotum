@@ -64,16 +64,20 @@ function policyRow(overrides: Partial<AutoTopupPolicyRow> = {}): AutoTopupPolicy
 }
 
 /** A ready state whose interval is young, so the interval-reset UPDATE never runs. */
-function readyState(): Array<Record<string, unknown>> {
+function readyState(now = new Date()): Array<Record<string, unknown>> {
 	return [
 		{
 			status: "ready",
-			interval_started_at: new Date().toISOString(),
+			interval_started_at: now.toISOString(),
 			purchases_in_interval: 0,
 			spend_minor_in_interval: 0,
 			cooldown_until: null,
 		},
 	];
+}
+
+function clockResponse(now = new Date()): Array<Record<string, unknown>> {
+	return [{ current_time: now.toISOString() }];
 }
 
 async function schedule(
@@ -98,7 +102,7 @@ async function schedule(
 describe("automatic top-up support follows the declared providers", () => {
 	it("queues a pending job for a provider whose declaration builds automatic top-up", async () => {
 		const database = new FakeDatabase(
-			[readyState(), [{ pending: false }], [{ id: "77" }], [{ policy_id: "11" }]],
+			[readyState(), clockResponse(), [{ pending: false }], [{ id: "77" }], [{ policy_id: "11" }]],
 			{ strict: true },
 		);
 
@@ -119,6 +123,7 @@ describe("automatic top-up support follows the declared providers", () => {
 		const database = new FakeDatabase(
 			[
 				readyState(),
+				clockResponse(),
 				[{ pending: false }],
 				[{ id: "77" }],
 				[{ subscribed: false }],
@@ -141,7 +146,7 @@ describe("automatic top-up support follows the declared providers", () => {
 	});
 
 	it("applies the chargeable-amount guard to the supported provider", async () => {
-		const guarded = new FakeDatabase([readyState()], { strict: true });
+		const guarded = new FakeDatabase([readyState(), clockResponse()], { strict: true });
 		expect(
 			await schedule(
 				guarded,
@@ -149,12 +154,13 @@ describe("automatic top-up support follows the declared providers", () => {
 				automaticTopupDeclaring("apple", nativelyVerified),
 			),
 		).toEqual([]);
-		expect(guarded.queries).toHaveLength(1);
+		expect(guarded.queries).toHaveLength(2);
 
 		// The same policy is terminal, not skipped, under the declarations as they ship.
 		const terminal = new FakeDatabase(
 			[
 				readyState(),
+				clockResponse(),
 				[{ pending: false }],
 				[{ id: "77" }],
 				[{ subscribed: false }],

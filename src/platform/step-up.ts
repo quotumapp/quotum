@@ -13,15 +13,43 @@ import {
 import type { MerchantIdentity, MerchantStore } from "./store";
 
 export function canonicalJson(value: unknown): string {
-	if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-	if (value && typeof value === "object")
-		return `{${Object.keys(value)
-			.sort()
-			.map(
-				(key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`,
-			)
-			.join(",")}}`;
-	return JSON.stringify(value) ?? "null";
+	const out: string[] = [];
+	type Frame = { value: unknown } | { text: string };
+	const stack: Frame[] = [{ value }];
+	while (stack.length > 0) {
+		const frame = stack.pop();
+		if (frame === undefined) break;
+		if ("text" in frame) {
+			out.push(frame.text);
+			continue;
+		}
+		const current = frame.value;
+		if (Array.isArray(current)) {
+			out.push("[");
+			stack.push({ text: "]" });
+			for (let index = current.length - 1; index >= 0; index -= 1) {
+				stack.push({ value: current[index] });
+				if (index > 0) stack.push({ text: "," });
+			}
+			continue;
+		}
+		if (current && typeof current === "object") {
+			const record = current as Record<string, unknown>;
+			const keys = Object.keys(record).sort();
+			out.push("{");
+			stack.push({ text: "}" });
+			for (let index = keys.length - 1; index >= 0; index -= 1) {
+				const key = keys[index] ?? "";
+				stack.push({ value: record[key] });
+				stack.push({ text: ":" });
+				stack.push({ text: JSON.stringify(key) });
+				if (index > 0) stack.push({ text: "," });
+			}
+			continue;
+		}
+		out.push(JSON.stringify(current) ?? "null");
+	}
+	return out.join("");
 }
 export function mutationTarget(method: string, pathname: string, body: unknown): string {
 	return `${method} ${pathname} ${digest(canonicalJson(body))}`;

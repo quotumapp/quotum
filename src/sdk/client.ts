@@ -721,6 +721,8 @@ export class BillingClient {
 		}
 		if (this.options.projectKey !== undefined) {
 			headers.set("x-billing-project-key", this.options.projectKey);
+			// Gateway mode requires the access level explicitly; the project-key client is full.
+			headers.set("x-billing-credential-access", "full");
 		}
 		if (options.operator) {
 			if (

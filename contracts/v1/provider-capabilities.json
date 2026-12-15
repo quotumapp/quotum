@@ -4011,14 +4011,18 @@
             "status": "possible"
           },
           "level": "native",
+          "notes": "Sandbox fixed subscription scope. Other product types and lifecycle actions remain unavailable until separately qualified.",
           "verification": {
             "evidence": {
               "questions": [],
               "scenarios": [],
-              "tests": []
+              "tests": [
+                "tests/integration/paddle-flows.test.ts"
+              ]
             },
-            "status": "planned",
-            "trackedBy": "P4"
+            "note": "Sandbox fixed subscriptions only. A PostgreSQL worker test with a simulated Paddle cancellation verified recovery after a missed webhook.",
+            "status": "conditional",
+            "verifiedOn": "2026-12-15"
           }
         },
         "subscription.uncancel": {

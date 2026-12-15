@@ -359,7 +359,7 @@ export function normalizeStripeSubscription(
 	const status = requireString(input.subscription.status, "Stripe subscription status");
 	const snapshotMetadata = optionalRecord(input.subscription.metadata);
 	const metadata = snapshotMetadata ?? {};
-	const now = input.now ?? new Date();
+	const now = subscriptionStatusTime(input);
 	const subscriptionItem = firstSubscriptionItem(input.subscription);
 	const externalProductId = requireString(
 		subscriptionItemProductId(subscriptionItem) ?? metadata.externalProductId,
@@ -462,6 +462,29 @@ export function normalizeStripeDispute(
 		externalEventId: input.eventId,
 		projectionIdempotencyKey: `stripe:dispute:${disputeId}:reversal`,
 	};
+}
+
+/**
+ * The moment a subscription snapshot's lifecycle is judged against. Explicit callers (tests and
+ * callers with a database clock) can pass `now`; otherwise Stripe's own event time decides, not
+ * this process's clock. A live read stores the event order `stripeLiveReadOrder` derived from when
+ * the read began, so adding the same margin recovers that instant without consulting the host.
+ */
+function subscriptionStatusTime(input: NormalizeStripeSubscriptionInput): Date {
+	if (input.now !== undefined) return input.now;
+	if (
+		typeof input.eventCreated === "number" &&
+		Number.isSafeInteger(input.eventCreated) &&
+		input.eventCreated > 0
+	) {
+		const liveRead =
+			input.projectionReason === "provider_reconciliation" ||
+			input.eventType === "provider_reconciliation";
+		return new Date(
+			(input.eventCreated + (liveRead ? STRIPE_LIVE_READ_ORDER_MARGIN_SECONDS : 0)) * 1000,
+		);
+	}
+	return new Date();
 }
 
 function mapStripeSubscriptionStatus(
@@ -866,7 +889,7 @@ function optionalNonnegativeInteger(value: unknown): number | null {
 /**
  * How far a live read's order sits before the moment the read began. Stripe stamps events with its
  * own clock in whole seconds; the margin keeps an event Stripe created after the read from looking
- * older than it when this host's clock runs ahead of Stripe's.
+ * older than it when Quotum's database clock runs ahead of Stripe's.
  */
 export const STRIPE_LIVE_READ_ORDER_MARGIN_SECONDS = 60;
 

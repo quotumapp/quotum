@@ -117,6 +117,8 @@ export function remoteMcpOpenApi(): PathsObject {
 							},
 						}),
 					},
+					400: error,
+					429: error,
 					default: error,
 				},
 			},
@@ -140,7 +142,11 @@ export function remoteMcpOpenApi(): PathsObject {
 						},
 					},
 				},
-				responses: { 200: { description: "Revoked or unknown token" }, default: error },
+				responses: {
+					200: { description: "Revoked or unknown token" },
+					400: error,
+					default: error,
+				},
 			},
 		},
 		"/mcp": {

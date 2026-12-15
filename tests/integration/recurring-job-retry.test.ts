@@ -143,6 +143,53 @@ localDescribe("Recurring billing job retries", () => {
 		expect(await claimedPeriodIds()).toEqual([periodId]);
 	});
 
+	it("does not mistake recently requeued legacy invoices for new work", async () => {
+		const [id] = await seedUsageInvoicePeriods(context.sql, 1);
+		if (!id) throw new Error("Expected a seeded period");
+		await context.sql`UPDATE usage_invoice_periods SET created_at=now()-interval '48 hours',
+			last_error='previous release', attempts=0, updated_at=now(), invoice_attempted_at=NULL
+			WHERE id=${id}`;
+		expect(await claimedPeriodIds()).toEqual([id]);
+		expect(
+			await context.sql<
+				Array<{ bounded: boolean }>
+			>`SELECT invoice_attempted_at=created_at AS bounded FROM usage_invoice_periods WHERE id=${id}`,
+		).toEqual([{ bounded: true }]);
+		await parkPeriod(id);
+		await expect(
+			context.repository.retryRecurringJob(project, "usage-invoice-period", id),
+		).rejects.toMatchObject({ status: 409 });
+	});
+
+	it("refuses an old parked usage invoice without a confirmed invoice id, but allows a confirmed one", async () => {
+		const [periodId] = await seedUsageInvoicePeriods(context.sql, 1);
+		if (periodId === undefined) throw new Error("Expected a seeded usage invoice period");
+		await parkPeriod(periodId);
+		await context.sql`
+			UPDATE usage_invoice_periods
+			SET updated_at = now() - INTERVAL '25 hours'
+			WHERE id = ${periodId}::uuid
+		`;
+
+		await expect(
+			context.repository.retryRecurringJob(project, "usage-invoice-period", periodId),
+		).rejects.toMatchObject({ status: 409 });
+		const [stillParked] = await context.sql<Array<{ status: string }>>`
+			SELECT status FROM usage_invoice_periods WHERE id = ${periodId}::uuid
+		`;
+		expect(stillParked).toEqual({ status: "failed" });
+
+		// A confirmed invoice id resumes by retrieval, so it may be retried at any age.
+		await context.sql`
+			UPDATE usage_invoice_periods
+			SET external_invoice_id = 'in_confirmed'
+			WHERE id = ${periodId}::uuid
+		`;
+		await expect(
+			context.repository.retryRecurringJob(project, "usage-invoice-period", periodId),
+		).resolves.toEqual({ jobKind: "usage-invoice-period", jobId: periodId, status: "pending" });
+	});
+
 	it("refuses a change that is not parked, unknown, or another project's", async () => {
 		const [changeId] = await seedSubscriptionChanges(context.sql, 1);
 		if (changeId === undefined) throw new Error("Expected a seeded subscription change");
@@ -259,6 +306,14 @@ async function parkChange(changeId: string): Promise<void> {
 		UPDATE subscription_changes
 		SET status = 'failed', attempts = ${RECURRING_JOB_MAX_ATTEMPTS}, last_error = 'parked'
 		WHERE id = ${changeId}::uuid
+	`;
+}
+
+async function parkPeriod(periodId: string): Promise<void> {
+	await context.sql`
+		UPDATE usage_invoice_periods
+		SET status = 'failed', attempts = ${RECURRING_JOB_MAX_ATTEMPTS}, last_error = 'parked'
+		WHERE id = ${periodId}::uuid
 	`;
 }
 

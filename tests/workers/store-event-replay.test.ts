@@ -42,6 +42,7 @@ function createRepository(
 	events: StoreEventReplayJobRow[],
 	options: {
 		succeedError?: Error;
+		succeedErrorFor?: (eventId: string) => Error | undefined;
 		failError?: Error;
 		deferError?: Error;
 		omitDeferral?: boolean;
@@ -74,8 +75,9 @@ function createRepository(
 				workerId: string,
 			) => {
 				calls.push({ method: "markStoreEventReplayJobSucceeded", eventId, workerId });
-				if (options.succeedError !== undefined) {
-					throw options.succeedError;
+				const succeedError = options.succeedErrorFor?.(eventId) ?? options.succeedError;
+				if (succeedError !== undefined) {
+					throw succeedError;
 				}
 			},
 			markStoreEventReplayJobDeferred:
@@ -341,11 +343,17 @@ describe("StoreEventReplayWorker", () => {
 		});
 	});
 
-	it("does not mark processed events failed when success finalization throws", async () => {
-		const finalizationError = new Error("success marker timed out");
-		const { calls, repository } = createRepository([storeEvent()], {
-			succeedError: finalizationError,
+	it("continues remaining events when a success marker fails without marking the event failed", async () => {
+		const events = [storeEvent({ id: "event_1" }), storeEvent({ id: "event_later" })];
+		const { calls, repository } = createRepository(events, {
+			succeedErrorFor: (eventId) =>
+				eventId === "event_1"
+					? new Error("store event replay job event_1 is not locked by worker worker-a")
+					: undefined,
 		});
+		const metrics = createInMemoryBillingMetrics();
+		const { logger, errors } = createRecordingLogger();
+		const providerCalls: string[] = [];
 		const worker = new StoreEventReplayWorker({
 			projectContextResolver: workerProjectResolver,
 			workerId: "worker-a",
@@ -354,16 +362,31 @@ describe("StoreEventReplayWorker", () => {
 			repository,
 			providers: {
 				apple: {
-					replayStoreEvent: async () => ({ status: "processed" }),
+					replayStoreEvent: async (event) => {
+						providerCalls.push(event.id);
+						return { status: "processed" };
+					},
 				},
 				google: null,
 				stripe: null,
 			},
 			now: () => new Date("2026-05-31T00:00:00.000Z"),
 			jitterMs: () => 0,
+			metrics,
+			logger,
 		});
 
-		await expect(worker.runOnce()).rejects.toThrow("success marker timed out");
+		const result = await worker.runOnce();
+
+		expect(result).toEqual({
+			claimed: 2,
+			processed: 1,
+			ignored: 0,
+			retryable: 0,
+			deferred: 0,
+			failed: 1,
+		});
+		expect(providerCalls).toEqual(["event_1", "event_later"]);
 		expect(calls).toEqual([
 			{ method: "claimStoreEventReplayJobs", workerId: "worker-a", limit: 5 },
 			{
@@ -371,7 +394,27 @@ describe("StoreEventReplayWorker", () => {
 				eventId: "event_1",
 				workerId: "worker-a",
 			},
+			{
+				method: "markStoreEventReplayJobSucceeded",
+				eventId: "event_later",
+				workerId: "worker-a",
+			},
 		]);
+		expect(calls.some((call) => isMethod(call, "markStoreEventReplayJobFailed"))).toBe(false);
+		expect(errors).toHaveLength(1);
+		expect(errors[0]?.message).toBe("Store event replay success marker failed");
+		expect(errors[0]?.context).toEqual({
+			eventId: "event_1",
+			provider: "apple",
+			workerId: "worker-a",
+			result: "failed",
+		});
+		expect(metrics.renderPrometheus()).toContain(
+			'billing_store_event_replay_jobs_total{provider="apple",result="failed"} 1',
+		);
+		expect(metrics.renderPrometheus()).toContain(
+			'billing_store_event_replay_jobs_total{provider="apple",result="processed"} 1',
+		);
 	});
 
 	it("marks retryable provider results failed with a retry timestamp", async () => {

@@ -503,8 +503,7 @@ export function createApp({
 	const credentialAccessGate = createCredentialAccessGate(() => app.routes);
 
 	app.derive(async ({ request, path, route, server, set }) => {
-		// Gateway mode reads no credential: the trusted gateway states the access it granted, or
-		// nothing, which means full.
+		// Gateway mode reads no credential: the trusted gateway must state the access it granted.
 		const { project, credentialAccess } =
 			env.authMode === "api_key"
 				? await resolveProjectFromApiKey(request, contextResolver)
@@ -780,13 +779,11 @@ function resolveProjectFromApiKey(
 
 /**
  * What the trusted gateway granted the caller. Read only in gateway mode, under the same trust as
- * `x-billing-project-key`: the gateway must strip any copy a client sends. An unknown value is
- * refused, never read as full.
+ * `x-billing-project-key`: the gateway must strip any copy a client sends. The header is required
+ * and must say full or read_only; an absent or unknown value is refused, never read as full.
  */
 function gatewayCredentialAccess(request: Request): CredentialAccess {
-	const header = request.headers.get("x-billing-credential-access");
-	if (header === null) return "full";
-	const value = header.trim();
+	const value = request.headers.get("x-billing-credential-access")?.trim();
 	if (value === "full" || value === "read_only") return value;
 	throw new InvalidRequestError("X-Billing-Credential-Access must be full or read_only");
 }
@@ -796,8 +793,6 @@ function resolveGatewayProject(
 	resolver: ProjectInstanceContextResolver,
 ): Promise<{ project: ProjectInstanceContext; credentialAccess: CredentialAccess }> {
 	return (async () => {
-		// Before the lookup, so a malformed header costs no database call.
-		const credentialAccess = gatewayCredentialAccess(request);
 		const projectKey = request.headers.get("x-billing-project-key")?.trim();
 		if (projectKey === undefined || projectKey === "") {
 			throw new BillingError(
@@ -806,6 +801,8 @@ function resolveGatewayProject(
 				401,
 			);
 		}
+		// Before the lookup, so a missing or malformed access header costs no database call.
+		const credentialAccess = gatewayCredentialAccess(request);
 		const resolution = await resolver.resolveInstanceKey(projectKey);
 		if (resolution.kind === "unavailable") {
 			throw new BillingError(

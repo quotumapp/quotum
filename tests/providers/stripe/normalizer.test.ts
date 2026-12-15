@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import type Stripe from "stripe";
 import type { SubscriptionStatus } from "../../../src/billing/types";
 import {
@@ -1422,6 +1422,56 @@ describe("Stripe normalizer", () => {
 		expect(june.projectionIdempotencyKey).toContain("period_end:2026-06-30T00:00:00.000Z");
 		expect(july.projectionIdempotencyKey).toContain("period_end:2026-07-31T00:00:00.000Z");
 		expect(june.projectionIdempotencyKey).not.toBe(july.projectionIdempotencyKey);
+	});
+});
+
+describe("subscription status event clock", () => {
+	afterEach(() => setSystemTime());
+
+	it("judges canceled subscription expiry by Stripe event time, not the process clock", () => {
+		const subscription = legacySubscriptionFixture({
+			status: "canceled",
+			current_period_end: pastPeriodEnd,
+		});
+
+		setSystemTime(new Date("2026-05-01T00:00:00.000Z"));
+		const expired = normalizeStripeSubscription({
+			eventId: "evt_deleted_after_period",
+			eventType: "customer.subscription.deleted",
+			eventCreated: Math.floor(Date.parse("2026-06-01T00:00:00.000Z") / 1000),
+			subscription,
+		});
+		expect(expired.subscriptionStatus).toBe("expired");
+
+		setSystemTime(new Date("2026-07-01T00:00:00.000Z"));
+		const cancelled = normalizeStripeSubscription({
+			eventId: "evt_updated_before_period_end",
+			eventType: "customer.subscription.updated",
+			eventCreated: Math.floor(Date.parse("2026-05-01T00:00:00.000Z") / 1000),
+			subscription,
+		});
+		expect(cancelled.subscriptionStatus).toBe("cancelled");
+	});
+
+	it("recovers a live read instant from its order and the margin", () => {
+		const readStartedAt = Math.floor(Date.parse("2026-06-01T00:01:00.000Z") / 1000);
+		const eventCreated = stripeLiveReadOrder(new Date(readStartedAt * 1000));
+		const expiry = readStartedAt - 30;
+		setSystemTime(new Date("2020-01-01T00:00:00.000Z"));
+
+		const command = normalizeStripeSubscription({
+			eventId: "evt_provider_reconciliation",
+			eventType: "provider_reconciliation",
+			projectionReason: "provider_reconciliation",
+			eventCreated,
+			subscription: legacySubscriptionFixture({
+				status: "canceled",
+				current_period_end: expiry,
+			}),
+		});
+
+		expect(eventCreated).toBe(readStartedAt - STRIPE_LIVE_READ_ORDER_MARGIN_SECONDS);
+		expect(command.subscriptionStatus).toBe("expired");
 	});
 });
 

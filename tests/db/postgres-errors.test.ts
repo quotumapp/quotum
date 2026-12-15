@@ -58,6 +58,15 @@ describe("sqlstateOf", () => {
 		expect(sqlstateOf(error)).toBe("40P01");
 	});
 
+	it("reads a SQLSTATE from a joined AggregateError", () => {
+		const error = new AggregateError(
+			[new Error("sibling"), driverError("40P01", "deadlock detected")],
+			"joined statements failed",
+		);
+
+		expect(sqlstateOf(error)).toBe("40P01");
+	});
+
 	it("returns null for null, strings and undefined", () => {
 		expect(sqlstateOf(null)).toBeNull();
 		expect(sqlstateOf("40P01")).toBeNull();

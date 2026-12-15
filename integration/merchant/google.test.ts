@@ -132,6 +132,24 @@ describe("Google OAuth using signed local provider tokens", () => {
 		expect(clientCallback.searchParams.get("code")).toBeTruthy();
 		expect(clientCallback.searchParams.get("state")).toBe(query.get("state"));
 	});
+	it("rechecks the Google sign-in proof when confirming a first authenticator", async () => {
+		const browser = new MerchantBrowser(f);
+		await oauth(browser);
+		await browser.json("/api/platform/session/exchange", {});
+		await oauth(browser, false);
+		const setup = await browser.json<{ secret: string }>(
+			"/api/platform/second-factor/enrolment",
+			{},
+		);
+		f.advance(5 * 60_000 + 1);
+		const result = await browser.request("/api/platform/second-factor/enrolment/confirm", {
+			code: await totpCode(authenticatorSecret(setup.secret)),
+		});
+		expect([result.status, (await result.json()).error.code]).toEqual([
+			403,
+			"FRESH_SIGN_IN_REQUIRED",
+		]);
+	});
 	it("sets an authenticator up on a live Google session only after a fresh Google sign-in", async () => {
 		const browser = new MerchantBrowser(f);
 		await oauth(browser);

@@ -114,7 +114,7 @@ localDescribe("Billing worker lease protection", () => {
 			expect(await run("worker-b")).toMatchObject(
 				kind === "topup" ? { succeeded: 1 } : { usageInvoicesCreated: 1 },
 			);
-			expect(client.invoiceCreateParams).toHaveLength(kind === "topup" ? 1 : 2);
+			expect(client.invoiceCreateParams).toHaveLength(1);
 			expect(invoiceIds.size).toBe(1);
 			expect(clock.active).toBe(0);
 			if (kind === "topup") {

@@ -4,8 +4,10 @@ import { readCappedText } from "../shared/body-limit";
 import { type ElysiaPluginLike, HTTP_APP_CONFIG, operationDetail } from "../shared/http";
 import {
 	displayNameSchema,
+	hasExcessiveJsonDepth,
 	hasUnstorableText,
 	isStorableText,
+	MAX_REQUEST_BODY_DEPTH,
 	urlHasEncodedNul,
 } from "../shared/input-bounds";
 import { hasMediaType } from "../shared/media-type";
@@ -107,6 +109,12 @@ export async function merchantJson(request: Request): Promise<unknown> {
 	// Text Postgres cannot store would fail inside a query as a 503.
 	if (hasUnstorableText(value))
 		throw new MerchantError("INVALID_REQUEST", "Check the form fields and try again.");
+	// Deep nesting could overflow recursive canonicalization or storage walks later.
+	if (hasExcessiveJsonDepth(value))
+		throw new MerchantError(
+			"INVALID_REQUEST",
+			`Request body must not nest more than ${MAX_REQUEST_BODY_DEPTH} levels.`,
+		);
 	return value;
 }
 

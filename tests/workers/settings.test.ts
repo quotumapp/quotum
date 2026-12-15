@@ -94,13 +94,20 @@ describe("worker environment settings", () => {
 			for (const value of ["0", "-1", "", "1.5", "1e2", "9007199254740992"]) {
 				expect(() => loadEnv({ ...source, [setting.variable]: value })).toThrow(setting.variable);
 			}
-			if ("max" in setting) {
-				expect(() => loadWorkerSettings({ [setting.variable]: String(setting.max + 1) })).toThrow(
-					setting.variable,
-				);
-			}
 		});
 	}
+
+	it("rejects values above every configured maximum", () => {
+		const bounded = Object.entries(workerIntegerSettings).flatMap(([, setting]) =>
+			"max" in setting ? [setting] : [],
+		);
+		expect(bounded.length).toBeGreaterThan(0);
+		for (const setting of bounded) {
+			expect(() => loadWorkerSettings({ [setting.variable]: String(setting.max + 1) })).toThrow(
+				setting.variable,
+			);
+		}
+	});
 
 	it("validates programmatic overrides and the erasure budget against its lease", () => {
 		expect(() => resolveWorkerSettings({ ...legacy, projectionSyncBatchSize: 101 })).toThrow(

@@ -807,6 +807,7 @@ function operatorHeaders(projectKey: "acme" | "globex" = "acme"): HeadersInit {
 	return {
 		...authHeaders(projectKey),
 		"x-billing-operator-key": context.env.operatorApiKey ?? "",
+		"x-billing-actor": "integration-admin-operator",
 	};
 }
 

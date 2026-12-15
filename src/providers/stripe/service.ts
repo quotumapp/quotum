@@ -45,12 +45,14 @@ import {
 	type SubscriptionDiscountInput,
 	type SubscriptionDiscountOutcome,
 } from "../../billing/promotions";
-import type {
-	SubscriptionCancellationContext,
-	SubscriptionChangeInput,
-	SubscriptionChangeOperation,
-	SubscriptionChangePreview,
-	UsageInvoiceJob,
+import {
+	type SubscriptionCancellationContext,
+	type SubscriptionChangeInput,
+	type SubscriptionChangeOperation,
+	type SubscriptionChangePreview,
+	USAGE_INVOICE_RESEND_WINDOW_MS,
+	type UsageInvoiceCheckpoint,
+	type UsageInvoiceJob,
 } from "../../billing/recurring";
 import type { ProjectionContract, PurchaseKind, SubscriptionStatus } from "../../billing/types";
 import type {
@@ -210,6 +212,9 @@ export interface StripeBillingClientDependency
 		subscriptionId: string,
 	): Promise<Array<{ id: string; couponId: string | null }>>;
 	retrieveInvoice?(invoiceId: string): Promise<unknown>;
+	findInvoicesByMetadata?(
+		metadata: Record<string, string>,
+	): Promise<Array<Record<string, unknown>>>;
 	createInvoice?(
 		params: Stripe.InvoiceCreateParams,
 		idempotencyKey: string,
@@ -372,6 +377,8 @@ interface StripeBillingRepositoryDependency
 	): Promise<StripeRecordingResult>;
 
 	recordStripeSkippedEvent(input: RecordStripeSkippedEventInput): Promise<StripeRecordingResult>;
+
+	readStripeClock?(): Promise<Date>;
 }
 
 export interface StripeBillingServiceDependencies {
@@ -1350,7 +1357,7 @@ export class StripeBillingService
 			resolved.quantities,
 		);
 		const facts = await paymentSetupPreviewFacts(
-			this.paymentSetupContext(),
+			await this.paymentSetupContext(),
 			parameters,
 			checkConflict,
 		);
@@ -1493,7 +1500,7 @@ export class StripeBillingService
 			input.billingAccountId,
 			input.intent.email ?? null,
 		);
-		return await createPaymentSetup(this.paymentSetupContext(), {
+		return await createPaymentSetup(await this.paymentSetupContext(), {
 			previewToken: input.previewToken,
 			providerCustomerId,
 			providerIdempotencyKey: stripePaymentSetupIdempotencyKey(
@@ -1594,11 +1601,13 @@ export class StripeBillingService
 		};
 	}
 
-	private paymentSetupContext(): PaymentSetupContext {
+	private async paymentSetupContext(): Promise<PaymentSetupContext> {
 		const taxMode = this.dependencies.config.taxMode ?? "disabled";
+		const now = await this.dependencies.repository.readStripeClock?.();
 		return {
 			client: this.dependencies.client,
 			repository: this.dependencies.repository,
+			...(now === undefined ? {} : { now: () => now }),
 			taxMode,
 			startPlanOnSavedCard: (setup, workerId) =>
 				startPlanOnSavedCard(
@@ -1795,7 +1804,7 @@ export class StripeBillingService
 			this.dependencies,
 			billingAccountId,
 			intent,
-			new Date(),
+			(await this.dependencies.repository.readStripeClock?.()) ?? new Date(),
 		);
 		const { refund } = resolved;
 		let cancellation: CommercialPreviewCancellation | null = null;
@@ -1881,6 +1890,7 @@ export class StripeBillingService
 			providerIdempotencyKey: `billing:refund:${executionKey}`,
 			intent: input.intent,
 			refund,
+			now: (await this.dependencies.repository.readStripeClock?.()) ?? new Date(),
 		});
 		const requested = {
 			kind: "refund_request" as const,
@@ -2039,92 +2049,160 @@ export class StripeBillingService
 		return subscription.id;
 	}
 
-	async createUsageInvoice(job: UsageInvoiceJob): Promise<string> {
+	async createUsageInvoice(
+		job: UsageInvoiceJob,
+		checkpoint?: UsageInvoiceCheckpoint,
+		beforeWrite?: () => Promise<void>,
+	): Promise<string> {
+		const client = this.dependencies.client;
 		if (
-			this.dependencies.client.createInvoice === undefined ||
-			this.dependencies.client.addInvoiceLines === undefined ||
-			this.dependencies.client.finalizeInvoice === undefined ||
-			this.dependencies.client.payInvoice === undefined
+			client.createInvoice === undefined ||
+			client.addInvoiceLines === undefined ||
+			client.finalizeInvoice === undefined ||
+			client.payInvoice === undefined
 		) {
 			throw new Error("Stripe invoice operations are unavailable");
 		}
-		const metadata = {
+		const scope = `billing:usage-invoice:${job.jobKind}:${job.jobId}`;
+		const metadata: Record<string, string> = {
 			billingAccountId: job.billingAccountId,
 			usageInvoicePeriodId: job.periodId,
 			usageInvoiceJobKind: job.jobKind,
 			...(job.adjustmentId === null ? {} : { usageInvoiceAdjustmentId: job.adjustmentId }),
 			featureKey: job.featureKey,
 		};
-		// A usage window can close after its subscription ended: an immediate cancellation, here or
-		// in the portal, leaves the last period's overage owed with nothing left to invoice against.
-		// Stripe's invoice `subscription` expects a live subscription, and an invoice without an
-		// explicit method falls back to the subscription's, which ends with it, so the late charge is
-		// billed to the customer against their saved default method instead.
-		const subscriptionEnded = !liveStripeSubscriptionStatuses.has(job.subscriptionStatus);
-		// A late correction is always a credit and is never collected, so it needs no payment
-		// method; demanding one would strand the credit of a customer who has none saved.
-		const endedPaymentMethod =
-			subscriptionEnded && job.amountMinor > 0
-				? await this.endedSubscriptionPaymentMethod(job)
-				: null;
-		const invoiceParams: Stripe.InvoiceCreateParams = {
-			customer: job.externalCustomerId,
-			...(subscriptionEnded
-				? endedPaymentMethod === null
-					? {}
-					: { default_payment_method: endedPaymentMethod }
-				: { subscription: job.externalSubscriptionId }),
-			currency: job.currency,
-			collection_method: "charge_automatically",
-			auto_advance: false,
-			pending_invoice_items_behavior: "exclude",
-			metadata,
-		};
-		if ((this.dependencies.config.taxMode ?? "disabled") !== "disabled") {
-			invoiceParams.automatic_tax = { enabled: true };
-		}
-		const invoice = await this.dependencies.client.createInvoice(
-			invoiceParams,
-			`billing:usage-invoice:${job.jobKind}:${job.jobId}:create`,
-		);
-		const description =
-			job.jobKind === "period"
-				? `${job.featureKey} overage (${job.billableQuantity} billable; ${job.includedQuantity} included)`
-				: `${job.featureKey} late usage correction (${job.adjustmentQuantity ?? "0"})`;
-		const line: Stripe.InvoiceAddLinesParams.Line = {
-			quantity: 1,
-			description,
-			period: {
-				start: Math.floor(new Date(job.periodStartAt).getTime() / 1000),
-				end: Math.floor(new Date(job.periodEndAt).getTime() / 1000) - 1,
-			},
-			metadata,
-		};
-		if (job.jobKind === "period") {
-			line.price_data = {
-				currency: job.currency,
-				product: job.externalProductId,
-				unit_amount: job.amountMinor,
-			};
-		} else {
-			line.amount = job.amountMinor;
-		}
-		await this.dependencies.client.addInvoiceLines(
-			invoice.id,
-			{ lines: [line] },
-			`billing:usage-invoice:${job.jobKind}:${job.jobId}:line`,
-		);
-		await this.dependencies.client.finalizeInvoice(
-			invoice.id,
-			`billing:usage-invoice:${job.jobKind}:${job.jobId}:finalize`,
-		);
-		if (job.amountMinor > 0) {
-			await this.dependencies.client.payInvoice(
-				invoice.id,
-				`billing:usage-invoice:${job.jobKind}:${job.jobId}:pay`,
+		let invoiceId = optionalNonBlankString(job.externalInvoiceId);
+		let snapshot: Record<string, unknown> | null = null;
+		if (invoiceId !== null) {
+			if (client.retrieveInvoice === undefined) {
+				throw new Error("Stripe invoice recovery is unavailable");
+			}
+			snapshot = requireRecord(await client.retrieveInvoice(invoiceId), "Stripe invoice");
+			assertUsageInvoiceIdentity(snapshot, invoiceId, metadata, job);
+		} else if (
+			job.attemptedAt != null &&
+			usageInvoiceLookupDue(job.attemptedAt, await this.dependencies.repository.readStripeClock?.())
+		) {
+			if (client.findInvoicesByMetadata === undefined) {
+				throw new Error("Stripe invoice search is unavailable");
+			}
+			const candidates = await client.findInvoicesByMetadata(metadata);
+			const matches = candidates.filter(
+				(candidate) =>
+					isRecord(candidate) &&
+					optionalNonBlankString(candidate.id) !== null &&
+					usageInvoiceMetadataMatches(candidate.metadata, metadata),
 			);
+			if (matches.length > 1) {
+				throw new Error("Multiple Stripe usage invoices match this job; reconcile before retrying");
+			}
+			const found = matches[0];
+			if (found === undefined) {
+				throw new Error(
+					`Stripe usage invoice for ${job.jobKind} ${job.jobId} could not be confirmed after its idempotency window; reconcile in Stripe before retrying`,
+				);
+			}
+			invoiceId = requireUsageInvoiceId(found.id);
+			if (client.retrieveInvoice === undefined) {
+				throw new Error("Stripe invoice recovery is unavailable");
+			}
+			snapshot = requireRecord(await client.retrieveInvoice(invoiceId), "Stripe invoice");
+			assertUsageInvoiceIdentity(snapshot, invoiceId, metadata, job);
+			// A failed checkpoint aborts before any line, finalization or collection step.
+			await checkpoint?.({ invoiceId });
+		} else {
+			// A usage window can close after its subscription ended: an immediate cancellation, here or
+			// in the portal, leaves the last period's overage owed with nothing left to invoice against.
+			// Stripe's invoice `subscription` expects a live subscription, and an invoice without an
+			// explicit method falls back to the subscription's, which ends with it, so the late charge is
+			// billed to the customer against their saved default method instead.
+			const subscriptionEnded = !liveStripeSubscriptionStatuses.has(job.subscriptionStatus);
+			// Credits need no payment method. A positive late adjustment still requires one.
+			const endedPaymentMethod =
+				subscriptionEnded && job.amountMinor > 0
+					? await this.endedSubscriptionPaymentMethod(job)
+					: null;
+			const invoiceParams: Stripe.InvoiceCreateParams = {
+				customer: job.externalCustomerId,
+				...(subscriptionEnded
+					? endedPaymentMethod === null
+						? {}
+						: { default_payment_method: endedPaymentMethod }
+					: { subscription: job.externalSubscriptionId }),
+				currency: job.currency,
+				collection_method: "charge_automatically",
+				auto_advance: false,
+				pending_invoice_items_behavior: "exclude",
+				metadata,
+			};
+			if ((this.dependencies.config.taxMode ?? "disabled") !== "disabled") {
+				invoiceParams.automatic_tax = { enabled: true };
+			}
+			await beforeWrite?.();
+			const invoice = await client.createInvoice(invoiceParams, `${scope}:create`);
+			invoiceId = requireUsageInvoiceId(invoice.id);
+			// Persisted before any further provider call so a retry can resume this exact invoice.
+			await checkpoint?.({ invoiceId });
 		}
-		return invoice.id;
+		const confirmedInvoiceId = invoiceId;
+		const status =
+			snapshot === null ? "draft" : (optionalNonBlankString(snapshot.status) ?? "unknown");
+		if (status === "paid") return confirmedInvoiceId;
+		if (status !== "draft" && status !== "open") {
+			throw new Error(`Stripe usage invoice ${confirmedInvoiceId} is ${status}`);
+		}
+		if (status === "draft") {
+			if (snapshot === null || !hasUsageInvoiceLine(snapshot, metadata, job)) {
+				const description =
+					job.jobKind === "period"
+						? `${job.featureKey} overage (${job.billableQuantity} billable; ${job.includedQuantity} included)`
+						: `${job.featureKey} late usage correction (${job.adjustmentQuantity ?? "0"})`;
+				const line: Stripe.InvoiceAddLinesParams.Line = {
+					quantity: 1,
+					description,
+					period: {
+						start: Math.floor(new Date(job.periodStartAt).getTime() / 1000),
+						end: Math.floor(new Date(job.periodEndAt).getTime() / 1000) - 1,
+					},
+					metadata,
+				};
+				if (job.jobKind === "period") {
+					line.price_data = {
+						currency: job.currency,
+						product: job.externalProductId,
+						unit_amount: job.amountMinor,
+					};
+				} else {
+					line.amount = job.amountMinor;
+				}
+				await beforeWrite?.();
+				await client.addInvoiceLines(confirmedInvoiceId, { lines: [line] }, `${scope}:line`);
+			}
+			await beforeWrite?.();
+			const finalized = requireRecord(
+				await client.finalizeInvoice(confirmedInvoiceId, `${scope}:finalize`),
+				"Stripe usage invoice",
+			);
+			if (finalized.id === confirmedInvoiceId && finalized.status === "paid")
+				return confirmedInvoiceId;
+			if (finalized.status !== "open" || finalized.id !== confirmedInvoiceId) {
+				throw new Error("Stripe usage invoice finalization could not be confirmed");
+			}
+		}
+		if (job.amountMinor > 0) {
+			if (status === "open" && (snapshot?.attempted !== false || snapshot.amount_paid !== 0)) {
+				throw new Error("Stripe usage invoice payment needs reconciliation");
+			}
+			await beforeWrite?.();
+			const paid = requireRecord(
+				await client.payInvoice(confirmedInvoiceId, `${scope}:pay`),
+				"Stripe usage invoice payment",
+			);
+			if (paid.id !== confirmedInvoiceId || paid.status !== "paid") {
+				throw new Error("Stripe usage invoice payment could not be confirmed");
+			}
+		}
+		return confirmedInvoiceId;
 	}
 
 	/**
@@ -2526,7 +2604,7 @@ export class StripeBillingService
 		const storedEvent = stripeEventFromStoredEvent(event);
 		const paymentSetup = normalizePaymentSetupEvent(parseStripeEvent(storedEvent));
 		if (paymentSetup !== null) {
-			return await applyPaymentSetupEvent(this.paymentSetupContext(), {
+			return await applyPaymentSetupEvent(await this.paymentSetupContext(), {
 				event: paymentSetup,
 				workerId: workerIdOf(event),
 			});
@@ -2560,7 +2638,7 @@ export class StripeBillingService
 			subscription.external_subscription_id,
 			"stripeSubscriptionId",
 		);
-		const readStartedAt = new Date();
+		const readStartedAt = (await this.dependencies.repository.readStripeClock?.()) ?? new Date();
 		const providerSubscription =
 			await this.dependencies.client.retrieveSubscription(stripeSubscriptionId);
 		const result = await this.recordProviderSubscription(
@@ -2580,13 +2658,16 @@ export class StripeBillingService
 	private async recordProviderSubscription(
 		subscription: Record<string, unknown>,
 		eventId: string,
-		readStartedAt: Date = new Date(),
+		readStartedAt?: Date,
 	): Promise<StripeRecordingResult> {
+		const startedAt =
+			readStartedAt ?? (await this.dependencies.repository.readStripeClock?.()) ?? new Date();
 		const command = normalizeStripeSubscription({
 			eventId,
 			eventType: "provider_reconciliation",
-			eventCreated: stripeLiveReadOrder(readStartedAt),
+			eventCreated: stripeLiveReadOrder(startedAt),
 			subscription,
+			now: startedAt,
 			projectionReason: "provider_reconciliation",
 		});
 		return await this.dependencies.repository.recordStripeSubscriptionAndEnqueueProjection({
@@ -2607,7 +2688,7 @@ export class StripeBillingService
 		if (setupId === null) {
 			return { status: "ignored", reason: "payment_setup_reconciliation_without_target" };
 		}
-		return await reconcilePaymentSetup(this.paymentSetupContext(), {
+		return await reconcilePaymentSetup(await this.paymentSetupContext(), {
 			setupId,
 			workerId: workerIdOf(event),
 			attempts: event.attempts,
@@ -2725,7 +2806,7 @@ export class StripeBillingService
 		setup: NormalizedPaymentSetupEvent,
 		rawEvent: unknown,
 	): Promise<StripeWebhookResult> {
-		await enqueuePaymentSetupEvent(this.paymentSetupContext(), {
+		await enqueuePaymentSetupEvent(await this.paymentSetupContext(), {
 			externalEventId: parsed.id,
 			eventType: parsed.type,
 			setup,
@@ -3717,6 +3798,71 @@ function requireRecord(value: unknown, name: string): Record<string, unknown> {
 	}
 
 	return value;
+}
+
+/** Past half of Stripe's idempotency retention, look an invoice up instead of repeating create. */
+function usageInvoiceLookupDue(attemptedAt: string, databaseNow: Date | undefined): boolean {
+	// Only positive evidence that this is a recent attempt permits another keyed create.
+	const age = (databaseNow?.getTime() ?? Number.NaN) - Date.parse(attemptedAt);
+	return !(age >= 0 && age < USAGE_INVOICE_RESEND_WINDOW_MS);
+}
+
+function requireUsageInvoiceId(value: unknown): string {
+	const id = optionalNonBlankString(value);
+	if (id === null) throw new Error("Stripe usage invoice has no id");
+	return id;
+}
+
+function usageInvoiceMetadataMatches(value: unknown, expected: Record<string, string>): boolean {
+	if (!isRecord(value)) return false;
+	return Object.entries(expected).every(([key, entry]) => value[key] === entry);
+}
+
+function assertUsageInvoiceIdentity(
+	snapshot: Record<string, unknown>,
+	invoiceId: string,
+	expected: Record<string, string>,
+	job: UsageInvoiceJob,
+): void {
+	if (optionalNonBlankString(snapshot.id) !== invoiceId) {
+		throw new Error("Stripe usage invoice recovery id mismatch");
+	}
+	if (!usageInvoiceMetadataMatches(snapshot.metadata, expected)) {
+		throw new Error("Stripe usage invoice recovery metadata mismatch");
+	}
+	if (
+		optionalId(snapshot.customer) !== job.externalCustomerId ||
+		snapshot.currency !== job.currency.toLowerCase()
+	) {
+		throw new Error("Stripe usage invoice customer or currency mismatch");
+	}
+	if (snapshot.status !== "draft" && !hasUsageInvoiceLine(snapshot, expected, job)) {
+		throw new Error("Stripe usage invoice is missing its line");
+	}
+}
+
+function hasUsageInvoiceLine(
+	snapshot: Record<string, unknown>,
+	expected: Record<string, string>,
+	job: UsageInvoiceJob,
+): boolean {
+	const lines = requireRecord(snapshot.lines, "Stripe usage invoice lines");
+	if (lines.has_more !== false || !Array.isArray(lines.data)) {
+		throw new Error("Stripe usage invoice line list is incomplete");
+	}
+	if (lines.data.length === 0) return false;
+	const line = lines.data[0];
+	if (
+		lines.data.length !== 1 ||
+		!isRecord(line) ||
+		line.quantity !== 1 ||
+		line.amount !== job.amountMinor ||
+		line.currency !== job.currency.toLowerCase() ||
+		!usageInvoiceMetadataMatches(line.metadata, expected)
+	) {
+		throw new Error("Stripe usage invoice line identity or amount mismatch");
+	}
+	return true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

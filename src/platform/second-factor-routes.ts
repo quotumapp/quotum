@@ -28,6 +28,7 @@ type Actor =
 			kind: "member";
 			userId: string;
 			email: string;
+			sessionId: string;
 			principalId: string;
 	  };
 
@@ -78,22 +79,10 @@ export function registerSecondFactorRoutes(
 		kind: "member",
 		userId: identity.authUserId,
 		email: identity.email,
+		sessionId: identity.sessionId,
 		principalId: identity.principalId,
 	});
-	const startActor = async (request: Request, code: string | undefined): Promise<Actor> => {
-		const bootstrap = await bootstrapActor(request);
-		if (bootstrap) return bootstrap;
-		const identity = await store.authenticate(request);
-		const actor = memberOf(identity);
-		if ((await factor.status(identity.authUserId)).enrolled) {
-			if (!code)
-				throw new MerchantError(
-					"CODE_REQUIRED",
-					"Enter a code shown in your current authenticator to replace it.",
-				);
-			await factor.verifyCode(identity.authUserId, code);
-			return actor;
-		}
+	const requireFirstEnrolmentProof = async (request: Request, identity: MerchantIdentity) => {
 		if (identity.authMethod !== "google") throw bootstrapRequired();
 		const proof = await transient(request);
 		if (
@@ -111,15 +100,30 @@ export function registerSecondFactorRoutes(
 				"Sign in with Google again to set up your authenticator app.",
 				403,
 			);
+	};
+	const startActor = async (request: Request, code: string | undefined): Promise<Actor> => {
+		const bootstrap = await bootstrapActor(request);
+		if (bootstrap) return bootstrap;
+		const identity = await store.authenticate(request);
+		const actor = memberOf(identity);
+		if ((await factor.status(identity.authUserId)).enrolled) {
+			if (!code)
+				throw new MerchantError(
+					"CODE_REQUIRED",
+					"Enter a code shown in your current authenticator to replace it.",
+				);
+			await factor.verifyCode(identity.authUserId, code);
+			return actor;
+		}
+		await requireFirstEnrolmentProof(request, identity);
 		return actor;
 	};
 	const confirmActor = async (request: Request): Promise<Actor> => {
 		const bootstrap = await bootstrapActor(request);
 		if (bootstrap) return bootstrap;
 		const identity = await store.authenticate(request);
-		// A password session that never enrolled cannot finish what an earlier proof started.
-		if (identity.authMethod !== "google" && !(await factor.status(identity.authUserId)).enrolled)
-			throw bootstrapRequired();
+		if (!(await factor.status(identity.authUserId)).enrolled)
+			await requireFirstEnrolmentProof(request, identity);
 		return memberOf(identity);
 	};
 	const principalFor = async (userId: string): Promise<string | null> => {
@@ -136,7 +140,11 @@ export function registerSecondFactorRoutes(
 			const actor = await startActor(request, input.code);
 			return {
 				success: true as const,
-				data: await factor.beginEnrolment({ id: actor.userId, email: actor.email }),
+				data: await factor.beginEnrolment({
+					id: actor.userId,
+					email: actor.email,
+					sessionId: actor.sessionId,
+				}),
 			};
 		},
 		{
@@ -160,6 +168,7 @@ export function registerSecondFactorRoutes(
 				actor.kind === "member" ? actor.principalId : await principalFor(actor.userId);
 			const { recoveryCodes, replaced } = await factor.confirmEnrolment(
 				actor.userId,
+				actor.sessionId,
 				input.code,
 				async (tx, info) => {
 					if (actor.kind === "bootstrap") {

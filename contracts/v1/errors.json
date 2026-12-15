@@ -79,6 +79,18 @@
       ]
     },
     {
+      "code": "APPLE_CATALOG_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
+      "code": "APPLE_EVENT_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
       "code": "APPLE_PROMOTION_NOT_APPLICABLE",
       "sources": [
         "src/db/repository/apple-promotions.ts"
@@ -92,9 +104,21 @@
       ]
     },
     {
+      "code": "APPLE_SECRET_UNAVAILABLE",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
       "code": "APPLE_SIGNED_DATA_INVALID",
       "sources": [
         "src/providers/apple/signed-data-errors.ts"
+      ]
+    },
+    {
+      "code": "APPLE_VALIDATION_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
       ]
     },
     {
@@ -477,6 +501,12 @@
       ]
     },
     {
+      "code": "DISCOUNT_CODE",
+      "sources": [
+        "src/billing/referrals.ts"
+      ]
+    },
+    {
       "code": "DRAFT_CHANGED",
       "sources": [
         "src/platform/onboarding.ts"
@@ -571,6 +601,18 @@
       ]
     },
     {
+      "code": "GOOGLE_CATALOG_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
+      "code": "GOOGLE_EVENT_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
       "code": "GOOGLE_PLAY_ACCOUNT_ID_MISMATCH",
       "sources": [
         "src/providers/google/service.ts"
@@ -617,6 +659,18 @@
       "sources": [
         "src/app/webhook-routes.ts",
         "src/providers/google/pubsub.ts"
+      ]
+    },
+    {
+      "code": "GOOGLE_SECRET_UNAVAILABLE",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
+      "code": "GOOGLE_VALIDATION_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
       ]
     },
     {
@@ -770,6 +824,12 @@
       "code": "INVOICE_NOT_FOUND",
       "sources": [
         "src/db/repository/insights.ts"
+      ]
+    },
+    {
+      "code": "LEASE_LOST",
+      "sources": [
+        "src/db/repository/customer-erasures.ts"
       ]
     },
     {
@@ -993,6 +1053,18 @@
       ]
     },
     {
+      "code": "PADDLE_CATALOG_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_CHECKOUT_AMBIGUOUS",
+      "sources": [
+        "src/providers/paddle/checkout.ts"
+      ]
+    },
+    {
       "code": "PADDLE_CHECKOUT_CLOSED",
       "sources": [
         "src/db/repository/paddle-checkouts.ts"
@@ -1005,9 +1077,27 @@
       ]
     },
     {
+      "code": "PADDLE_CHECKOUT_MISMATCH",
+      "sources": [
+        "src/providers/paddle/checkout.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_CHECKOUT_NOT_FOUND",
+      "sources": [
+        "src/providers/paddle/checkout.ts"
+      ]
+    },
+    {
       "code": "PADDLE_CHECKOUT_PENDING",
       "sources": [
         "src/db/repository/paddle-checkouts.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_CHECKOUT_SCAN_LIMIT",
+      "sources": [
+        "src/providers/paddle/checkout.ts"
       ]
     },
     {
@@ -1036,6 +1126,30 @@
       ]
     },
     {
+      "code": "PADDLE_CUSTOMER_EXISTS_AMBIGUOUS",
+      "sources": [
+        "src/providers/paddle/operation-errors.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_CUSTOMER_EXISTS_CLAIMED",
+      "sources": [
+        "src/providers/paddle/operation-errors.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_CUSTOMER_EXISTS_EMAIL_MISMATCH",
+      "sources": [
+        "src/providers/paddle/operation-errors.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_CUSTOMER_EXISTS_INACTIVE",
+      "sources": [
+        "src/providers/paddle/operation-errors.ts"
+      ]
+    },
+    {
       "code": "PADDLE_CUSTOMER_MISMATCH",
       "sources": [
         "src/providers/paddle/gateway.ts"
@@ -1045,6 +1159,24 @@
       "code": "PADDLE_CUSTOMER_NOT_FOUND",
       "sources": [
         "src/providers/paddle/service.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_CUSTOMER_SCAN_INCOMPLETE",
+      "sources": [
+        "src/providers/paddle/service.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_CUSTOMER_UNRESOLVED",
+      "sources": [
+        "src/providers/paddle/service.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_EVENT_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
       ]
     },
     {
@@ -1062,7 +1194,8 @@
     {
       "code": "PADDLE_OPERATION_INTENT_MISMATCH",
       "sources": [
-        "src/providers/paddle/checkout.ts"
+        "src/providers/paddle/checkout.ts",
+        "src/providers/paddle/service.ts"
       ]
     },
     {
@@ -1098,9 +1231,21 @@
       ]
     },
     {
+      "code": "PADDLE_RATE_LIMITED",
+      "sources": [
+        "src/providers/paddle/operation-errors.ts"
+      ]
+    },
+    {
       "code": "PADDLE_SANDBOX_ONLY",
       "sources": [
         "src/providers/paddle/config.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_SECRET_UNAVAILABLE",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
       ]
     },
     {
@@ -1108,6 +1253,18 @@
       "sources": [
         "src/app/webhook-routes.ts",
         "src/providers/paddle/webhook.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_UNAVAILABLE",
+      "sources": [
+        "src/providers/paddle/operation-errors.ts"
+      ]
+    },
+    {
+      "code": "PADDLE_VALIDATION_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
       ]
     },
     {
@@ -1209,6 +1366,18 @@
       ]
     },
     {
+      "code": "PROJECTION_SECRET_UNAVAILABLE",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
+      "code": "PROJECTION_VALIDATION_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
       "code": "PROJECTION_VERIFICATION_FAILED",
       "sources": [
         "src/composition/connection-validation.ts"
@@ -1295,7 +1464,8 @@
     {
       "code": "PROMOTION_CODE_NOT_FOUND",
       "sources": [
-        "src/billing/promotions.ts"
+        "src/billing/promotions.ts",
+        "src/db/repository/promotions.ts"
       ]
     },
     {
@@ -1455,6 +1625,14 @@
       ]
     },
     {
+      "code": "PROVIDER_OPERATION_ACCOUNT_MISMATCH",
+      "sources": [
+        "src/billing/provider-operations.ts",
+        "src/providers/paddle/checkout.ts",
+        "src/providers/paddle/service.ts"
+      ]
+    },
+    {
       "code": "PROVIDER_OPERATION_FAILED",
       "sources": [
         "src/providers/paddle/operation-errors.ts"
@@ -1467,6 +1645,12 @@
       ]
     },
     {
+      "code": "PROVIDER_OPERATION_NEVER_SENT",
+      "sources": [
+        "src/db/repository/paddle-checkouts.ts"
+      ]
+    },
+    {
       "code": "PROVIDER_OPERATION_PENDING",
       "sources": [
         "src/db/repository/paddle.ts",
@@ -1475,9 +1659,33 @@
       ]
     },
     {
+      "code": "PROVIDER_OPERATION_UNCERTAIN",
+      "sources": [
+        "src/billing/provider-operations.ts"
+      ]
+    },
+    {
       "code": "PROVIDER_REJECTED",
       "sources": [
         "src/platform/auth.ts"
+      ]
+    },
+    {
+      "code": "PROVIDER_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
+      "code": "PROVISIONING_FAILED",
+      "sources": [
+        "src/platform/onboarding.ts"
+      ]
+    },
+    {
+      "code": "PUBLISHED_CATALOG_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
       ]
     },
     {
@@ -1510,6 +1718,12 @@
       "code": "RECEIPT_NOT_FOUND",
       "sources": [
         "src/db/repository/usage-receipts.ts"
+      ]
+    },
+    {
+      "code": "RECIPIENT_ERASED",
+      "sources": [
+        "src/db/repository/referrals.ts"
       ]
     },
     {
@@ -1576,6 +1790,12 @@
       "code": "REFERRAL_SELF",
       "sources": [
         "src/billing/referrals.ts"
+      ]
+    },
+    {
+      "code": "REFERRER_LIMIT_REACHED",
+      "sources": [
+        "src/db/repository/referrals.ts"
       ]
     },
     {
@@ -1661,6 +1881,12 @@
       ]
     },
     {
+      "code": "RESIDUAL_ROWS",
+      "sources": [
+        "src/db/repository/customer-erasures.ts"
+      ]
+    },
+    {
       "code": "RETURN_URL_NOT_ALLOWED",
       "sources": [
         "src/providers/stripe/service.ts"
@@ -1735,6 +1961,12 @@
       ]
     },
     {
+      "code": "STEP_FAILED",
+      "sources": [
+        "src/db/repository/customer-erasures.ts"
+      ]
+    },
+    {
       "code": "STEP_UP_EXPIRED",
       "sources": [
         "src/platform/step-up.ts"
@@ -1796,6 +2028,12 @@
       ]
     },
     {
+      "code": "STRIPE_CATALOG_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
       "code": "STRIPE_CHECKOUT_CLIENT_SECRET_MISSING",
       "sources": [
         "src/providers/stripe/service.ts"
@@ -1818,6 +2056,12 @@
       "code": "STRIPE_CONNECTION_INVALID",
       "sources": [
         "src/composition/stripe-connection-validation.ts"
+      ]
+    },
+    {
+      "code": "STRIPE_EVENT_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
       ]
     },
     {
@@ -1847,6 +2091,18 @@
       "code": "STRIPE_PAYMENT_SETUP_UNSUPPORTED_METHOD",
       "sources": [
         "src/providers/stripe/payment-setup.ts"
+      ]
+    },
+    {
+      "code": "STRIPE_SECRET_UNAVAILABLE",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
+      ]
+    },
+    {
+      "code": "STRIPE_VALIDATION_REQUIRED",
+      "sources": [
+        "src/platform/connections/lifecycle.ts"
       ]
     },
     {
@@ -1880,6 +2136,12 @@
       "sources": [
         "src/db/repository/recurring-pricing.ts",
         "src/db/repository/refund-requests.ts"
+      ]
+    },
+    {
+      "code": "SUBSCRIPTION_HAS_DISCOUNT",
+      "sources": [
+        "src/workers/promotion-maintenance.ts"
       ]
     },
     {
@@ -2011,7 +2273,7 @@
       ]
     }
   ],
-  "description": "Literal Quotum wire error codes. Native Better Auth/provider codes may also pass through; consumers must handle unknown codes. HTTP status and retry headers on the response remain authoritative.",
+  "description": "Quotum wire error codes from error, receipt and readiness literals and their bounded templates. Runtime-generated families such as SQLSTATE_* and native Better Auth/provider codes may also appear; consumers must handle unknown codes. HTTP status and retry headers on the response remain authoritative.",
   "extensible": true,
   "schemaVersion": 1
 }

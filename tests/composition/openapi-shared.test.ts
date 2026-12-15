@@ -65,6 +65,37 @@ describe("shareRepeatedComponents", () => {
 		expect(components(shared).responses).toEqual({ QuotumError400: standardErrorResponse(400) });
 	});
 
+	it("shares standard response headers with the error envelope components", () => {
+		const shared = shareRepeatedComponents(
+			document({
+				"/v1/a": {
+					get: {
+						responses: {
+							400: standardErrorResponse(400),
+							429: standardErrorResponse(429),
+							503: standardErrorResponse(503),
+						},
+					},
+				},
+			}),
+		);
+		const responses = components(shared).responses as Record<
+			string,
+			{ headers?: Record<string, unknown> }
+		>;
+		expect(Object.keys(responses.QuotumError400?.headers ?? {})).toEqual(["X-Request-Id"]);
+		expect(Object.keys(responses.QuotumError429?.headers ?? {}).sort()).toEqual([
+			"RateLimit-Remaining",
+			"RateLimit-Reset",
+			"Retry-After",
+			"X-Request-Id",
+		]);
+		expect(Object.keys(responses.QuotumError503?.headers ?? {}).sort()).toEqual([
+			"Retry-After",
+			"X-Request-Id",
+		]);
+	});
+
 	it("shares parameters several operations use and numbers their variants by use", () => {
 		const optional = header("X-Trace", { required: false });
 		const shared = shareRepeatedComponents(

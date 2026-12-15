@@ -21,6 +21,12 @@ it("renews waiting claims, isolates errors, retries a transient failure, and dro
 	const clock = heartbeatTimers();
 	const calls: string[] = [];
 	const errors: unknown[] = [];
+	const waitingRenewals: Array<() => void> = [];
+	const nextWaitingRenewal = () =>
+		new Promise<void>((resolve) => {
+			waitingRenewals.push(resolve);
+		});
+	const errorReported = createDeferred<void>();
 	let fail = true;
 	const leases = startJobLeases({
 		jobs: ["first", "waiting"],
@@ -28,22 +34,29 @@ it("renews waiting claims, isolates errors, retries a transient failure, and dro
 		timers: clock.timers,
 		async renew(job) {
 			calls.push(job);
+			if (job === "waiting") waitingRenewals.shift()?.();
 			if (job === "first" && fail) throw new Error("database unavailable");
 			return true;
 		},
 		onLost() {},
-		onError: (error) => errors.push(error),
+		onError: (error) => {
+			errors.push(error);
+			errorReported.resolve();
+		},
 	});
+	const firstWaiting = nextWaitingRenewal();
 	clock.tick();
-	await Bun.sleep(0);
+	await Promise.all([firstWaiting, errorReported.promise]);
 	expect(calls).toEqual(["first", "waiting"]);
 	expect(errors).toHaveLength(1);
+	expect(await leases.owns("waiting")).toBe(true);
 	fail = false;
 	expect(await leases.owns("first")).toBe(true);
 	leases.release("first");
 	calls.length = 0;
+	const secondWaiting = nextWaitingRenewal();
 	clock.tick();
-	await Bun.sleep(0);
+	await secondWaiting;
 	expect(calls).toEqual(["waiting"]);
 	expect(await leases.owns("first")).toBe(false);
 	await leases.stop();
@@ -53,6 +66,7 @@ it("renews waiting claims, isolates errors, retries a transient failure, and dro
 it("coalesces overlapping ownership checks and waits for a heartbeat during shutdown", async () => {
 	const clock = heartbeatTimers();
 	const gate = createDeferred<boolean>();
+	const renewCalled = createDeferred<void>();
 	let calls = 0;
 	const leases = startJobLeases({
 		jobs: ["job"],
@@ -60,6 +74,7 @@ it("coalesces overlapping ownership checks and waits for a heartbeat during shut
 		timers: clock.timers,
 		renew: async () => {
 			calls++;
+			renewCalled.resolve();
 			return await gate.promise;
 		},
 		onLost() {},
@@ -73,7 +88,7 @@ it("coalesces overlapping ownership checks and waits for a heartbeat during shut
 	const stopping = leases.stop().then(() => {
 		stopped = true;
 	});
-	await Bun.sleep(0);
+	await renewCalled.promise;
 	expect(calls).toBe(1);
 	expect(stopped).toBe(false);
 	gate.resolve(true);

@@ -92,12 +92,19 @@ describe("driveUserArrivals", () => {
 	});
 
 	it("reports responses drained after the offered-load window separately", async () => {
+		let releaseResponse = () => {};
+		const responseGate = new Promise<void>((resolve) => {
+			releaseResponse = resolve;
+		});
 		const result = await driveUserArrivals(
 			{ users: 1, durationMs: 10, maxInFlight: 1, maxLagMs: 100 },
 			async () => {
-				await Bun.sleep(30);
+				await responseGate;
 				return true;
 			},
+			fakeClock((elapsed) => {
+				if (elapsed > 10) releaseResponse();
+			}, 1),
 		);
 		expect(result.sent).toBe(1);
 		expect(result.inFlightAtEnd).toBe(1);

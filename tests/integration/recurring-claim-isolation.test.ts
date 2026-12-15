@@ -57,6 +57,58 @@ localDescribe("Recurring billing claim isolation", () => {
 		await context.sql.close();
 	});
 
+	it("resumes a checkpointed paid invoice after an operator retry with expired provider keys", async () => {
+		await seedPhase3ControlCatalog(context.sql);
+		await seedOverageSubscriber(context.sql, { account: "retry-lost", provider: "stripe" });
+		await consumeOverage("retry-lost");
+		await closeUsageWindows(context.sql);
+		const stripe = createFakeStripeBillingClient();
+		const adapter = wrapStripeService(
+			new StripeBillingService({
+				config: {
+					projectKey: "acme",
+					checkoutSuccessUrl: "https://app.integration.test/billing/success",
+					checkoutCancelUrl: "https://app.integration.test/billing",
+					portalReturnUrl: "https://app.integration.test/account/billing",
+				},
+				client: {
+					...stripe.client,
+					async payInvoice(id, key) {
+						await stripe.client.payInvoice(id, key);
+						throw new Error("lost payment response");
+					},
+				},
+				repository: context.repository.forProject(project),
+			}),
+		);
+		const errors: string[] = [];
+		expect(await runWorkerOnce(errors, adapter)).toMatchObject({ failed: 1 });
+		expect(errors).toEqual(["lost payment response"]);
+		const [row] = await context.sql<Array<{ id: string; external_invoice_id: string }>>`
+			UPDATE usage_invoice_periods SET
+				invoice_attempted_at = now() - interval '48 hours', status = 'failed',
+				attempts = ${RECURRING_JOB_MAX_ATTEMPTS}
+			WHERE status = 'pending' AND external_invoice_id IS NOT NULL AND invoice_attempted_at IS NOT NULL
+			RETURNING id, external_invoice_id`;
+		if (!row) throw new Error("Missing durable invoice checkpoint");
+		stripe.expireIdempotencyKeys();
+		await context.repository.retryRecurringJob(project, "usage-invoice-period", row.id);
+		expect(await runWorkerOnce(errors, adapter)).toMatchObject({
+			usageInvoicesCreated: 1,
+			failed: 0,
+		});
+		expect(stripe.invoiceCreateParams).toHaveLength(1);
+		expect(stripe.calls.filter((call) => call.startsWith("payInvoice:"))).toHaveLength(1);
+		expect(
+			await context.sql<
+				Array<{ status: string; external_invoice_id: string; original_attempt: boolean }>
+			>`SELECT status, external_invoice_id, invoice_attempted_at < now() - interval '47 hours' AS original_attempt
+			FROM usage_invoice_periods WHERE id = ${row.id}`,
+		).toEqual([
+			{ status: "invoiced", external_invoice_id: row.external_invoice_id, original_attempt: true },
+		]);
+	});
+
 	it("invoices other periods while a period without a Stripe customer fails on its own", async () => {
 		await seedPhase3ControlCatalog(context.sql);
 		await seedOverageSubscriber(context.sql, { account: "iso-apple", provider: "apple" });

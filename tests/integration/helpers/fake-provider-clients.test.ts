@@ -195,23 +195,21 @@ describe("fake provider clients", () => {
 			refund: stripeRefundObject(),
 		});
 
-		expect(checkout.kind).toBe("credit_purchase");
-		if (checkout.kind === "credit_purchase") {
-			expect(checkout.externalProductId).toBe("prod_stripe_credits_10");
-			expect(checkout.externalPriceId).toBe("price_credits_10");
-			expect(checkout.amountPaidCents).toBe(499);
-			expect(checkout.currency).toBe("usd");
-			expect(checkout.purchasedAt.toISOString()).toBe(
-				new Date(session.created * 1000).toISOString(),
-			);
-		}
-		expect(refund.kind).toBe("credit_reversal");
-		if (refund.kind === "credit_reversal") {
-			expect(refund.reversalReason).toBe("refund");
-			expect(refund.paymentIntentId).toBe("pi_integration");
-			expect(refund.reversalAmount).toBe(499);
-			expect(refund.reversalCurrency).toBe("usd");
-		}
+		expect(checkout).toMatchObject({
+			kind: "credit_purchase",
+			externalProductId: "prod_stripe_credits_10",
+			externalPriceId: "price_credits_10",
+			amountPaidCents: 499,
+			currency: "usd",
+			purchasedAt: new Date(session.created * 1000),
+		});
+		expect(refund).toMatchObject({
+			kind: "credit_reversal",
+			reversalReason: "refund",
+			paymentIntentId: "pi_integration",
+			reversalAmount: 499,
+			reversalCurrency: "usd",
+		});
 	});
 
 	it("captures Stripe Checkout and Portal request params", async () => {

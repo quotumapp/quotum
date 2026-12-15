@@ -1161,6 +1161,7 @@ CREATE TABLE IF NOT EXISTS usage_invoice_periods (
 		status IN ('pending', 'processing', 'invoiced', 'credited', 'failed')
 	),
 	external_invoice_id TEXT,
+	invoice_attempted_at TIMESTAMPTZ,
 	attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
 	last_error TEXT,
 	locked_at TIMESTAMPTZ,
@@ -1215,6 +1216,7 @@ CREATE TABLE IF NOT EXISTS usage_invoice_adjustments (
 		status IN ('pending', 'processing', 'invoiced', 'credited', 'failed')
 	),
 	external_invoice_id TEXT,
+	invoice_attempted_at TIMESTAMPTZ,
 	attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
 	last_error TEXT,
 	locked_at TIMESTAMPTZ,
@@ -1604,6 +1606,7 @@ CREATE TABLE IF NOT EXISTS auto_topup_states (
 	spend_minor_in_interval BIGINT NOT NULL DEFAULT 0 CHECK (spend_minor_in_interval >= 0),
 	consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
 	cooldown_until TIMESTAMPTZ,
+	cooldown_job_id UUID,
 	circuit_opened_at TIMESTAMPTZ,
 	last_attempt_at TIMESTAMPTZ,
 	last_success_at TIMESTAMPTZ,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setSystemTime } from "bun:test";
 import type Stripe from "stripe";
 import type { AutoTopupJob } from "../../../src/billing/auto-topup";
 import type { UsageInvoiceJob } from "../../../src/billing/recurring";
@@ -99,6 +99,8 @@ function serviceFixture(
 		finalizedInvoice?: Record<string, unknown>;
 		paidInvoice?: Record<string, unknown>;
 		payInvoiceError?: unknown;
+		/** Database clock pinned for live reconciliation read ordering. */
+		databaseNow?: Date;
 	} = {},
 ) {
 	const calls: unknown[] = [];
@@ -372,6 +374,9 @@ function serviceFixture(
 				calls.push({ method: "recordStripeInvoiceReversalAndEnqueueProjection", input });
 				repositoryInputs.push(input);
 				return Promise.resolve(recordingResult());
+			},
+			readStripeClock() {
+				return Promise.resolve(overrides.databaseNow ?? new Date());
 			},
 			recordStripeSkippedEvent(input) {
 				calls.push({ method: "recordStripeSkippedEvent", input });
@@ -2532,6 +2537,27 @@ describe("StripeBillingService", () => {
 			externalEventId: null,
 			projectionReason: "provider_reconciliation",
 		});
+	});
+
+	it("orders a live read by the database clock when the host clock runs ahead", async () => {
+		const databaseNow = new Date("2026-06-01T12:00:00.250Z");
+		const { repositoryInputs, service } = serviceFixture({
+			databaseNow,
+			retrievedSubscription: subscriptionObject(),
+		});
+		setSystemTime(new Date(databaseNow.getTime() + 2 * 86_400_000));
+		try {
+			expect(await service.reconcileSubscription(reconciliationSubscription())).toEqual({
+				status: "processed",
+			});
+		} finally {
+			setSystemTime();
+		}
+		const order =
+			(repositoryInputs[0] as { providerEventCreated?: number }).providerEventCreated ?? 0;
+		expect(order).toBe(
+			Math.floor(databaseNow.getTime() / 1000) - STRIPE_LIVE_READ_ORDER_MARGIN_SECONDS,
+		);
 	});
 
 	it("returns skipped when Stripe subscription reconciliation recording skips", async () => {

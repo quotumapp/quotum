@@ -53,6 +53,24 @@ describe("fake Stripe idempotency", () => {
 		).rejects.toMatchObject(idempotencyError);
 	});
 
+	it("expires keys like Stripe after its retention window", async () => {
+		const client = new FakeStripeBillingClient(
+			buildStripeConfig({
+				secretKey: "sk_test_fake",
+				webhookSecret: "whsec_fake",
+				checkoutSuccessUrl: "https://app.example.com/success",
+				checkoutCancelUrl: "https://app.example.com/cancel",
+				portalReturnUrl: "https://app.example.com/account",
+			}),
+		);
+		const first = await client.createInvoice({ customer: "cus_1", currency: "usd" }, "key_1");
+		client.expireIdempotencyKeys();
+		const second = await client.createInvoice({ customer: "cus_1", currency: "usd" }, "key_1");
+
+		expect(second.id).not.toBe(first.id);
+		expect(client.invoiceCreateParams).toHaveLength(2);
+	});
+
 	it("rejects a promotion key reused with different parameters", async () => {
 		const promotions = createFakeStripePromotions();
 		await promotions.createCoupon({ id: "coupon_1", percent_off: 10, duration: "once" }, "key_1");

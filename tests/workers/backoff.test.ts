@@ -7,6 +7,7 @@ import {
 	calculateRetryDelayMs,
 	normalizeWorkerError,
 } from "../../src/workers/backoff";
+import { PROPERTY_SEED } from "../helpers/property";
 
 describe("projection worker backoff", () => {
 	it("rounds relative retry jitter up without reviving exhausted attempts", () => {
@@ -80,13 +81,9 @@ describe("projection worker backoff", () => {
 						now,
 						jitterMs: 0,
 					});
-					if (attempts + 1 >= maxAttempts) {
-						expect(next).toBeNull();
-						return;
-					}
-					if (next === null) {
-						throw new Error("expected a retry delay");
-					}
+					const exhausted = attempts + 1 >= maxAttempts;
+					expect(next === null).toBe(exhausted);
+					if (next === null) return;
 					const delay = next.getTime() - now.getTime();
 					expect(delay).toBeGreaterThanOrEqual(60_000);
 					expect(delay).toBeLessThanOrEqual(86_400_000);
@@ -96,11 +93,10 @@ describe("projection worker backoff", () => {
 						now,
 						jitterMs: 0,
 					});
-					if (later !== null) {
-						expect(later.getTime()).toBeGreaterThanOrEqual(next.getTime());
-					}
+					expect(later === null || later.getTime() >= next.getTime()).toBe(true);
 				},
 			),
+			{ seed: PROPERTY_SEED },
 		);
 	});
 
@@ -138,6 +134,7 @@ describe("projection worker backoff", () => {
 					expect(delay).toBeLessThanOrEqual(86_400_000 + jitterMs);
 				},
 			),
+			{ seed: PROPERTY_SEED },
 		);
 	});
 

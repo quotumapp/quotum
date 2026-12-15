@@ -166,17 +166,21 @@ test("documents request bodies, required headers and the named schemas clients i
 		"X-Billing-Actor!",
 		"Idempotency-Key!",
 	]);
-	// The recurring billing retries sit behind the operator key like the other recovery routes.
+	// The recovery mutations sit behind the operator key and require an actor like other operator writes.
 	for (const path of [
+		"/v1/admin/store-events/{eventId}/replay",
+		"/v1/admin/reconciliation/subscriptions/run",
 		"/v1/admin/projection-jobs/{jobId}/retry",
 		"/v1/admin/subscription-changes/{changeId}/retry",
 		"/v1/admin/usage-invoice-periods/{periodId}/retry",
 		"/v1/admin/usage-invoice-adjustments/{adjustmentId}/retry",
-	])
+	]) {
+		expect(headers(operation(path, "post")), path).toEqual(["X-Billing-Actor!"]);
 		expect(operation(path, "post").security, path).toEqual([
 			{ projectKey: [], operatorKey: [] },
 			{ gatewayProject: [], operatorKey: [] },
 		]);
+	}
 	expect(jsonBody(operation("/v1/purchases/verify", "post"))).toBeDefined();
 	expect(consume.parameters).toContainEqual({
 		in: "header",
@@ -184,11 +188,87 @@ test("documents request bodies, required headers and the named schemas clients i
 		required: true,
 		schema: { type: "string", minLength: 1, maxLength: 200 },
 	});
+	const checkoutKeySchema = {
+		type: "string",
+		minLength: 1,
+		maxLength: 200,
+		pattern: "^[A-Za-z0-9._:-]{1,200}$",
+	} as const;
+	for (const path of [
+		"/v1/billing-accounts/{billingAccountId}/providers/paddle/checkout-sessions",
+		"/v1/billing-accounts/{billingAccountId}/providers/stripe/checkout-sessions",
+	]) {
+		expect(operation(path, "post").parameters, path).toContainEqual({
+			in: "header",
+			name: "Idempotency-Key",
+			required: path.includes("/paddle/"),
+			schema: checkoutKeySchema,
+		});
+	}
+	const merchantKeySchema = {
+		type: "string",
+		minLength: 8,
+		maxLength: 128,
+		pattern: "^[A-Za-z0-9._:-]{8,128}$",
+	};
+	for (const [path, method] of [
+		["/api/platform/signup-intent", "post"],
+		["/api/billing/admin/catalog/publish", "post"],
+		["/api/auth/sign-in/email", "post"],
+	] as const) {
+		const parameter = (operation(path, method).parameters ?? []).find(
+			(entry) =>
+				(entry as { in?: string; name?: string }).in === "header" &&
+				(entry as { name?: string }).name === "Idempotency-Key",
+		) as { required?: boolean; schema?: unknown } | undefined;
+		expect({ path, required: parameter?.required, schema: parameter?.schema }).toEqual({
+			path,
+			required: true,
+			schema: merchantKeySchema,
+		});
+	}
+	const responseHeaders = (entry: OperationObject, status: string) =>
+		entry.responses?.[status] as { headers?: Record<string, unknown> } | undefined;
+	const quota = responseHeaders(consume, "200")?.headers ?? {};
+	expect(quota).toHaveProperty("X-Request-Id");
+	expect(quota).toHaveProperty("RateLimit-Remaining");
+	expect(quota).toHaveProperty("RateLimit-Reset");
+	const limited = responseHeaders(consume, "429")?.headers ?? {};
+	expect(limited).toHaveProperty("X-Request-Id");
+	expect(limited).toHaveProperty("Retry-After");
+	expect(limited).toHaveProperty("RateLimit-Remaining");
+	expect(limited).toHaveProperty("RateLimit-Reset");
+	expect(responseHeaders(consume, "503")?.headers).toHaveProperty("Retry-After");
+	// The Stripe portal route is not behind a project limiter; only the common request ID applies.
+	const portalOperation = operation(
+		"/v1/billing-accounts/{billingAccountId}/providers/stripe/portal-sessions",
+		"post",
+	);
+	const portalOk = responseHeaders(portalOperation, "200")?.headers ?? {};
+	expect(portalOk).toHaveProperty("X-Request-Id");
+	expect(portalOk).not.toHaveProperty("RateLimit-Remaining");
+	const signupHeaders =
+		responseHeaders(operation("/api/platform/signup-intent", "post"), "429")?.headers ?? {};
+	expect(signupHeaders).toHaveProperty("X-Request-Id");
+	expect(signupHeaders).toHaveProperty("Retry-After");
+	const merchantBilling = operation("/api/billing/admin/catalog/publish", "post");
+	const merchantOk = responseHeaders(merchantBilling, "200")?.headers ?? {};
+	expect(merchantOk).toHaveProperty("X-Request-Id");
+	expect(merchantOk).not.toHaveProperty("RateLimit-Remaining");
+	expect(responseHeaders(merchantBilling, "429")?.headers).toHaveProperty("Retry-After");
+	expect(responseHeaders(operation("/health", "get"), "200")?.headers).toHaveProperty(
+		"X-Request-Id",
+	);
+	// Setup-only ingress apps are rate limited but have no request-id middleware.
+	const ingressHeaders =
+		responseHeaders(
+			operation("/v1/projects/{projectKey}/connections/{versionId}/webhooks/{provider}", "post"),
+			"200",
+		)?.headers ?? {};
+	expect(ingressHeaders).toHaveProperty("RateLimit-Remaining");
+	expect(ingressHeaders).not.toHaveProperty("X-Request-Id");
 	// The portal session body is optional; only a present body must match its schema.
-	expect(
-		operation("/v1/billing-accounts/{billingAccountId}/providers/stripe/portal-sessions", "post")
-			.requestBody,
-	).toMatchObject({ required: false });
+	expect(portalOperation.requestBody).toMatchObject({ required: false });
 	expect(consume.requestBody).toMatchObject({ required: true });
 	const queryNames = (entry: OperationObject) =>
 		(entry.parameters ?? [])
@@ -238,6 +318,28 @@ test("documents request bodies, required headers and the named schemas clients i
 		"ReadinessBlockerDetail",
 	])
 		expect(document.components?.schemas?.[name], name).toBeDefined();
+	expect(document.components?.schemas?.MerchantErrorBody).toMatchObject({
+		properties: {
+			error: {
+				properties: {
+					details: { type: "object", additionalProperties: {} },
+				},
+			},
+		},
+	});
+	const adoption = jsonBody(operation("/v1/admin/catalog/bindings/adopt", "post")) as
+		| { anyOf?: unknown[]; oneOf?: unknown[] }
+		| undefined;
+	expect(adoption?.anyOf).toHaveLength(3);
+	expect(adoption?.oneOf).toBeUndefined();
+	const capabilityVerdict = document.components?.schemas?.CapabilityVerdict as
+		| { description?: string }
+		| undefined;
+	const runtimeCapabilityVerdict = document.components?.schemas?.RuntimeCapabilityVerdict as
+		| { description?: string }
+		| undefined;
+	expect(capabilityVerdict?.description).toContain("declaration vocabulary");
+	expect(runtimeCapabilityVerdict?.description).toContain("runtime reads");
 	const readiness = operation("/api/platform/environments/readiness", "post");
 	expect(
 		(

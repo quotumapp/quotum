@@ -223,7 +223,7 @@ describe("error inventory", () => {
 		return new Map(registry.codes.map(({ code, sources }) => [code, sources]));
 	}
 
-	it("records capability and ledger errors, keeping receipt statuses out of HTTP errors", async () => {
+	it("records capability, ledger and receipt errors without classification changes", async () => {
 		const codes = await inventory();
 		for (const { code } of Object.values(capabilityErrorCodes))
 			expect(codes.get(code), code).toEqual(["src/billing/errors.ts"]);
@@ -233,11 +233,16 @@ describe("error inventory", () => {
 			"PROVIDER_ACTION_REQUIRED",
 			"PROVIDER_CAPABILITY_NOT_CONFIGURED",
 			"PROVIDER_CAPABILITY_UNSUPPORTED",
+			"PROVIDER_OPERATION_ACCOUNT_MISMATCH",
 			"PROVIDER_OPERATION_FAILED",
 			"PROVIDER_OPERATION_LEASE_LOST",
+			"PROVIDER_OPERATION_NEVER_SENT",
 			"PROVIDER_OPERATION_PENDING",
+			"PROVIDER_OPERATION_UNCERTAIN",
 		]);
-		expect(codes.has("PROVIDER_OPERATION_UNCERTAIN")).toBe(false);
+		expect(codes.get("PROVIDER_OPERATION_UNCERTAIN")).toEqual([
+			"src/billing/provider-operations.ts",
+		]);
 		expect(codes.get("UNAUTHORIZED")).toContain("src/app.ts");
 		expect(
 			[...codes]
@@ -291,5 +296,41 @@ describe("error inventory", () => {
 			"src/app/provider-services.ts",
 			"src/billing/errors.ts",
 		]);
+	});
+
+	it("inventories receipt, readiness, template, SQL and helper-argument codes", async () => {
+		const codes = await inventory();
+		for (const [code, sources] of [
+			["PADDLE_RATE_LIMITED", ["src/providers/paddle/operation-errors.ts"]],
+			["PADDLE_UNAVAILABLE", ["src/providers/paddle/operation-errors.ts"]],
+			["PADDLE_CUSTOMER_EXISTS_CLAIMED", ["src/providers/paddle/operation-errors.ts"]],
+			["PADDLE_CHECKOUT_MISMATCH", ["src/providers/paddle/checkout.ts"]],
+			["PADDLE_CUSTOMER_UNRESOLVED", ["src/providers/paddle/service.ts"]],
+			[
+				"PROVIDER_OPERATION_ACCOUNT_MISMATCH",
+				[
+					"src/billing/provider-operations.ts",
+					"src/providers/paddle/checkout.ts",
+					"src/providers/paddle/service.ts",
+				],
+			],
+			["PROVIDER_OPERATION_NEVER_SENT", ["src/db/repository/paddle-checkouts.ts"]],
+			["PROVIDER_REQUIRED", ["src/platform/connections/lifecycle.ts"]],
+			["PUBLISHED_CATALOG_REQUIRED", ["src/platform/connections/lifecycle.ts"]],
+			["STRIPE_EVENT_REQUIRED", ["src/platform/connections/lifecycle.ts"]],
+			["PROJECTION_VALIDATION_REQUIRED", ["src/platform/connections/lifecycle.ts"]],
+			["PROJECTION_SECRET_UNAVAILABLE", ["src/platform/connections/lifecycle.ts"]],
+			["LEASE_LOST", ["src/db/repository/customer-erasures.ts"]],
+			["STEP_FAILED", ["src/db/repository/customer-erasures.ts"]],
+			["RESIDUAL_ROWS", ["src/db/repository/customer-erasures.ts"]],
+			["PROVISIONING_FAILED", ["src/platform/onboarding.ts"]],
+			["RECIPIENT_ERASED", ["src/db/repository/referrals.ts"]],
+			["REFERRER_LIMIT_REACHED", ["src/db/repository/referrals.ts"]],
+			["SUBSCRIPTION_HAS_DISCOUNT", ["src/workers/promotion-maintenance.ts"]],
+			["DISCOUNT_CODE", ["src/billing/referrals.ts"]],
+		] as const)
+			expect(codes.get(code), code).toEqual([...sources]);
+		// Open-ended SQLSTATE_* templates stay unknown rather than being guessed into the inventory.
+		expect(codes.has("SQLSTATE_23505")).toBe(false);
 	});
 });

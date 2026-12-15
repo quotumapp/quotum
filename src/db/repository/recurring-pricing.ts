@@ -18,13 +18,14 @@ import {
 	defaultChangeTiming,
 	stripeProrationForChange,
 } from "../../billing/pricing";
-import type {
-	RecurringJobKind,
-	SubscriptionCancellationContext,
-	SubscriptionChangeInput,
-	SubscriptionChangeOperation,
-	SubscriptionChangePreview,
-	UsageInvoiceJob,
+import {
+	type RecurringJobKind,
+	type SubscriptionCancellationContext,
+	type SubscriptionChangeInput,
+	type SubscriptionChangeOperation,
+	type SubscriptionChangePreview,
+	USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS,
+	type UsageInvoiceJob,
 } from "../../billing/recurring";
 import type { BillingChannel, BillingProvider, SubscriptionStatus } from "../../billing/types";
 import type { ProjectInstanceContext } from "../../projects/context";
@@ -651,7 +652,9 @@ export class RecurringPricingRepository extends RepositoryModule {
 	 * reason it was parked remains visible until the job succeeds. A subscription change that carried
 	 * a promotion redemption or came from a catalog migration is refused: parking released that
 	 * redemption and failed that migration job, so applying the change again would skip the discount
-	 * or leave the migration marked failed.
+	 * or leave the migration marked failed. A usage invoice job without a confirmed provider invoice
+	 * is refused once Stripe's idempotency window has passed, because retrying could create a second
+	 * invoice for the same usage.
 	 */
 	async retryRecurringJob(
 		project: ProjectInstanceContext,
@@ -660,7 +663,11 @@ export class RecurringPricingRepository extends RepositoryModule {
 	): Promise<{ jobKind: RecurringJobKind; jobId: string; status: "pending" }> {
 		const projectId = project.projectInstanceId;
 		return await this.transaction(async (tx) => {
-			const current = await executeOne<{ status: string }>(
+			const current = await executeOne<{
+				status: string;
+				external_invoice_id?: string | null;
+				idempotency_window_expired?: boolean;
+			}>(
 				tx,
 				jobKind === "subscription-change"
 					? drizzleSql`
@@ -670,12 +677,20 @@ export class RecurringPricingRepository extends RepositoryModule {
 					`
 					: jobKind === "usage-invoice-period"
 						? drizzleSql`
-							SELECT status FROM usage_invoice_periods
+							SELECT status, external_invoice_id,
+								(external_invoice_id IS NULL AND
+									COALESCE(invoice_attempted_at, LEAST(created_at, updated_at))
+									<= clock_timestamp() - ${USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS} * interval '1 millisecond') AS idempotency_window_expired
+							FROM usage_invoice_periods
 							WHERE project_id = ${projectId} AND id = ${jobId}::uuid
 							FOR UPDATE
 						`
 						: drizzleSql`
-							SELECT status FROM usage_invoice_adjustments
+							SELECT status, external_invoice_id,
+								(external_invoice_id IS NULL AND
+									COALESCE(invoice_attempted_at, LEAST(created_at, updated_at))
+									<= clock_timestamp() - ${USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS} * interval '1 millisecond') AS idempotency_window_expired
+							FROM usage_invoice_adjustments
 							WHERE project_id = ${projectId} AND id = ${jobId}::bigint
 							FOR UPDATE
 						`,
@@ -690,6 +705,11 @@ export class RecurringPricingRepository extends RepositoryModule {
 				throw new PersistenceConflictError(
 					`Recurring billing job ${jobKind} ${jobId} is ${current.status}; only failed jobs can be retried`,
 					"RECURRING_JOB_NOT_FAILED",
+				);
+			}
+			if (jobKind !== "subscription-change" && current.idempotency_window_expired === true) {
+				throw new PersistenceConflictError(
+					`Usage invoice job ${jobKind} ${jobId} has no confirmed invoice and Stripe has expired its idempotency window; reconcile it in Stripe before retrying`,
 				);
 			}
 			if (jobKind === "subscription-change") {
@@ -887,7 +907,15 @@ export class RecurringPricingRepository extends RepositoryModule {
 					)
 					UPDATE usage_invoice_periods periods
 					SET status = 'processing', locked_at = now(), locked_by = ${workerId},
-						attempts = attempts + 1, updated_at = now()
+						attempts = attempts + 1,
+						invoice_attempted_at = COALESCE(
+							periods.invoice_attempted_at,
+							-- An upgraded job may already have reached Stripe before a long outage.
+							-- Retry counters can be reset and heartbeats move updated_at forward.
+							CASE WHEN periods.status = 'processing' OR periods.attempts > 0 OR periods.last_error IS NOT NULL
+								THEN LEAST(periods.created_at, periods.updated_at) ELSE now() END
+						),
+						updated_at = now()
 					FROM due WHERE periods.id = due.id
 					RETURNING periods.id, periods.project_id,
 						(SELECT projects.key FROM projects projects WHERE projects.id = periods.project_id)
@@ -929,7 +957,15 @@ export class RecurringPricingRepository extends RepositoryModule {
 					)
 					UPDATE usage_invoice_adjustments adjustment
 					SET status = 'processing', locked_at = now(), locked_by = ${workerId},
-						attempts = attempts + 1, updated_at = now()
+						attempts = attempts + 1,
+						invoice_attempted_at = COALESCE(
+							adjustment.invoice_attempted_at,
+							-- An upgraded job may already have reached Stripe before a long outage.
+							-- Retry counters can be reset and heartbeats move updated_at forward.
+							CASE WHEN adjustment.status = 'processing' OR adjustment.attempts > 0 OR adjustment.last_error IS NOT NULL
+								THEN LEAST(adjustment.created_at, adjustment.updated_at) ELSE now() END
+						),
+						updated_at = now()
 					FROM due WHERE adjustment.id = due.id
 					RETURNING adjustment.id, adjustment.project_id, adjustment.closed_period_id,
 						(SELECT projects.key FROM projects projects WHERE projects.id = adjustment.project_id)
@@ -981,6 +1017,44 @@ export class RecurringPricingRepository extends RepositoryModule {
 		});
 	}
 
+	/**
+	 * Persists the invoice id right after the provider creates it, fenced by the worker's lease.
+	 * A lost lease or an already different confirmed invoice leaves the row untouched and throws,
+	 * so the provider workflow stops before adding lines, finalizing or paying.
+	 */
+	async checkpointUsageInvoice(
+		projectInstanceId: string,
+		jobKind: UsageInvoiceJob["jobKind"],
+		jobId: string,
+		externalInvoiceId: string,
+		workerId: string,
+	): Promise<void> {
+		if (externalInvoiceId.trim() === "") throw new Error("Invalid usage invoice checkpoint");
+		const row = await executeOne(
+			this.database,
+			jobKind === "period"
+				? drizzleSql`
+					UPDATE usage_invoice_periods
+					SET external_invoice_id = ${externalInvoiceId}, updated_at = now()
+					WHERE project_id = ${projectInstanceId} AND id = ${jobId}::uuid
+						AND status = 'processing' AND locked_by = ${workerId}
+						AND (external_invoice_id IS NULL OR external_invoice_id = ${externalInvoiceId})
+					RETURNING id
+				`
+				: drizzleSql`
+					UPDATE usage_invoice_adjustments
+					SET external_invoice_id = ${externalInvoiceId}, updated_at = now()
+					WHERE project_id = ${projectInstanceId} AND id = ${jobId}::bigint
+						AND status = 'processing' AND locked_by = ${workerId}
+						AND (external_invoice_id IS NULL OR external_invoice_id = ${externalInvoiceId})
+					RETURNING id
+				`,
+		);
+		if (row === null) {
+			throw new Error("Usage invoice checkpoint lost ownership or changed identity");
+		}
+	}
+
 	async markUsageInvoiceSucceeded(
 		projectInstanceId: string,
 		jobKind: UsageInvoiceJob["jobKind"],
@@ -997,6 +1071,7 @@ export class RecurringPricingRepository extends RepositoryModule {
 						last_error = NULL, locked_at = NULL, locked_by = NULL, updated_at = now()
 					WHERE project_id = ${projectInstanceId} AND id = ${jobId}::uuid
 						AND status = 'processing' AND locked_by = ${workerId}
+						AND (external_invoice_id IS NULL OR external_invoice_id = ${externalInvoiceId})
 					RETURNING id
 				`
 				: drizzleSql`
@@ -1005,6 +1080,7 @@ export class RecurringPricingRepository extends RepositoryModule {
 						last_error = NULL, locked_at = NULL, locked_by = NULL, updated_at = now()
 					WHERE project_id = ${projectInstanceId} AND id = ${jobId}::bigint
 						AND status = 'processing' AND locked_by = ${workerId}
+						AND (external_invoice_id IS NULL OR external_invoice_id = ${externalInvoiceId})
 					RETURNING id
 				`,
 		);
@@ -1411,7 +1487,7 @@ async function finishCatalogMigrationJob(
 		executor,
 		drizzleSql`
 			UPDATE catalog_migration_jobs
-			SET status = ${status}, applied_at = ${status === "applied" ? new Date().toISOString() : null},
+			SET status = ${status}, applied_at = ${status === "applied" ? drizzleSql`now()` : null},
 				last_error = ${error}, locked_at = NULL, locked_by = NULL, updated_at = now()
 			WHERE id = ${jobId}::bigint AND status = 'processing' AND locked_by = ${workerId}
 		`,
@@ -2072,6 +2148,8 @@ async function usageInvoicePeriodJob(
 		billable_quantity: unknown;
 		amount_minor: number | string;
 		currency: string;
+		external_invoice_id: string | null;
+		invoice_attempted_at: Date | string | null;
 	}>(
 		executor,
 		drizzleSql`
@@ -2083,7 +2161,8 @@ async function usageInvoicePeriodJob(
 				store.external_product_id,
 				feature.key AS feature_key, period.period_start_at, period.period_end_at,
 				period.usage_quantity, period.included_quantity, period.billable_quantity,
-				period.amount_minor, period.currency
+				period.amount_minor, period.currency,
+				period.external_invoice_id, period.invoice_attempted_at
 			FROM usage_invoice_periods period
 			JOIN projects project ON project.id = period.project_id
 			JOIN customers customer ON customer.project_id = period.project_id AND customer.id = period.customer_id
@@ -2130,6 +2209,9 @@ async function usageInvoicePeriodJob(
 		billableQuantity: String(row.billable_quantity),
 		amountMinor,
 		currency: row.currency.toLowerCase(),
+		externalInvoiceId: row.external_invoice_id ?? null,
+		attemptedAt:
+			row.invoice_attempted_at == null ? null : new Date(row.invoice_attempted_at).toISOString(),
 	};
 }
 
@@ -2178,6 +2260,8 @@ async function usageInvoiceAdjustmentJob(
 		billable_quantity: unknown;
 		amount_minor: number | string;
 		currency: string;
+		external_invoice_id: string | null;
+		invoice_attempted_at: Date | string | null;
 	}>(
 		executor,
 		drizzleSql`
@@ -2190,7 +2274,8 @@ async function usageInvoiceAdjustmentJob(
 				feature.key AS feature_key, period.period_start_at, period.period_end_at,
 				period.usage_quantity, adjustment.quantity AS adjustment_quantity,
 				period.included_quantity, period.billable_quantity,
-				adjustment.amount_minor, adjustment.currency
+				adjustment.amount_minor, adjustment.currency,
+				adjustment.external_invoice_id, adjustment.invoice_attempted_at
 			FROM usage_invoice_adjustments adjustment
 			JOIN usage_invoice_periods period
 				ON period.project_id = adjustment.project_id AND period.id = adjustment.closed_period_id
@@ -2246,5 +2331,8 @@ async function usageInvoiceAdjustmentJob(
 		billableQuantity: String(row.billable_quantity),
 		amountMinor,
 		currency: row.currency.toLowerCase(),
+		externalInvoiceId: row.external_invoice_id ?? null,
+		attemptedAt:
+			row.invoice_attempted_at == null ? null : new Date(row.invoice_attempted_at).toISOString(),
 	};
 }

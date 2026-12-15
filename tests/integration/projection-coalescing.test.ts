@@ -169,7 +169,7 @@ localDescribe("usage projection coalescing", () => {
 				jobId: job.id,
 				workerId: "crashed",
 			}),
-		).rejects.toThrow();
+		).rejects.toThrow(`projection sync job ${job.id} is not available to materialize`);
 	});
 
 	it("holds a usage job back for the project's debounce before it becomes claimable", async () => {

@@ -628,6 +628,7 @@ export class MeteringBillingRepository extends RepositoryModule {
 					entityId: original.entity_id === null ? null : String(original.entity_id),
 					featureId: String(original.meter_feature_id),
 					delta: negativeDecimal(correctionQuantity),
+					now: event.recorded_at,
 					correctsRecordedAt: original.recorded_at,
 				});
 				await enqueueMeteringProjection(
@@ -1773,10 +1774,11 @@ async function consumeWithinTransaction(
 			projectionKey: input.projectionKey,
 		});
 		if (result.allowed && result.usageEventId !== null) {
+			if (result.recordedAt === null) throw new Error("Usage event timestamp was not recorded");
 			await recordUsageControlEntries(tx, {
 				projectId,
 				usageEventId: result.usageEventId,
-				usageEventRecordedAt: result.recordedAt ?? new Date(),
+				usageEventRecordedAt: result.recordedAt,
 				entries: controls.entries,
 			});
 			await recordUsageAlertDelta(tx, {
@@ -1785,6 +1787,7 @@ async function consumeWithinTransaction(
 				entityId,
 				featureId: featureId(feature),
 				delta: requestedQuantity,
+				now: result.recordedAt,
 				alerts,
 			});
 		}
@@ -1876,6 +1879,7 @@ async function consumeWithinTransaction(
 			entityId,
 			featureId: featureId(rate.meter),
 			delta: requestedQuantity,
+			now: event.recorded_at,
 			alerts,
 		});
 	}
@@ -2234,12 +2238,14 @@ export async function confirmWithinTransaction(
 			metadata: input.metadata,
 		});
 		if (result.allowed) {
+			if (result.recordedAt === null) throw new Error("Usage event timestamp was not recorded");
 			await recordUsageAlertDelta(tx, {
 				projectId,
 				customerId: customer.id,
 				entityId,
 				featureId: String(reservation.meter_feature_id),
 				delta: quantity,
+				now: result.recordedAt,
 			});
 			await enqueueMeteringProjection(tx, projectId, customer.id, input.projectionKey);
 		}
@@ -2369,6 +2375,7 @@ export async function confirmWithinTransaction(
 			entityId,
 			featureId: featureId(rate.meter),
 			delta: quantity,
+			now: event.recorded_at,
 			alerts,
 		});
 	}

@@ -274,6 +274,7 @@ export class ControlsEnterpriseRepository
 			if (input.thresholdType === "percentage" && decimalToUnits(threshold, 9) > 100n * 10n ** 9n) {
 				throw new InvalidRequestError("Percentage threshold cannot exceed 100");
 			}
+			const now = await readControlClock(tx);
 			let evaluatedThreshold = threshold;
 			if (input.thresholdType === "percentage") {
 				const control = tightestControl(
@@ -281,6 +282,7 @@ export class ControlsEnterpriseRepository
 						projectId,
 						customerId: customer.id,
 						entityId: entity?.id ?? null,
+						now,
 					}),
 					(item) =>
 						item.controlKind === "usage_limit" &&
@@ -316,7 +318,7 @@ export class ControlsEnterpriseRepository
 				`,
 			);
 			if (row === null) throw new Error("Usage alert could not be persisted");
-			const bounds = controlWindowBounds(input.interval, cadence?.count ?? null, new Date());
+			const bounds = controlWindowBounds(input.interval, cadence?.count ?? null, now);
 			// The alert counts its window from the start: usage already recorded in it counts, and a
 			// threshold that usage already reached is crossed now, once.
 			const used = await readAlertWindowUsage(tx, {
@@ -635,7 +637,7 @@ export class ControlsEnterpriseRepository
 				tx,
 				drizzleSql`
 				UPDATE auto_topup_states state SET status = 'ready', consecutive_failures = 0,
-					cooldown_until = NULL, circuit_opened_at = NULL, last_error = NULL, updated_at = now()
+					cooldown_until = NULL, cooldown_job_id = NULL, circuit_opened_at = NULL, last_error = NULL, updated_at = now()
 				FROM auto_topup_policies policy
 				WHERE state.project_id = ${projectId} AND state.policy_id = ${policyId}::bigint
 					AND policy.project_id = state.project_id AND policy.id = state.policy_id
@@ -661,7 +663,8 @@ export class ControlsEnterpriseRepository
 			const context = await contractContext(tx, project, input);
 			const intentHash = sha256Hex(stableJson(context.intent));
 			const previewToken = sha256Hex(stableJson({ intentHash, nonce: crypto.randomUUID() }));
-			const previewExpiresAt = previewExpiry(options?.ttlSeconds ?? 1800);
+			const now = await readControlClock(tx);
+			const previewExpiresAt = previewExpiry(options?.ttlSeconds ?? 1800, now.getTime());
 			const existing = await executeOne<{
 				id: string | number | bigint;
 				status: string;
@@ -690,7 +693,7 @@ export class ControlsEnterpriseRepository
 				existing !== null &&
 				existing.intent_hash === intentHash &&
 				typeof existingExpiry === "string" &&
-				new Date(existingExpiry) > new Date()
+				new Date(existingExpiry).getTime() > now.getTime()
 			) {
 				return {
 					previewToken: existing.preview_token,
@@ -775,6 +778,7 @@ export class ControlsEnterpriseRepository
 					"Contract preview was not found",
 					"CONTRACT_PREVIEW_NOT_FOUND",
 				);
+			const now = await readControlClock(tx);
 			const intentDiffers = row.intent_hash !== sha256Hex(stableJson(context.intent));
 			const mismatch = () =>
 				new PersistenceConflictError(
@@ -789,7 +793,7 @@ export class ControlsEnterpriseRepository
 			if (
 				row.status !== "draft" ||
 				typeof row.terms.previewExpiresAt !== "string" ||
-				new Date(row.terms.previewExpiresAt) <= new Date()
+				new Date(row.terms.previewExpiresAt).getTime() <= now.getTime()
 			) {
 				throw new PersistenceConflictError(
 					"Contract preview has expired",
@@ -903,7 +907,8 @@ export class ControlsEnterpriseRepository
 			const context = await migrationContext(tx, project, input);
 			const previewToken = sha256Hex(stableJson({ ...context.intent, nonce: crypto.randomUUID() }));
 			const intentHash = sha256Hex(stableJson(context.intent));
-			const expiresAt = previewExpiry(options?.ttlSeconds ?? 1800);
+			const now = await readControlClock(tx);
+			const expiresAt = previewExpiry(options?.ttlSeconds ?? 1800, now.getTime());
 			await executeOne(
 				tx,
 				drizzleSql`
@@ -952,6 +957,7 @@ export class ControlsEnterpriseRepository
 					"Migration preview was not found",
 					"MIGRATION_PREVIEW_NOT_FOUND",
 				);
+			const now = await readControlClock(tx);
 			const base = {
 				previewToken: input.previewToken,
 				fromPlanVersionId: context.fromPlanVersionId,
@@ -976,7 +982,7 @@ export class ControlsEnterpriseRepository
 				);
 				return { ...base, queued: Number(count?.count ?? 0), duplicate: true };
 			}
-			if (draft.status !== "previewed" || new Date(draft.expires_at) <= new Date())
+			if (draft.status !== "previewed" || new Date(draft.expires_at).getTime() <= now.getTime())
 				throw new PersistenceConflictError(
 					"Migration preview has expired",
 					"MIGRATION_PREVIEW_EXPIRED",

@@ -35,9 +35,9 @@ async function monthlyPartitions(): Promise<Array<{ name: string; from: Date; to
 
 async function expectContiguousUntil(horizonMonths: number): Promise<void> {
 	const partitions = await monthlyPartitions();
-	for (const [index, partition] of partitions.entries()) {
-		const previous = partitions[index - 1];
-		if (previous !== undefined) expect(partition.from).toEqual(previous.to);
+	expect(partitions.length).toBeGreaterThan(0);
+	for (let index = 1; index < partitions.length; index += 1) {
+		expect(partitions[index]?.from, partitions[index]?.name).toEqual(partitions[index - 1]?.to);
 	}
 	const [horizon] = await context.sql<{ at: Date }[]>`
 		SELECT now() + make_interval(months => ${horizonMonths}::integer) AS at

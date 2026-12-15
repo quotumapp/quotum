@@ -582,6 +582,7 @@ describe("declaration helpers the runtime gates read", () => {
 			"checkout.plan",
 			"webhook.ingest",
 			"event.replay",
+			"subscription.reconcile",
 		]);
 	});
 

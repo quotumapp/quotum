@@ -250,7 +250,7 @@ describe("BillingRepository Stripe", () => {
 		expect(customerLockIndex).toBeGreaterThan(-1);
 		expect(purchaseLockIndex).toBeGreaterThan(customerLockIndex);
 		database.assertConsumed();
-		expect(database.queries).toHaveLength(16);
+		expect(database.queries).toHaveLength(17); // includes the database clock read for generatedAt
 		expect(database.queries.at(-2)).toContain("INSERT INTO domain_events");
 		expect(database.queries.at(-1)).toContain("UPDATE referrals");
 	});
@@ -347,7 +347,7 @@ describe("BillingRepository Stripe", () => {
 		});
 
 		database.assertConsumed();
-		expect(database.queries).toHaveLength(26);
+		expect(database.queries).toHaveLength(27); // includes the database clock read for generatedAt
 		const queries = database.queries.join("\n");
 		expect(queries).toContain("INSERT INTO subscriptions");
 		expect(queries).not.toContain("INSERT INTO purchases");

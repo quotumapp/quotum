@@ -253,19 +253,26 @@ export const ProviderCapabilityMatrixSchema = z.object({
 	providers: z.array(ProviderCapabilityDeclarationSchema),
 });
 
-export const CapabilityVerdictSchema = z.object({
-	provider: z.enum(declaredProviders),
-	operation: ProviderOperationSchema,
-	outcome: z.enum(capabilityOutcomes),
-	level: z.enum(supportLevels),
-	composedVia: z.string().optional(),
-	blockingLayer: z.union([z.null(), z.enum(capabilityLayers)]),
-	reasons: z.array(CapabilityReasonSchema),
-});
+export const CapabilityVerdictSchema = z
+	.object({
+		provider: z.enum(declaredProviders),
+		operation: ProviderOperationSchema,
+		outcome: z.enum(capabilityOutcomes),
+		level: z.enum(supportLevels),
+		composedVia: z.string().optional(),
+		blockingLayer: z.union([z.null(), z.enum(capabilityLayers)]),
+		reasons: z.array(CapabilityReasonSchema),
+	})
+	.meta({
+		description:
+			"Capability verdict over the declaration vocabulary, including planned providers that runtime enums never admit.",
+	});
 
 /** Runtime surfaces report admitted providers only, so their verdicts never name a planned one. */
 export const RuntimeCapabilityVerdictSchema = CapabilityVerdictSchema.extend({
 	provider: z.enum(billingProviderValues()),
+}).meta({
+	description: "Capability verdict returned by runtime reads and errors; admitted providers only.",
 });
 
 export const CatalogProviderCompatibilitySchema = z.object({

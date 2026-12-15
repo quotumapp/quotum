@@ -234,7 +234,7 @@ describe("Stripe adapter wrapper", () => {
 			expect(calls).toHaveLength(1);
 			expect(calls[0]?.method).toBe(method);
 			expect(calls[0]?.args).toEqual(method === "getCatalog" ? [] : [input]);
-			if (method !== "getCatalog") expect(calls[0]?.args[0]).toBe(input);
+			expect(calls[0]?.args[0]).toBe(method === "getCatalog" ? undefined : input);
 			expect(calls[0]?.receiver).toBe(service);
 			expect(result).toBe(results.get(method));
 		},

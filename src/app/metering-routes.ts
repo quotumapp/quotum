@@ -69,7 +69,12 @@ const emptyBodySchema = z.object({}).strict().optional();
 export const correctionBodySchema = z
 	.object({
 		originalRecordedAt: storableDateTimeSchema(),
-		quantity: z.string().trim().min(1).max(80),
+		// Same plain decimal rule as consume: surrounding whitespace and signs are refused, not trimmed.
+		quantity: z
+			.string()
+			.min(1)
+			.max(80)
+			.regex(/^\d+(?:\.\d+)?$/u),
 		reason: z.string().trim().min(1).max(500),
 		occurredAt: storableDateTimeSchema().nullable().optional(),
 		metadata: z.record(z.string(), z.unknown()).optional(),

@@ -1,6 +1,7 @@
 import type {
 	RecurringBillingRunResult,
 	SubscriptionChangeOperation,
+	UsageInvoiceCheckpoint,
 	UsageInvoiceJob,
 } from "../billing/recurring";
 import type { BillingProvider, SubscriptionStatus } from "../billing/types";
@@ -73,6 +74,13 @@ export interface RecurringBillingWorkerRepository {
 		jobId: string,
 		workerId: string,
 	): Promise<UsageInvoiceJob | null>;
+	checkpointUsageInvoice(
+		projectInstanceId: string,
+		jobKind: UsageInvoiceJob["jobKind"],
+		jobId: string,
+		externalInvoiceId: string,
+		workerId: string,
+	): Promise<void>;
 	markUsageInvoiceSucceeded(
 		projectInstanceId: string,
 		jobKind: UsageInvoiceJob["jobKind"],
@@ -91,7 +99,11 @@ export interface RecurringBillingWorkerRepository {
 
 export interface RecurringBillingWorkerProvider {
 	applySubscriptionChange(operation: SubscriptionChangeOperation): Promise<string>;
-	createUsageInvoice(job: UsageInvoiceJob): Promise<string>;
+	createUsageInvoice(
+		job: UsageInvoiceJob,
+		checkpoint?: UsageInvoiceCheckpoint,
+		beforeWrite?: () => Promise<void>,
+	): Promise<string>;
 }
 
 /** The adapter groups a recurring billing job needs from its own provider. */
@@ -355,7 +367,22 @@ export class RecurringBillingWorker {
 						);
 					}
 					if (!(await usageLeases.owns(claimed))) continue;
-					const charged = await settlement.collectFinalizedCharge(job);
+					const beforeWrite = async () => {
+						if (!(await usageLeases.owns(claimed))) {
+							throw new JobLeaseRenewalError("Usage invoice lease lost before write");
+						}
+					};
+					const checkpoint: UsageInvoiceCheckpoint = async ({ invoiceId }) => {
+						await beforeWrite();
+						await this.dependencies.repository.checkpointUsageInvoice(
+							claimed.projectInstanceId,
+							claimed.jobKind,
+							claimed.jobId,
+							invoiceId,
+							this.dependencies.workerId,
+						);
+					};
+					const charged = await settlement.collectFinalizedCharge(job, checkpoint, beforeWrite);
 					if (charged.outcome === "uncertain") {
 						throw new UncertainProviderWriteError(charged.correlation);
 					}

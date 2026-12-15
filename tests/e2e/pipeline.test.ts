@@ -201,7 +201,11 @@ e2eDescribe("E2E pipeline", () => {
 			`/v1/admin/store-events/${skippedEventId}/replay`,
 			{
 				method: "POST",
-				headers: { ...authHeaders(), "x-billing-operator-key": e2eOperatorKey },
+				headers: {
+					...authHeaders(),
+					"x-billing-operator-key": e2eOperatorKey,
+					"x-billing-actor": "e2e-operator",
+				},
 			},
 		);
 		expect(replay.status).toBe(200);
