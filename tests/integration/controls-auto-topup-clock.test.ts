@@ -164,7 +164,7 @@ describeLocalPostgres(describe, describe.skip)(
 			});
 			await context.sql`
 			UPDATE auto_topup_states SET interval_started_at = now() - interval '2 days',
-				purchases_in_interval = 2, cooldown_until = now() + interval '1 hour'
+				purchases_in_interval = 2, cooldown_until = now() - interval '1 hour'
 		`;
 			const [clock] = await context.sql<Array<{ now: Date }>>`SELECT now() AS now`;
 			if (!clock) throw new Error("Missing database clock");

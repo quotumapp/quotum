@@ -637,7 +637,7 @@ export class ControlsEnterpriseRepository
 				tx,
 				drizzleSql`
 				UPDATE auto_topup_states state SET status = 'ready', consecutive_failures = 0,
-					cooldown_until = NULL, circuit_opened_at = NULL, last_error = NULL, updated_at = now()
+					cooldown_until = NULL, cooldown_job_id = NULL, circuit_opened_at = NULL, last_error = NULL, updated_at = now()
 				FROM auto_topup_policies policy
 				WHERE state.project_id = ${projectId} AND state.policy_id = ${policyId}::bigint
 					AND policy.project_id = state.project_id AND policy.id = state.policy_id

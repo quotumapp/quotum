@@ -4646,6 +4646,7 @@ export const autoTopupStates = pgTable(
 			.default(0),
 		consecutiveFailures: integer("consecutive_failures").notNull().default(0),
 		cooldownUntil: timestamp("cooldown_until", { withTimezone: true }),
+		cooldownJobId: uuid("cooldown_job_id"),
 		circuitOpenedAt: timestamp("circuit_opened_at", { withTimezone: true }),
 		lastAttemptAt: timestamp("last_attempt_at", { withTimezone: true }),
 		lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),

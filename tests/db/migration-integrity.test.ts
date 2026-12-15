@@ -135,19 +135,31 @@ describe("shouldRunMigrationInTransaction", () => {
 });
 
 describe("non-transactional migration safety", () => {
-	it("allows concurrent index statements and ignores comments and strings", async () => {
-		const content = [
-			"-- migrate: no-transaction",
-			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_a ON t (a);",
-			"/* DROP TABLE t; */",
-			"DROP INDEX CONCURRENTLY IF EXISTS idx_old;",
-			"REINDEX INDEX CONCURRENTLY idx_a;",
-			"",
-		].join("\n");
-
+	it.each([
+		"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_a ON t (a) WHERE a <> 'a;b';",
+		"CREATE UNIQUE INDEX /* not a statement; */ CONCURRENTLY idx_a ON t (a);",
+		"DROP INDEX CONCURRENTLY IF EXISTS idx_old;",
+		"REINDEX INDEX CONCURRENTLY idx_a;",
+	])("runs one concurrent index statement outside a transaction: %s", (statement) => {
+		const content = `/* DROP TABLE t; */\n${statement}`;
 		expect(shouldRunMigrationInTransaction(content)).toBe(false);
 		expect(findNonTransactionalMigrationProblems(content)).toEqual([]);
-		expect(() => assertSafeMigrationExecution("005_indexes.sql", content)).not.toThrow();
+		expect(() => assertSafeMigrationExecution("005_index.sql", content)).not.toThrow();
+	});
+
+	it("refuses multiple concurrent statements in a single driver request", () => {
+		const content = "CREATE INDEX CONCURRENTLY idx_a ON t (a); DROP INDEX CONCURRENTLY idx_old;";
+		expect(() => assertSafeMigrationExecution("005_indexes.sql", content)).toThrow(
+			"Expected exactly one concurrent index statement",
+		);
+	});
+
+	it("ignores an index mentioned inside a comment or literal", () => {
+		expect(
+			shouldRunMigrationInTransaction(
+				"/* CREATE INDEX CONCURRENTLY */ SELECT 'DROP INDEX CONCURRENTLY';",
+			),
+		).toBe(true);
 	});
 
 	it("rejects non-idempotent DDL in a no-transaction migration", () => {

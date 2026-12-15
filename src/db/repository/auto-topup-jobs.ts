@@ -58,6 +58,7 @@ interface ClaimedJobRow {
 	spend_minor_in_interval: string | number | bigint;
 	consecutive_failures: number;
 	cooldown_until: Date | string | null;
+	cooldown_job_id: string | null;
 }
 
 interface LockedJobRow extends ClaimedJobRow {
@@ -423,7 +424,7 @@ async function lockClaimedJob(
 			policy.limit_interval_seconds, policy.max_purchases_per_interval, policy.max_spend_minor,
 			policy.max_consecutive_failures, state.status AS state_status,
 			state.interval_started_at, state.purchases_in_interval, state.spend_minor_in_interval,
-			state.consecutive_failures, state.cooldown_until
+			state.consecutive_failures, state.cooldown_until, state.cooldown_job_id
 		FROM auto_topup_jobs job
 		JOIN projects project ON project.id = job.project_id
 		JOIN customers customer ON customer.project_id = job.project_id AND customer.id = job.customer_id
@@ -465,25 +466,27 @@ async function prepareClaimedJob(
 		await suspendUnclaimableJob(executor, row, "Auto top-up price is unavailable", now);
 		return null;
 	}
-	// A job scheduled by a usage write owns the cooldown stamp that write set and may run at once.
-	// Retries and stale charge claims re-check the live cooldown on the database worker clock;
-	// recovery of a stored receipt completes local crediting regardless of the policy cooldown.
+	// The initial charge and its stale lease reclaim own the scheduling cooldown. Pending
+	// retries wait for it. Reconciling or crediting an existing payment must always proceed.
+	const ownsCooldown =
+		row.cooldown_job_id === row.id && (row.attempts === 0 || row.job_status === "processing");
 	if (
 		!recovering &&
-		row.job_status === "pending" &&
-		row.attempts > 0 &&
-		normalized.cooldownUntil !== null &&
-		new Date(normalized.cooldownUntil).getTime() > now.getTime()
+		!ownsCooldown &&
+		row.cooldown_until !== null &&
+		new Date(row.cooldown_until).getTime() > now.getTime()
 	) {
-		const cooldownUntil = new Date(normalized.cooldownUntil).toISOString();
 		await executeOne(
 			executor,
 			drizzleSql`
 			UPDATE auto_topup_jobs
-			SET next_attempt_at = GREATEST(next_attempt_at, ${cooldownUntil}::timestamptz),
+			SET status = 'pending', locked_by = NULL, locked_at = NULL,
+				next_attempt_at = GREATEST(next_attempt_at, state.cooldown_until),
 				updated_at = ${now.toISOString()}::timestamptz
-			WHERE project_id = ${row.project_id} AND id = ${row.id} AND status = 'pending'
-			RETURNING id
+			FROM auto_topup_states state
+			WHERE auto_topup_jobs.project_id = ${row.project_id} AND auto_topup_jobs.id = ${row.id}
+				AND state.project_id = auto_topup_jobs.project_id AND state.policy_id = auto_topup_jobs.policy_id
+			RETURNING auto_topup_jobs.id
 		`,
 		);
 		return null;
@@ -575,7 +578,7 @@ async function lockJobForCompletion(
 			policy.limit_interval_seconds, policy.max_purchases_per_interval, policy.max_spend_minor,
 			policy.max_consecutive_failures, state.status AS state_status,
 			state.interval_started_at, state.purchases_in_interval, state.spend_minor_in_interval,
-			state.consecutive_failures, state.cooldown_until
+			state.consecutive_failures, state.cooldown_until, state.cooldown_job_id
 		FROM auto_topup_jobs job
 		JOIN projects project ON project.id = job.project_id
 		JOIN customers customer ON customer.project_id = job.project_id AND customer.id = job.customer_id
@@ -613,12 +616,10 @@ async function normalizeInterval(
 	intervalStartedAt: Date;
 	purchases: number;
 	spend: number;
-	cooldownUntil: Date | string | null;
 }> {
 	let intervalStartedAt = new Date(row.interval_started_at);
 	let purchases = row.purchases_in_interval;
 	let spend = safeMinor(row.spend_minor_in_interval, "auto top-up interval spend");
-	let cooldownUntil = row.cooldown_until;
 	if (
 		row.state_status !== "suspended" &&
 		intervalStartedAt.getTime() + row.limit_interval_seconds * 1_000 <= now.getTime()
@@ -626,21 +627,20 @@ async function normalizeInterval(
 		intervalStartedAt = now;
 		purchases = 0;
 		spend = 0;
-		// Interval reset clears cooldown, matching scheduling's reset of the same state.
-		cooldownUntil = null;
 		await executeOne(
 			executor,
 			drizzleSql`
 			UPDATE auto_topup_states
 			SET interval_started_at = ${now.toISOString()}::timestamptz, purchases_in_interval = 0,
-				spend_minor_in_interval = 0, status = 'ready', cooldown_until = NULL,
+				spend_minor_in_interval = 0,
+				status = CASE WHEN cooldown_until > ${now.toISOString()}::timestamptz THEN 'cooldown' ELSE 'ready' END,
 				circuit_opened_at = NULL, updated_at = ${now.toISOString()}::timestamptz
 			WHERE project_id = ${row.project_id} AND policy_id = ${String(row.policy_id)}::bigint
 			RETURNING policy_id
 		`,
 		);
 	}
-	return { intervalStartedAt, purchases, spend, cooldownUntil };
+	return { intervalStartedAt, purchases, spend };
 }
 
 async function terminateUnclaimableJob(

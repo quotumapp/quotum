@@ -39,11 +39,7 @@ import {
 	reservePromotionRedemptionInTx,
 } from "./promotions";
 import { executeOne, executeRows, jsonb } from "./query";
-import {
-	LEGACY_RECURRING_JOB_RETRY_WINDOW_MS,
-	RECURRING_JOB_MAX_ATTEMPTS,
-	recurringRetryDue,
-} from "./recurring-retry";
+import { RECURRING_JOB_MAX_ATTEMPTS, recurringRetryDue } from "./recurring-retry";
 import { planNotPurchasableViaStripe } from "./stripe-purchasability";
 import type { QueryExecutor } from "./types";
 import { materializeUsageInvoicePeriod } from "./usage-invoice-periods";
@@ -682,24 +678,18 @@ export class RecurringPricingRepository extends RepositoryModule {
 					: jobKind === "usage-invoice-period"
 						? drizzleSql`
 							SELECT status, external_invoice_id,
-								(external_invoice_id IS NULL AND (
-									(invoice_attempted_at IS NOT NULL
-										AND LEAST(invoice_attempted_at, updated_at) <= now() - ${USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS} * interval '1 millisecond')
-									OR (invoice_attempted_at IS NULL
-										AND updated_at <= now() - ${LEGACY_RECURRING_JOB_RETRY_WINDOW_MS} * interval '1 millisecond')
-								)) AS idempotency_window_expired
+								(external_invoice_id IS NULL AND
+									COALESCE(invoice_attempted_at, LEAST(created_at, updated_at))
+									<= clock_timestamp() - ${USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS} * interval '1 millisecond') AS idempotency_window_expired
 							FROM usage_invoice_periods
 							WHERE project_id = ${projectId} AND id = ${jobId}::uuid
 							FOR UPDATE
 						`
 						: drizzleSql`
 							SELECT status, external_invoice_id,
-								(external_invoice_id IS NULL AND (
-									(invoice_attempted_at IS NOT NULL
-										AND LEAST(invoice_attempted_at, updated_at) <= now() - ${USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS} * interval '1 millisecond')
-									OR (invoice_attempted_at IS NULL
-										AND updated_at <= now() - ${LEGACY_RECURRING_JOB_RETRY_WINDOW_MS} * interval '1 millisecond')
-								)) AS idempotency_window_expired
+								(external_invoice_id IS NULL AND
+									COALESCE(invoice_attempted_at, LEAST(created_at, updated_at))
+									<= clock_timestamp() - ${USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS} * interval '1 millisecond') AS idempotency_window_expired
 							FROM usage_invoice_adjustments
 							WHERE project_id = ${projectId} AND id = ${jobId}::bigint
 							FOR UPDATE
@@ -919,15 +909,11 @@ export class RecurringPricingRepository extends RepositoryModule {
 					SET status = 'processing', locked_at = now(), locked_by = ${workerId},
 						attempts = attempts + 1,
 						invoice_attempted_at = COALESCE(
-							LEAST(
-								periods.invoice_attempted_at,
-								CASE
-									WHEN periods.status = 'processing'
-										THEN COALESCE(periods.locked_at, periods.updated_at)
-									WHEN periods.attempts > 0 THEN periods.updated_at
-								END
-							),
-							now()
+							periods.invoice_attempted_at,
+							-- An upgraded job may already have reached Stripe before a long outage.
+							-- Retry counters can be reset and heartbeats move updated_at forward.
+							CASE WHEN periods.status = 'processing' OR periods.attempts > 0 OR periods.last_error IS NOT NULL
+								THEN LEAST(periods.created_at, periods.updated_at) ELSE now() END
 						),
 						updated_at = now()
 					FROM due WHERE periods.id = due.id
@@ -973,15 +959,11 @@ export class RecurringPricingRepository extends RepositoryModule {
 					SET status = 'processing', locked_at = now(), locked_by = ${workerId},
 						attempts = attempts + 1,
 						invoice_attempted_at = COALESCE(
-							LEAST(
-								adjustment.invoice_attempted_at,
-								CASE
-									WHEN adjustment.status = 'processing'
-										THEN COALESCE(adjustment.locked_at, adjustment.updated_at)
-									WHEN adjustment.attempts > 0 THEN adjustment.updated_at
-								END
-							),
-							now()
+							adjustment.invoice_attempted_at,
+							-- An upgraded job may already have reached Stripe before a long outage.
+							-- Retry counters can be reset and heartbeats move updated_at forward.
+							CASE WHEN adjustment.status = 'processing' OR adjustment.attempts > 0 OR adjustment.last_error IS NOT NULL
+								THEN LEAST(adjustment.created_at, adjustment.updated_at) ELSE now() END
 						),
 						updated_at = now()
 					FROM due WHERE adjustment.id = due.id

@@ -2052,6 +2052,7 @@ export class StripeBillingService
 	async createUsageInvoice(
 		job: UsageInvoiceJob,
 		checkpoint?: UsageInvoiceCheckpoint,
+		beforeWrite?: () => Promise<void>,
 	): Promise<string> {
 		const client = this.dependencies.client;
 		if (
@@ -2077,8 +2078,11 @@ export class StripeBillingService
 				throw new Error("Stripe invoice recovery is unavailable");
 			}
 			snapshot = requireRecord(await client.retrieveInvoice(invoiceId), "Stripe invoice");
-			assertUsageInvoiceIdentity(snapshot, invoiceId, metadata);
-		} else if (usageInvoiceLookupDue(job)) {
+			assertUsageInvoiceIdentity(snapshot, invoiceId, metadata, job);
+		} else if (
+			job.attemptedAt != null &&
+			usageInvoiceLookupDue(job.attemptedAt, await this.dependencies.repository.readStripeClock?.())
+		) {
 			if (client.findInvoicesByMetadata === undefined) {
 				throw new Error("Stripe invoice search is unavailable");
 			}
@@ -2103,7 +2107,7 @@ export class StripeBillingService
 				throw new Error("Stripe invoice recovery is unavailable");
 			}
 			snapshot = requireRecord(await client.retrieveInvoice(invoiceId), "Stripe invoice");
-			assertUsageInvoiceIdentity(snapshot, invoiceId, metadata);
+			assertUsageInvoiceIdentity(snapshot, invoiceId, metadata, job);
 			// A failed checkpoint aborts before any line, finalization or collection step.
 			await checkpoint?.({ invoiceId });
 		} else {
@@ -2113,8 +2117,7 @@ export class StripeBillingService
 			// explicit method falls back to the subscription's, which ends with it, so the late charge is
 			// billed to the customer against their saved default method instead.
 			const subscriptionEnded = !liveStripeSubscriptionStatuses.has(job.subscriptionStatus);
-			// A late correction is always a credit and is never collected, so it needs no payment
-			// method; demanding one would strand the credit of a customer who has none saved.
+			// Credits need no payment method. A positive late adjustment still requires one.
 			const endedPaymentMethod =
 				subscriptionEnded && job.amountMinor > 0
 					? await this.endedSubscriptionPaymentMethod(job)
@@ -2135,6 +2138,7 @@ export class StripeBillingService
 			if ((this.dependencies.config.taxMode ?? "disabled") !== "disabled") {
 				invoiceParams.automatic_tax = { enabled: true };
 			}
+			await beforeWrite?.();
 			const invoice = await client.createInvoice(invoiceParams, `${scope}:create`);
 			invoiceId = requireUsageInvoiceId(invoice.id);
 			// Persisted before any further provider call so a retry can resume this exact invoice.
@@ -2148,20 +2152,7 @@ export class StripeBillingService
 			throw new Error(`Stripe usage invoice ${confirmedInvoiceId} is ${status}`);
 		}
 		if (status === "draft") {
-			let addLine = true;
-			if (snapshot !== null) {
-				const lines = requireRecord(snapshot.lines, "Stripe invoice lines");
-				if (lines.has_more === true || !Array.isArray(lines.data)) {
-					throw new Error("Cannot safely recover usage invoice lines");
-				}
-				if (lines.data.length > 0) {
-					if (lines.data.length !== 1 || !usageInvoiceLineMatches(lines.data[0], metadata)) {
-						throw new Error("Stripe usage invoice line identity mismatch");
-					}
-					addLine = false;
-				}
-			}
-			if (addLine) {
+			if (snapshot === null || !hasUsageInvoiceLine(snapshot, metadata, job)) {
 				const description =
 					job.jobKind === "period"
 						? `${job.featureKey} overage (${job.billableQuantity} billable; ${job.includedQuantity} included)`
@@ -2184,12 +2175,32 @@ export class StripeBillingService
 				} else {
 					line.amount = job.amountMinor;
 				}
+				await beforeWrite?.();
 				await client.addInvoiceLines(confirmedInvoiceId, { lines: [line] }, `${scope}:line`);
 			}
-			await client.finalizeInvoice(confirmedInvoiceId, `${scope}:finalize`);
+			await beforeWrite?.();
+			const finalized = requireRecord(
+				await client.finalizeInvoice(confirmedInvoiceId, `${scope}:finalize`),
+				"Stripe usage invoice",
+			);
+			if (finalized.id === confirmedInvoiceId && finalized.status === "paid")
+				return confirmedInvoiceId;
+			if (finalized.status !== "open" || finalized.id !== confirmedInvoiceId) {
+				throw new Error("Stripe usage invoice finalization could not be confirmed");
+			}
 		}
 		if (job.amountMinor > 0) {
-			await client.payInvoice(confirmedInvoiceId, `${scope}:pay`);
+			if (status === "open" && (snapshot?.attempted !== false || snapshot.amount_paid !== 0)) {
+				throw new Error("Stripe usage invoice payment needs reconciliation");
+			}
+			await beforeWrite?.();
+			const paid = requireRecord(
+				await client.payInvoice(confirmedInvoiceId, `${scope}:pay`),
+				"Stripe usage invoice payment",
+			);
+			if (paid.id !== confirmedInvoiceId || paid.status !== "paid") {
+				throw new Error("Stripe usage invoice payment could not be confirmed");
+			}
 		}
 		return confirmedInvoiceId;
 	}
@@ -3790,10 +3801,10 @@ function requireRecord(value: unknown, name: string): Record<string, unknown> {
 }
 
 /** Past half of Stripe's idempotency retention, look an invoice up instead of repeating create. */
-function usageInvoiceLookupDue(job: UsageInvoiceJob): boolean {
-	if (job.attemptedAt === undefined || job.attemptedAt === null) return false;
-	const attemptedAt = Date.parse(job.attemptedAt);
-	return Number.isFinite(attemptedAt) && Date.now() - attemptedAt >= USAGE_INVOICE_RESEND_WINDOW_MS;
+function usageInvoiceLookupDue(attemptedAt: string, databaseNow: Date | undefined): boolean {
+	// Only positive evidence that this is a recent attempt permits another keyed create.
+	const age = (databaseNow?.getTime() ?? Number.NaN) - Date.parse(attemptedAt);
+	return !(age >= 0 && age < USAGE_INVOICE_RESEND_WINDOW_MS);
 }
 
 function requireUsageInvoiceId(value: unknown): string {
@@ -3811,6 +3822,7 @@ function assertUsageInvoiceIdentity(
 	snapshot: Record<string, unknown>,
 	invoiceId: string,
 	expected: Record<string, string>,
+	job: UsageInvoiceJob,
 ): void {
 	if (optionalNonBlankString(snapshot.id) !== invoiceId) {
 		throw new Error("Stripe usage invoice recovery id mismatch");
@@ -3818,11 +3830,39 @@ function assertUsageInvoiceIdentity(
 	if (!usageInvoiceMetadataMatches(snapshot.metadata, expected)) {
 		throw new Error("Stripe usage invoice recovery metadata mismatch");
 	}
+	if (
+		optionalId(snapshot.customer) !== job.externalCustomerId ||
+		snapshot.currency !== job.currency.toLowerCase()
+	) {
+		throw new Error("Stripe usage invoice customer or currency mismatch");
+	}
+	if (snapshot.status !== "draft" && !hasUsageInvoiceLine(snapshot, expected, job)) {
+		throw new Error("Stripe usage invoice is missing its line");
+	}
 }
 
-function usageInvoiceLineMatches(value: unknown, expected: Record<string, string>): boolean {
-	if (!isRecord(value) || value.quantity !== 1) return false;
-	return usageInvoiceMetadataMatches(value.metadata, expected);
+function hasUsageInvoiceLine(
+	snapshot: Record<string, unknown>,
+	expected: Record<string, string>,
+	job: UsageInvoiceJob,
+): boolean {
+	const lines = requireRecord(snapshot.lines, "Stripe usage invoice lines");
+	if (lines.has_more !== false || !Array.isArray(lines.data)) {
+		throw new Error("Stripe usage invoice line list is incomplete");
+	}
+	if (lines.data.length === 0) return false;
+	const line = lines.data[0];
+	if (
+		lines.data.length !== 1 ||
+		!isRecord(line) ||
+		line.quantity !== 1 ||
+		line.amount !== job.amountMinor ||
+		line.currency !== job.currency.toLowerCase() ||
+		!usageInvoiceMetadataMatches(line.metadata, expected)
+	) {
+		throw new Error("Stripe usage invoice line identity or amount mismatch");
+	}
+	return true;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

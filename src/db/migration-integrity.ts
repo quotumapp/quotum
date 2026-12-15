@@ -1,6 +1,5 @@
 import { createCliBillingLogger } from "../observability/logger";
 
-export const concurrentIndexPattern = /CREATE\s+INDEX\s+CONCURRENTLY/i;
 const noTransactionMarker = /^\s*--\s*migrate:\s*no-transaction/im;
 
 export type MigrationSource = (filename: string) => Promise<string | null>;
@@ -50,7 +49,10 @@ export async function verifyAppliedMigrations(
 }
 
 export function shouldRunMigrationInTransaction(content: string): boolean {
-	return !concurrentIndexPattern.test(content) && !noTransactionMarker.test(content);
+	return (
+		!noTransactionMarker.test(content) &&
+		!splitSqlStatements(content).some((statement) => concurrentOnlyStatement.test(statement))
+	);
 }
 
 const concurrentOnlyStatement =
@@ -65,11 +67,16 @@ const concurrentOnlyStatement =
 export function findNonTransactionalMigrationProblems(content: string): string[] {
 	const problems: string[] = [];
 	if (shouldRunMigrationInTransaction(content)) return problems;
-	for (const statement of splitSqlStatements(content)) {
+	const statements = splitSqlStatements(content);
+	for (const statement of statements) {
 		if (concurrentOnlyStatement.test(statement)) continue;
 		const snippet = statement.replace(/\s+/g, " ").slice(0, 120);
 		problems.push(snippet);
 	}
+	// The driver submits the whole file in one request. PostgreSQL wraps multiple
+	// statements in an implicit transaction, which concurrent indexes cannot use.
+	if (problems.length === 0 && statements.length !== 1)
+		problems.push("Expected exactly one concurrent index statement per migration");
 	return problems;
 }
 
@@ -78,7 +85,7 @@ export function assertSafeMigrationExecution(filename: string, content: string):
 	if (problems.length === 0) return;
 	throw new Error(
 		`Migration ${filename} runs outside a transaction but contains SQL that is not safe to retry after a partial failure: ${problems.join(" | ")}. ` +
-			"Non-transactional migrations may contain only CREATE INDEX CONCURRENTLY, DROP INDEX CONCURRENTLY or REINDEX CONCURRENTLY statements. " +
+			"A non-transactional migration requires exactly one CREATE INDEX CONCURRENTLY, DROP INDEX CONCURRENTLY or REINDEX CONCURRENTLY statement. " +
 			"Move each concurrent index into its own numbered migration and keep every other statement in a transactional file. " +
 			"If a partial no-transaction migration already ran, restore a backup or remove the partially created objects before retrying.",
 	);
@@ -121,6 +128,7 @@ function splitSqlStatements(sql: string): string[] {
 			continue;
 		}
 		if (char === "/" && next === "*") {
+			current += " ";
 			index += 2;
 			while (index < sql.length && !(sql[index] === "*" && sql[index + 1] === "/")) index += 1;
 			index += 2;

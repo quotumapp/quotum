@@ -161,13 +161,11 @@ jobs:
         with:
           pattern: lcov-*
           path: coverage/lanes
-      - name: Coverage floors do not decrease against the base revision
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: bun scripts/check-coverage.ts --check-floors --base "$BASE_SHA"
       - name: Combined coverage floors and ratchet
+        # A new release tag has an all-zero before SHA. Compare the tagged main
+        # commit to its parent, just as on its original push to main.
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.ref_type == 'tag' && 'HEAD^') || github.event.before }}
         run: bun scripts/check-coverage.ts --combined coverage/lanes/lcov-{unit,integration-1,integration-2,merchant}/lcov.info --base "$BASE_SHA"
       - name: Changed executable lines
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'

@@ -40,7 +40,7 @@ function usageJob(overrides: Partial<UsageInvoiceJob> = {}): UsageInvoiceJob {
 	};
 }
 
-function fixture() {
+function fixture(readStripeClock = async () => new Date()) {
 	const client = new FakeStripeBillingClient(config, { defaultPaymentMethod: "pm_saved" });
 	const service = new StripeBillingService({
 		config: {
@@ -49,7 +49,7 @@ function fixture() {
 			portalReturnUrl: config.portalReturnUrl,
 		},
 		client,
-		repository: {} as never,
+		repository: { readStripeClock } as never,
 	});
 	const counts = { create: 0, line: 0, finalize: 0, pay: 0, retrieve: 0 };
 	const create = client.createInvoice.bind(client);
@@ -81,6 +81,90 @@ function fixture() {
 }
 
 describe("Stripe usage invoice recovery", () => {
+	it("uses database time even when the host lags the attempt by two days", async () => {
+		const attemptedAt = new Date();
+		const { service, counts } = fixture(async () => new Date(attemptedAt.getTime() + 48 * 3600000));
+		await expect(
+			service.createUsageInvoice(usageJob({ attemptedAt: attemptedAt.toISOString() })),
+		).rejects.toThrow("could not be confirmed");
+		expect(counts.create).toBe(0);
+	});
+
+	it.each(["customer", "currency", "amount", "attempted", "partial", "extra"] as const)(
+		"stops before collecting an open invoice with mismatched or uncertain %s",
+		async (scenario) => {
+			const { client, service, counts } = fixture();
+			const pay = client.payInvoice;
+			client.payInvoice = async () => {
+				throw new Error("offline");
+			};
+			let id = "";
+			await expect(
+				service.createUsageInvoice(usageJob(), async ({ invoiceId }) => {
+					id = invoiceId;
+				}),
+			).rejects.toThrow("offline");
+			client.payInvoice = pay;
+			const original = (await client.retrieveInvoice(id)) as {
+				lines: { data: Record<string, unknown>[] };
+			} & Record<string, unknown>;
+			switch (scenario) {
+				case "customer":
+					original.customer = "cus_wrong";
+					break;
+				case "currency":
+					original.currency = "eur";
+					break;
+				case "amount":
+					original.lines.data[0].amount = 9999;
+					break;
+				case "attempted":
+					original.attempted = true;
+					break;
+				case "partial":
+					original.amount_paid = 50;
+					break;
+				case "extra":
+					original.lines.data.push({});
+					break;
+			}
+			client.retrieveInvoice = async () => original;
+			await expect(service.createUsageInvoice(usageJob({ externalInvoiceId: id }))).rejects.toThrow(
+				/Stripe usage invoice/,
+			);
+			expect(counts.pay).toBe(0);
+		},
+	);
+
+	it.each(["line", "finalize", "pay"] as const)(
+		"resumes after a lost %s response with expired keys",
+		async (step) => {
+			const { client, service, counts } = fixture();
+			let id = "";
+			const method = {
+				line: "addInvoiceLines",
+				finalize: "finalizeInvoice",
+				pay: "payInvoice",
+			} as const;
+			const name = method[step];
+			const original = client[name].bind(client);
+			Object.assign(client, {
+				[name]: async (...args: unknown[]) => {
+					await Reflect.apply(original, client, args);
+					throw new Error("lost response");
+				},
+			});
+			await expect(
+				service.createUsageInvoice(usageJob(), async ({ invoiceId }) => {
+					id = invoiceId;
+				}),
+			).rejects.toThrow("lost response");
+			client.expireIdempotencyKeys();
+			expect(await service.createUsageInvoice(usageJob({ externalInvoiceId: id }))).toBe(id);
+			expect(counts).toMatchObject({ create: 1, line: 1, finalize: 1, pay: 1 });
+		},
+	);
+
 	it("resumes a confirmed invoice after idempotency keys expire without creating or paying again", async () => {
 		const { client, service, counts } = fixture();
 		const checkpoints: string[] = [];

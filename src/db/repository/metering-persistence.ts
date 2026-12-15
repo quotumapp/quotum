@@ -2938,30 +2938,28 @@ export async function releaseReservationHolds(
 ): Promise<void> {
 	// Lock order matches consume, reserve and confirm: allocation rows first, in spend order, then
 	// the customer's controls lock. Taking the controls lock first deadlocks against them.
+	// Start at this reservation's holds. Include their origins even if a concurrent return to
+	// the original plan has yet to commit when this statement starts waiting on the carry.
 	await executeRows(
 		executor,
 		drizzleSql`
 			SELECT allocation.id
 			FROM balance_allocations allocation
 			WHERE allocation.project_id = ${reservation.project_id}
-				AND (
-					EXISTS (
-						SELECT 1 FROM reservation_allocations held
-						WHERE held.project_id = allocation.project_id
-							AND held.allocation_id = allocation.id
-							AND held.reservation_id = ${reservation.id}
-					)
-					OR EXISTS (
-						SELECT 1 FROM balance_allocations carry
-						JOIN reservation_allocations held
-							ON held.project_id = carry.project_id
-							AND held.allocation_id = carry.id
-						WHERE carry.project_id = allocation.project_id
-							AND carry.carry_over_origin_allocation_id = allocation.id
-							AND carry.source_kind = 'carry_over'
-							AND carry.rollover_processed_at IS NOT NULL
-							AND held.reservation_id = ${reservation.id}
-					)
+				AND allocation.id IN (
+					SELECT held.allocation_id
+					FROM reservation_allocations held
+					WHERE held.project_id = ${reservation.project_id}
+						AND held.reservation_id = ${reservation.id}
+					UNION ALL
+					SELECT carry.carry_over_origin_allocation_id
+					FROM reservation_allocations held
+					JOIN balance_allocations carry
+						ON carry.project_id = held.project_id AND carry.id = held.allocation_id
+					WHERE held.project_id = ${reservation.project_id}
+						AND held.reservation_id = ${reservation.id}
+						AND carry.source_kind = 'carry_over'
+						AND carry.carry_over_origin_allocation_id IS NOT NULL
 				)
 			ORDER BY ${allocationSpendOrderSql(drizzleSql`allocation`)}
 			FOR UPDATE OF allocation

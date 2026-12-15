@@ -237,11 +237,8 @@ A meter limit counts usage in the scope its plan item declares with `allocationS
   which is not the account's total. Only hard caps (`overagePolicy: "blocked"`) can declare it;
   see below.
 
-Filters never create capacity. Public checks and consumes take no `filters` (a body with them
-answers `400 INVALID_REQUEST`); a reservation with `filters` counts against the same window as one
-without, and its canonical filter is kept on the hold for its confirmation and on the usage event
-for reporting. The canonical filter compares values as text in any key order, so `{ "model": 1 }`
-and `{ "model": "1" }`, or `true` and `"true"`, are the same filter.
+Filters never create capacity. Public checks, consumes and reservation mutations reject
+`filters` with `400 INVALID_REQUEST`. Any filter on an older hold does not split its window.
 
 Balance reads, checks and the account projection report the window the request counts in: the
 account's for an account scope, the entity's (or the no-entity window) for an entity scope. A
@@ -356,7 +353,8 @@ have no agreed combination, so an account never holds both:
 
 A usage limit caps the quantity recorded for the feature it names and nothing else: when a rate
 card charges a meter's usage to a wallet feature, a usage limit on the meter counts it and one on
-the wallet does not. To cap how fast a wallet drains, use a spend limit or a meter limit.
+the wallet does not. To cap how fast a wallet drains, use a spend limit or a usage
+limit on the priced meter. A meter limit on the same feature conflicts with rate-card pricing.
 
 Spend and usage limits (`PUT /controls`, plan `controls`, contract `controls`) and usage alerts
 count in UTC calendar windows: `interval` is one of `day`, `week`, `month`, `quarter`,

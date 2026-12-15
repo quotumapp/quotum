@@ -297,6 +297,7 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 			id: string;
 			metadata: unknown;
 			lines: Stripe.InvoiceAddLinesParams.Line[];
+			customer: string | null;
 			total: number;
 			status: "draft" | "open" | "paid" | "void";
 			currency: string;
@@ -692,8 +693,17 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 				if (!invoice) throw new Error("Unknown fake invoice");
 				return {
 					...stripeInvoiceReceipt(invoice),
+					customer: invoice.customer,
+					attempted: invoice.status === "paid",
 					metadata: invoice.metadata,
-					lines: { data: invoice.lines, has_more: false },
+					lines: {
+						data: invoice.lines.map((line) => ({
+							...line,
+							amount: line.amount ?? line.price_data?.unit_amount,
+							currency: invoice.currency,
+						})),
+						has_more: false,
+					},
 				};
 			},
 			async findInvoicesByMetadata(metadata: Record<string, string>) {
@@ -721,6 +731,7 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 				let suffix = 1;
 				while (invoices.has(id)) id = `${baseId}_${++suffix}`;
 				invoices.set(id, {
+					customer: params.customer ?? null,
 					metadata: params.metadata,
 					lines: [],
 					id,

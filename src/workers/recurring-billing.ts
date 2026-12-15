@@ -99,7 +99,11 @@ export interface RecurringBillingWorkerRepository {
 
 export interface RecurringBillingWorkerProvider {
 	applySubscriptionChange(operation: SubscriptionChangeOperation): Promise<string>;
-	createUsageInvoice(job: UsageInvoiceJob, checkpoint?: UsageInvoiceCheckpoint): Promise<string>;
+	createUsageInvoice(
+		job: UsageInvoiceJob,
+		checkpoint?: UsageInvoiceCheckpoint,
+		beforeWrite?: () => Promise<void>,
+	): Promise<string>;
 }
 
 /** The adapter groups a recurring billing job needs from its own provider. */
@@ -363,10 +367,13 @@ export class RecurringBillingWorker {
 						);
 					}
 					if (!(await usageLeases.owns(claimed))) continue;
-					const checkpoint: UsageInvoiceCheckpoint = async ({ invoiceId }) => {
+					const beforeWrite = async () => {
 						if (!(await usageLeases.owns(claimed))) {
-							throw new JobLeaseRenewalError("Usage invoice lease lost before checkpoint");
+							throw new JobLeaseRenewalError("Usage invoice lease lost before write");
 						}
+					};
+					const checkpoint: UsageInvoiceCheckpoint = async ({ invoiceId }) => {
+						await beforeWrite();
 						await this.dependencies.repository.checkpointUsageInvoice(
 							claimed.projectInstanceId,
 							claimed.jobKind,
@@ -375,7 +382,7 @@ export class RecurringBillingWorker {
 							this.dependencies.workerId,
 						);
 					};
-					const charged = await settlement.collectFinalizedCharge(job, checkpoint);
+					const charged = await settlement.collectFinalizedCharge(job, checkpoint, beforeWrite);
 					if (charged.outcome === "uncertain") {
 						throw new UncertainProviderWriteError(charged.correlation);
 					}

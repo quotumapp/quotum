@@ -26,6 +26,7 @@ interface FakeSetupIntent {
 }
 
 interface FakeInvoice {
+	customer: string | null;
 	metadata: Record<string, string>;
 	lines: Stripe.InvoiceAddLinesParams.Line[];
 	id: string;
@@ -521,6 +522,7 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 		let suffix = 1;
 		while (this.invoices.has(id)) id = `${baseId}_${++suffix}`;
 		const invoice: FakeInvoice = {
+			customer: params.customer ?? null,
 			metadata:
 				params.metadata !== null && typeof params.metadata === "object"
 					? Object.fromEntries(
@@ -609,9 +611,16 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 function invoiceReceipt(invoice: FakeInvoice): Record<string, unknown> {
 	return {
 		id: invoice.id,
+		customer: invoice.customer,
+		attempted: invoice.status === "paid",
 		metadata: invoice.metadata,
 		lines: {
-			data: invoice.lines.map((line) => ({ ...line, quantity: line.quantity ?? 1 })),
+			data: invoice.lines.map((line) => ({
+				...line,
+				quantity: line.quantity ?? 1,
+				amount: line.amount ?? line.price_data?.unit_amount,
+				currency: invoice.currency,
+			})),
 			has_more: false,
 		},
 		status: invoice.status,

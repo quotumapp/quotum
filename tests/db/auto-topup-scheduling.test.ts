@@ -202,7 +202,7 @@ describe("automatic top-up scheduling", () => {
 		database.assertConsumed();
 	});
 
-	it("schedules after an interval reset even when the old cooldown was still in the future", async () => {
+	it("keeps a later cooldown when resetting the budget interval", async () => {
 		const dbNow = new Date("2026-10-01T12:00:00.000Z");
 		setSystemTime(dbNow);
 		const state = readyState(new Date(dbNow.getTime() - 2 * 86_400_000));
@@ -211,22 +211,14 @@ describe("automatic top-up scheduling", () => {
 			purchases_in_interval: 0,
 			cooldown_until: new Date(dbNow.getTime() + 3_600_000).toISOString(),
 		};
-		const database = new FakeDatabase(
-			[
-				state,
-				clockResponse(dbNow),
-				[{ policy_id: "11" }],
-				[{ pending: false }],
-				[{ id: "77" }],
-				[{ policy_id: "11" }],
-			],
-			{ strict: true },
-		);
+		const database = new FakeDatabase([state, clockResponse(dbNow), [{ policy_id: "11" }]], {
+			strict: true,
+		});
 		const { queries, insertParams } = await schedule(database, policyRow());
-
-		expect(queries).toHaveLength(6);
+		expect(queries).toHaveLength(3);
 		expect(queries[2]).toContain("UPDATE auto_topup_states");
-		expect(insertParams).toContain("pending");
+		expect(queries[2]).not.toContain("cooldown_until = NULL");
+		expect(insertParams).toEqual([]);
 		database.assertConsumed();
 	});
 });

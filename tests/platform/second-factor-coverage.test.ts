@@ -137,26 +137,27 @@ describe("MerchantSecondFactor coverage", () => {
 			row: row({ verified: false, pending_secret: null }),
 		});
 		await expect(
-			missingPending.factor.confirmEnrolment("user-1", "123456", undefined, now),
+			missingPending.factor.confirmEnrolment("user-1", "session-1", "123456", undefined, now),
 		).rejects.toMatchObject({
 			code: "ENROLMENT_NOT_STARTED",
 			status: 409,
 		});
 
 		await expect(
-			missingPending.factor.confirmEnrolment("user-1", "bad", undefined, now),
+			missingPending.factor.confirmEnrolment("user-1", "session-1", "bad", undefined, now),
 		).rejects.toMatchObject({ code: "INVALID_CODE" });
 
 		const wrongCode = fakeFactor({
 			row: row({
 				verified: false,
 				pending_secret: "sealed-pending",
+				pending_session_id: "session-1",
 				pending_secret_expires_at: new Date(now.getTime() + 60_000),
 			}),
 			open: async () => "secret",
 		});
 		await expect(
-			wrongCode.factor.confirmEnrolment("user-1", "123456", undefined, now),
+			wrongCode.factor.confirmEnrolment("user-1", "session-1", "123456", undefined, now),
 		).rejects.toMatchObject({ code: "INVALID_CODE" });
 	});
 });

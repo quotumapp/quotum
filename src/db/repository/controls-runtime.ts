@@ -1155,25 +1155,25 @@ export async function scheduleAutoTopupIfNeeded(
 	const nowIso = now.toISOString();
 	let purchases = state.purchases_in_interval;
 	let spend = Number(state.spend_minor_in_interval);
-	let cooldownUntil = state.cooldown_until;
+	const cooling = state.cooldown_until !== null && new Date(state.cooldown_until) > now;
 	if (
 		new Date(state.interval_started_at).getTime() + policy.limit_interval_seconds * 1000 <=
 		now.getTime()
 	) {
 		purchases = 0;
 		spend = 0;
-		cooldownUntil = null;
 		await executeOne(
 			executor,
 			drizzleSql`
 			UPDATE auto_topup_states SET interval_started_at = ${nowIso}::timestamptz, purchases_in_interval = 0,
-				spend_minor_in_interval = 0, status = 'ready', cooldown_until = NULL,
+				spend_minor_in_interval = 0, status = ${cooling ? "cooldown" : "ready"},
 				updated_at = ${nowIso}::timestamptz
 			WHERE project_id = ${input.projectId} AND policy_id = ${String(policy.id)}::bigint RETURNING policy_id
 		`,
 		);
 	}
-	if (cooldownUntil !== null && new Date(cooldownUntil).getTime() > now.getTime()) return;
+	// A top-up near the end of one budget interval can still be cooling down in the next.
+	if (cooling) return;
 	if (purchases >= policy.max_purchases_per_interval) return;
 	const amount = Number(policy.amount_minor ?? 0);
 	const supported = automaticTopupProviders(input.capabilities).has(policy.provider);
@@ -1207,7 +1207,8 @@ export async function scheduleAutoTopupIfNeeded(
 		) ON CONFLICT (project_id, policy_id, trigger_key) DO NOTHING RETURNING id
 	`,
 	);
-	if (job !== null && !supported) {
+	if (job === null) return;
+	if (!supported) {
 		// No provider here charges on its own: the customer has to buy in the store app.
 		await recordAutoTopupOutcome(executor, input.projectId, {
 			type: "auto_topup.action_required",
@@ -1227,6 +1228,7 @@ export async function scheduleAutoTopupIfNeeded(
 		executor,
 		drizzleSql`
 		UPDATE auto_topup_states SET status = 'cooldown',
+			cooldown_job_id = ${job.id}::uuid,
 			cooldown_until = ${nowIso}::timestamptz + (${policy.cooldown_seconds}::text || ' seconds')::interval,
 			updated_at = ${nowIso}::timestamptz
 		WHERE project_id = ${input.projectId} AND policy_id = ${String(policy.id)}::bigint RETURNING policy_id

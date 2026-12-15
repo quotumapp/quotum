@@ -68,11 +68,15 @@ export function wrapStripeService(
 			createUsageInvoice === undefined
 				? undefined
 				: {
-						async collectFinalizedCharge(job, checkpoint?: UsageInvoiceCheckpoint) {
+						async collectFinalizedCharge(
+							job,
+							checkpoint?: UsageInvoiceCheckpoint,
+							beforeWrite?: () => Promise<void>,
+						) {
 							const externalChargeId =
 								checkpoint === undefined
 									? await createUsageInvoice.call(service, job)
-									: await createUsageInvoice.call(service, job, checkpoint);
+									: await createUsageInvoice.call(service, job, checkpoint, beforeWrite);
 							return {
 								outcome: "committed",
 								externalChargeId,

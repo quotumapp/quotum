@@ -87,6 +87,7 @@ describe("pending enrolment expiry", () => {
 			locked_until: null as Date | null,
 			pending_secret: null as string | null,
 			pending_secret_expires_at: null as Date | null,
+			pending_session_id: null as string | null,
 			last_used_step: null as number | null,
 			backup_codes_remaining: 0,
 		};
@@ -97,6 +98,7 @@ describe("pending enrolment expiry", () => {
 			if (text.includes("UPDATE platform_auth_two_factors SET pending_secret=")) {
 				row.pending_secret = values[0] as string;
 				row.pending_secret_expires_at = values[1] as Date;
+				row.pending_session_id = values[2] as string;
 				return [];
 			}
 			if (text.includes("UPDATE platform_auth_two_factors SET failed_verification_count")) {
@@ -109,12 +111,14 @@ describe("pending enrolment expiry", () => {
 				if (
 					id !== row.id ||
 					pending !== row.pending_secret ||
+					values[8] !== row.pending_session_id ||
 					expiresAt?.getTime() !== row.pending_secret_expires_at?.getTime() ||
 					!(expiresAt.getTime() > expiresAfter.getTime())
 				)
 					return [];
 				row.secret = row.pending_secret as string;
 				row.pending_secret = null;
+				row.pending_session_id = null;
 				row.pending_secret_expires_at = null;
 				row.verified = true;
 				row.last_used_step = step;
@@ -141,13 +145,17 @@ describe("pending enrolment expiry", () => {
 
 	it("promotes a fresh pending secret and clears its deadline", async () => {
 		const { factor, row } = fixture();
-		await factor.beginEnrolment({ id: "user-1", email: "owner@example.com" }, future);
+		await factor.beginEnrolment(
+			{ id: "user-1", email: "owner@example.com", sessionId: "session-1" },
+			future,
+		);
 		expect(row.pending_secret_expires_at).toEqual(
 			new Date(future.getTime() + SECOND_FACTOR_ENROLMENT_MS),
 		);
 		const pending = (row.pending_secret ?? "").replace(/^sealed:/, "");
 		const result = await factor.confirmEnrolment(
 			"user-1",
+			"session-1",
 			await codeAt(pending, future),
 			undefined,
 			future,
@@ -156,6 +164,7 @@ describe("pending enrolment expiry", () => {
 		expect(result.recoveryCodes).toHaveLength(RECOVERY_CODE_COUNT);
 		expect(row).toMatchObject({
 			verified: true,
+			pending_session_id: null,
 			pending_secret: null,
 			pending_secret_expires_at: null,
 		});
@@ -163,11 +172,20 @@ describe("pending enrolment expiry", () => {
 
 	it("rejects an expired or undated pending secret without promoting it", async () => {
 		const { factor, row } = fixture();
-		await factor.beginEnrolment({ id: "user-1", email: "owner@example.com" }, future);
+		await factor.beginEnrolment(
+			{ id: "user-1", email: "owner@example.com", sessionId: "session-1" },
+			future,
+		);
 		const pending = (row.pending_secret ?? "").replace(/^sealed:/, "");
 		const expiredNow = new Date(future.getTime() + SECOND_FACTOR_ENROLMENT_MS + 1_000);
 		await expect(
-			factor.confirmEnrolment("user-1", await codeAt(pending, expiredNow), undefined, expiredNow),
+			factor.confirmEnrolment(
+				"user-1",
+				"session-1",
+				await codeAt(pending, expiredNow),
+				undefined,
+				expiredNow,
+			),
 		).rejects.toMatchObject({ code: "ENROLMENT_NOT_STARTED", status: 409 });
 		expect(row).toMatchObject({
 			verified: false,
@@ -176,7 +194,13 @@ describe("pending enrolment expiry", () => {
 		});
 		row.pending_secret_expires_at = null;
 		await expect(
-			factor.confirmEnrolment("user-1", await codeAt(pending, future), undefined, future),
+			factor.confirmEnrolment(
+				"user-1",
+				"session-1",
+				await codeAt(pending, future),
+				undefined,
+				future,
+			),
 		).rejects.toMatchObject({ code: "ENROLMENT_NOT_STARTED", status: 409 });
 		expect(row.verified).toBe(false);
 	});

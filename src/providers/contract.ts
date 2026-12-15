@@ -160,6 +160,7 @@ export interface ProviderSettlementGroup {
 	collectFinalizedCharge(
 		job: UsageInvoiceJob,
 		checkpoint?: UsageInvoiceCheckpoint,
+		beforeWrite?: () => Promise<void>,
 	): Promise<ProviderWriteResult<{ externalChargeId: string }>>;
 }
 

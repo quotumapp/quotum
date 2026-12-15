@@ -100,6 +100,7 @@ export const twoFactor = pgTable(
 		failedVerificationCount: integer("failed_verification_count").notNull().default(0),
 		lockedUntil: timestamp("locked_until", { withTimezone: true }),
 		pendingSecret: text("pending_secret"),
+		pendingSessionId: text("pending_session_id"),
 		pendingSecretExpiresAt: timestamp("pending_secret_expires_at", { withTimezone: true }),
 		lastUsedStep: bigint("last_used_step", { mode: "number" }),
 		enrolledAt: timestamp("enrolled_at", { withTimezone: true }),

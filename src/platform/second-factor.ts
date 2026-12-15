@@ -35,6 +35,7 @@ interface FactorRow {
 	locked_until: Date | null;
 	pending_secret: string | null;
 	pending_secret_expires_at: Date | null;
+	pending_session_id: string | null;
 	last_used_step: string | number | null;
 	backup_codes_remaining: number;
 }
@@ -96,7 +97,7 @@ export class MerchantSecondFactor {
 	private async row(userId: string, executor: MerchantSql = this.store.sql) {
 		const [row] = await executor<
 			FactorRow[]
-		>`SELECT id,secret,backup_codes,verified,failed_verification_count,locked_until,pending_secret,pending_secret_expires_at,last_used_step,backup_codes_remaining FROM platform_auth_two_factors WHERE user_id=${userId}`;
+		>`SELECT id,secret,backup_codes,verified,failed_verification_count,locked_until,pending_secret,pending_secret_expires_at,pending_session_id,last_used_step,backup_codes_remaining FROM platform_auth_two_factors WHERE user_id=${userId}`;
 		return row ?? null;
 	}
 
@@ -236,6 +237,7 @@ export class MerchantSecondFactor {
 		user: {
 			id: string;
 			email: string;
+			sessionId: string;
 		},
 		now: Date = new Date(),
 	): Promise<{ otpauthUri: string; secret: string }> {
@@ -244,7 +246,7 @@ export class MerchantSecondFactor {
 		const secret = generateRandomString(32);
 		const expiresAt = new Date(now.getTime() + SECOND_FACTOR_ENROLMENT_MS);
 		await this.store
-			.sql`UPDATE platform_auth_two_factors SET pending_secret=${await this.sealer.seal(secret)},pending_secret_expires_at=${expiresAt} WHERE user_id=${user.id}`;
+			.sql`UPDATE platform_auth_two_factors SET pending_secret=${await this.sealer.seal(secret)},pending_secret_expires_at=${expiresAt},pending_session_id=${user.sessionId} WHERE user_id=${user.id}`;
 		const otp = createOTP(secret, { digits: TOTP_DIGITS, period: TOTP_PERIOD_SECONDS });
 		return {
 			otpauthUri: otp.url(ISSUER, user.email),
@@ -258,6 +260,7 @@ export class MerchantSecondFactor {
 	 */
 	async confirmEnrolment(
 		userId: string,
+		sessionId: string,
 		code: string,
 		within?: (tx: MerchantSql, info: { replaced: boolean }) => Promise<void>,
 		now: Date = new Date(),
@@ -267,6 +270,7 @@ export class MerchantSecondFactor {
 		const row = await this.row(userId);
 		if (
 			!row?.pending_secret ||
+			row.pending_session_id !== sessionId ||
 			!row.pending_secret_expires_at ||
 			row.pending_secret_expires_at.getTime() <= now.getTime()
 		)
@@ -288,7 +292,7 @@ export class MerchantSecondFactor {
 		await this.store.sql.begin(async (tx) => {
 			const promoted = await tx<
 				{ id: string }[]
-			>`UPDATE platform_auth_two_factors SET secret=pending_secret,pending_secret=NULL,pending_secret_expires_at=NULL,verified=true,last_used_step=${step},enrolled_at=COALESCE(enrolled_at,${now}),failed_verification_count=0,locked_until=NULL,backup_codes=${sealedCodes},backup_codes_remaining=${recoveryCodes.length} WHERE id=${row.id} AND pending_secret=${row.pending_secret} AND pending_secret_expires_at=${row.pending_secret_expires_at} AND pending_secret_expires_at>${now} RETURNING id`;
+			>`UPDATE platform_auth_two_factors SET secret=pending_secret,pending_secret=NULL,pending_secret_expires_at=NULL,pending_session_id=NULL,verified=true,last_used_step=${step},enrolled_at=COALESCE(enrolled_at,${now}),failed_verification_count=0,locked_until=NULL,backup_codes=${sealedCodes},backup_codes_remaining=${recoveryCodes.length} WHERE id=${row.id} AND pending_secret=${row.pending_secret} AND pending_secret_expires_at=${row.pending_secret_expires_at} AND pending_secret_expires_at>${now} AND pending_session_id=${sessionId} RETURNING id`;
 			if (!promoted.length)
 				throw new MerchantError(
 					"ENROLMENT_NOT_STARTED",

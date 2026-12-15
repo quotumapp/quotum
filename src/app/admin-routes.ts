@@ -26,6 +26,7 @@ import {
 	parseSubscriptionListQuerySchema,
 } from "../admin/query";
 import type { AdminBillingReader, AdminListResult } from "../admin/types";
+import { sha256Hex } from "../billing/decimal";
 import { BillingError } from "../billing/errors";
 import type { RecurringJobKind } from "../billing/recurring";
 import { projectScopedRateLimitGuard } from "../http/rate-limit";
@@ -448,10 +449,11 @@ export function registerAdminRoutes({
 	app.post(
 		"/v1/admin/store-events/:eventId/replay",
 		async ({ params, project, request }) => {
-			requireActor(request.headers);
+			const actorDigest = sha256Hex(requireActor(request.headers));
 			const scopedProject = privateProject(project);
 			const eventId = params.eventId;
 			safelyLogInfo(billingLogger, "Billing admin store event replay requested", {
+				actorDigest,
 				projectKey: scopedProject.projectInstanceKey,
 				eventId,
 			});
@@ -476,9 +478,10 @@ export function registerAdminRoutes({
 	app.post(
 		"/v1/admin/reconciliation/subscriptions/run",
 		async ({ project, request }) => {
-			requireActor(request.headers);
+			const actorDigest = sha256Hex(requireActor(request.headers));
 			const scopedProject = privateProject(project);
 			safelyLogInfo(billingLogger, "Billing admin subscription reconciliation requested", {
+				actorDigest,
 				projectKey: scopedProject.projectInstanceKey,
 			});
 			const result =
@@ -499,10 +502,11 @@ export function registerAdminRoutes({
 	app.post(
 		"/v1/admin/projection-jobs/:jobId/retry",
 		async ({ params, project, request }) => {
-			requireActor(request.headers);
+			const actorDigest = sha256Hex(requireActor(request.headers));
 			const scopedProject = privateProject(project);
 			const jobId = params.jobId;
 			safelyLogInfo(billingLogger, "Billing admin projection retry requested", {
+				actorDigest,
 				projectKey: scopedProject.projectInstanceKey,
 				jobId,
 			});
@@ -530,9 +534,10 @@ export function registerAdminRoutes({
 		jobId: string,
 		headers: Headers,
 	) => {
-		requireActor(headers);
+		const actorDigest = sha256Hex(requireActor(headers));
 		const scopedProject = privateProject(project);
 		safelyLogInfo(billingLogger, "Billing admin recurring job retry requested", {
+			actorDigest,
 			projectKey: scopedProject.projectInstanceKey,
 			jobKind,
 			jobId,

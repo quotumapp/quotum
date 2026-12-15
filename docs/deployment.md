@@ -237,7 +237,10 @@ sign-in relies on Google's own verification at sign-in. Email is not a recurring
 - Five wrong codes lock the person's second factor for 15 minutes, across authenticator and recovery
   codes (`ACCOUNT_TEMPORARILY_LOCKED`).
 - Replacing the authenticator and regenerating recovery codes each need a current code. Setting one
-  up on a live session needs a fresh sign-in, never the session cookie alone.
+  up on a live session needs a fresh sign-in, never the session cookie alone. Confirm in the
+  same session within ten minutes. For first setup through Google, the sign-in proof must
+  still be under five minutes old at confirmation. Restart setup if either deadline passes.
+  An expired or replaced setup leaves the active authenticator intact.
 - A step-up challenge is confirmed inline with a current code (or a recovery code): the console asks
   for it where the change is reviewed, with no second sign-in. Five wrong codes close that
   challenge, and they count towards the lockout above. A member with no authenticator cannot open a
@@ -819,7 +822,10 @@ instances never receive credentials. Every rejected credential returns the same 
 error. See
 [replacing project credentials](operations.md#project-credentials) for rotation and the retired
 `qpk_v1` format. Operator routes additionally require `X-Billing-Operator-Key`, and audited
-mutations require `X-Billing-Actor`. A missing or wrong operator key answers
+mutations require `X-Billing-Actor`. This includes replay, subscription reconciliation,
+projection retry and all recurring job retries. For these requests the log records a SHA-256
+digest of the trimmed actor alongside the target. Use an opaque operator identifier. A
+missing or wrong operator key answers
 `403 BILLING_OPERATOR_KEY_INVALID` without a `WWW-Authenticate` challenge, because the project
 credential has already been accepted. Provider webhooks are outside project
 authentication and rely on provider signature or token verification.
@@ -831,7 +837,9 @@ access it granted with `x-billing-credential-access: full` or `read_only`. The h
 `read_only` restricts the request to the [read-only operations](api.md#read-only-credentials)
 exactly like a read-only key, `full` grants full access, and a missing or any other value is
 `400 INVALID_REQUEST`, never read as full. Like the project header, it is trusted only from the
-gateway, which must strip any copy a client sends. In `api_key` mode the header is ignored and the
+gateway, which must strip both headers a client sends and replace them. Isolate the API at
+the network boundary so only the trusted gateway can send these requests. Neither header
+authenticates the gateway. In `api_key` mode the header is ignored and the
 stored credential decides.
 
 ## Test entrypoints

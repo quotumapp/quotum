@@ -619,6 +619,27 @@ describe("real Better Auth merchant authentication", () => {
 			"second_factor.replaced",
 		]);
 	});
+	it("binds a pending replacement to the session that proved the current code", async () => {
+		const browser = new MerchantBrowser(f);
+		const email = await browser.signup();
+		const other = new MerchantBrowser(f);
+		await other.login(email);
+		await browser.resetReplay(email);
+		const setup = await browser.json<{ secret: string }>("/api/platform/second-factor/enrolment", {
+			code: await totpCode(f.authenticators.get(email) ?? ""),
+		});
+		const code = await totpCode(authenticatorSecret(setup.secret));
+		const path = "/api/platform/second-factor/enrolment/confirm";
+		const refused = await other.request(path, { code });
+		expect([refused.status, (await refused.json()).error.code]).toEqual([
+			409,
+			"ENROLMENT_NOT_STARTED",
+		]);
+		const confirmed = await browser.json<{ recoveryCodes: string[] }>(path, { code });
+		expect(confirmed.recoveryCodes).toHaveLength(10);
+		const [factor] = await f.sql`SELECT pending_session_id FROM platform_auth_two_factors`;
+		expect(factor.pending_session_id).toBeNull();
+	});
 	it("expires a pending authenticator enrolment and requires starting again", async () => {
 		const browser = new MerchantBrowser(f);
 		await browser.signup();

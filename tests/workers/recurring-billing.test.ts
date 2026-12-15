@@ -1162,7 +1162,7 @@ function usageRecoveryProvider(client: FakeStripeBillingClient) {
 			portalReturnUrl: usageRecoveryConfig.portalReturnUrl,
 		},
 		client,
-		repository: {} as never,
+		repository: { readStripeClock: async () => new Date() } as never,
 	});
 }
 

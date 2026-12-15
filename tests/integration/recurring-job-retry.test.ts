@@ -143,6 +143,24 @@ localDescribe("Recurring billing job retries", () => {
 		expect(await claimedPeriodIds()).toEqual([periodId]);
 	});
 
+	it("does not mistake recently requeued legacy invoices for new work", async () => {
+		const [id] = await seedUsageInvoicePeriods(context.sql, 1);
+		if (!id) throw new Error("Expected a seeded period");
+		await context.sql`UPDATE usage_invoice_periods SET created_at=now()-interval '48 hours',
+			last_error='previous release', attempts=0, updated_at=now(), invoice_attempted_at=NULL
+			WHERE id=${id}`;
+		expect(await claimedPeriodIds()).toEqual([id]);
+		expect(
+			await context.sql<
+				Array<{ bounded: boolean }>
+			>`SELECT invoice_attempted_at=created_at AS bounded FROM usage_invoice_periods WHERE id=${id}`,
+		).toEqual([{ bounded: true }]);
+		await parkPeriod(id);
+		await expect(
+			context.repository.retryRecurringJob(project, "usage-invoice-period", id),
+		).rejects.toMatchObject({ status: 409 });
+	});
+
 	it("refuses an old parked usage invoice without a confirmed invoice id, but allows a confirmed one", async () => {
 		const [periodId] = await seedUsageInvoicePeriods(context.sql, 1);
 		if (periodId === undefined) throw new Error("Expected a seeded usage invoice period");

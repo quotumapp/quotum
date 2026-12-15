@@ -82,7 +82,7 @@ interface StripeClientLike {
 		search?(
 			params: Stripe.InvoiceSearchParams,
 			options?: Stripe.RequestOptions,
-		): Promise<{ data: Stripe.Invoice[] }>;
+		): Promise<{ data: Stripe.Invoice[]; has_more: boolean }>;
 		create(
 			params: Stripe.InvoiceCreateParams,
 			options?: Stripe.RequestOptions,
@@ -428,6 +428,7 @@ export class StripeBillingClient {
 			)
 			.join(" AND ");
 		const result = await this.stripe.invoices.search({ query, limit: 10 });
+		if (result.has_more) throw new Error("Stripe invoice search returned an incomplete result");
 		return result.data as unknown as Record<string, unknown>[];
 	}
 

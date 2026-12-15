@@ -13,6 +13,7 @@ import type {
 } from "../src/admin/types";
 import { createApp as createBillingApp } from "../src/app";
 import type { AppDependencies } from "../src/app/types";
+import { sha256Hex } from "../src/billing/decimal";
 import { EntitlementService } from "../src/billing/entitlements";
 import { BillingError, InternalBillingError } from "../src/billing/errors";
 import { type BillingLogger, createPinoBillingLogger } from "../src/observability/logger";
@@ -1216,7 +1217,11 @@ describe("billing app", () => {
 		expect(calls).toEqual([{ projectKey: "acme", eventId: validStoreEventId }]);
 		expect(infos).toContainEqual({
 			message: "Billing admin store event replay requested",
-			context: { projectKey: "acme", eventId: validStoreEventId },
+			context: {
+				actorDigest: sha256Hex("operator-test"),
+				projectKey: "acme",
+				eventId: validStoreEventId,
+			},
 		});
 		expect(await response.json()).toEqual({
 			success: true,
@@ -1312,7 +1317,7 @@ describe("billing app", () => {
 		expect(calls).toBe(1);
 		expect(infos).toContainEqual({
 			message: "Billing admin subscription reconciliation requested",
-			context: { projectKey: "acme" },
+			context: { actorDigest: sha256Hex("operator-test"), projectKey: "acme" },
 		});
 		expect(await response.json()).toEqual({
 			success: true,

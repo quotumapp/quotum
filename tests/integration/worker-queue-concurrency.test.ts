@@ -78,6 +78,21 @@ localDescribe("Worker queue concurrency", () => {
 		await expectNoLocks(context.sql, "auto_topup_jobs");
 	});
 
+	it("defers a fresh claim behind another job's cooldown across a budget reset", async () => {
+		const [jobId] = await seedAutoTopupJobs(context.sql, context.repository, 1);
+		await context.sql`UPDATE auto_topup_states SET interval_started_at = now() - interval '2 days',
+			cooldown_until = now() + interval '20 minutes', cooldown_job_id=uuidv7()`;
+		expect(await context.repository.claimAutoTopupJobs("worker-b", 1, 300_000)).toEqual([]);
+		const [row] = await context.sql<
+			Array<{ attempts: number; purchases: number; deferred: boolean }>
+		>`
+			SELECT job.attempts, state.purchases_in_interval AS purchases,
+				job.next_attempt_at = state.cooldown_until AS deferred
+			FROM auto_topup_jobs job JOIN auto_topup_states state USING(project_id,policy_id)
+			WHERE job.id=${jobId}`;
+		expect(row).toEqual({ attempts: 0, purchases: 0, deferred: true });
+	});
+
 	it("reclaims a stale auto top-up lock without changing the reserved budget", async () => {
 		const [jobId] = await seedAutoTopupJobs(context.sql, context.repository, 1);
 		const [claimed] = await context.repository.claimAutoTopupJobs("worker-a", 1, 300_000);

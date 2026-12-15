@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { shouldRunMigrationInTransaction } from "../src/db/migration-integrity";
 
 describe("package scripts", () => {
 	it("keeps Postgres integration tests on an explicit command", () => {
@@ -100,7 +101,8 @@ describe("package scripts", () => {
 		expect(migrate).toContain('from "./db/migration-integrity"');
 		expect(migrate).toContain('BILLING_ENV !== "test"');
 		expect(integrity).toContain("storedChecksum !== currentChecksum");
-		expect(integrity).toContain("CREATE\\s+INDEX\\s+CONCURRENTLY");
+		expect(migrate).toContain("assertSafeMigrationExecution(file, content)");
+		expect(shouldRunMigrationInTransaction("CREATE INDEX CONCURRENTLY idx ON t (c);")).toBe(false);
 		expect(migrate).not.toContain("isAcceptedMigrationChecksum");
 		expect(integrity).not.toContain("isAcceptedMigrationChecksum");
 		expect(index).not.toContain("await import(");
