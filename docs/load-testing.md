@@ -46,15 +46,18 @@ non-zero, after it writes `--out`, when any of these hold:
 - A scenario sent no requests.
 - A `users` level accepted fewer requests than it scheduled, dropped arrivals, or failed durable
   usage reconciliation.
-- Projection jobs are still pending or processing after a run, in every scenario except
-  `workers-off`.
+- Projection jobs are still pending or processing at the backlog check. The `hot`, `spread`,
+  `reserve` and `check` scenarios take that snapshot at the end of each run, so a job awaiting
+  the next worker poll can fail the gate. Only `users` and `windows` wait up to
+  `--drain-seconds` for delivery. The `workers-off` scenario skips the backlog gate.
 - A supplied `--min-rps` or `--max-p99-ms` threshold is missed.
 
-Consume and check send `featureId` and `value`; reserve sends `featureKey`, `quantity` and
-`expiresInSeconds`, and confirm sends `quantity`. The bodies live in
-[`scripts/lib/load-requests.ts`](../scripts/lib/load-requests.ts), and a unit test parses them with
-the routes' own strict schemas, so a contract change fails the unit suite. The lane itself needs
-Docker and minutes and no workflow runs it, so run it after changing a metering route.
+Consume and check send `{ featureId, value }`. The
+[reservation scenario](metering.md#reservations-and-related-operations) sends
+`{ featureId, value, expiresInSeconds }` to reserve and `{ value }` to confirm. The load client
+sends each `value` as a decimal string. In CI, a [contract test](../tests/scripts/load-requests.test.ts)
+parses the [request bodies](../scripts/lib/load-requests.ts) with the routes' strict schemas.
+Run the load lane separately after changing a metering route.
 
 ## Short control windows
 
