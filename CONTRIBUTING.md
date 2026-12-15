@@ -40,12 +40,17 @@ CI gates combined line coverage. It merges the LCOV reports of the unit lane, bo
 shards and the merchant lane: for each file it keeps the lines every report containing that file
 lists, with the highest hit count, and counts a tracked runtime module that no report loads as
 uncovered (type-only files and `src/testing/` are excluded). `coverage-floors.json` sets floors
-for the total and for `src/billing/`, `src/db/repository/`, `src/providers/`, `src/platform/` and
-`src/http/`; a floor must stay within two percentage points of actual coverage, so after reviewing
-a change regenerate it with `bun scripts/check-coverage.ts --write <unit-lcov> <integration-1-lcov>
-<integration-2-lcov> <merchant-lcov>`. Pull requests and merge groups also need 80% of their
-changed executable lines covered. `bun run test:coverage` stays a fast unit-only check with its own
-line and function floor.
+for the total, `src/db/repository/`, and every source area directory under `src/`; a floor must
+stay within two percentage points of actual coverage, so after reviewing a change regenerate it
+with `bun scripts/check-coverage.ts --write <unit-lcov> <integration-1-lcov> <integration-2-lcov>
+<merchant-lcov>`. `--write` reads the committed `HEAD` floors unless you pass `--base <git-ref>`
+or `--base-file <path>`, and refuses to lower or remove a floor; `--allow-floor-decrease` overrides
+that refusal locally, but CI still fails a committed decrease. CI compares the floors against the
+base revision with `bun scripts/check-coverage.ts --check-floors --base "$BASE_SHA"` (or
+`--base-file`), and the combined coverage step passes the same base to reject any decrease or
+removed area while allowing raised floors and floors added for new areas. Pull requests and merge
+groups also need 80% of their changed executable lines covered. `bun run test:coverage` stays a
+fast unit-only check with its own line and function floor.
 
 Set `QUOTUM_TEST_REPORT_DIR` to keep a Docker lane's `junit.xml` after it passes or fails; use a
 separate directory for concurrent lanes or shards. CI uploads `junit-integration-1`,

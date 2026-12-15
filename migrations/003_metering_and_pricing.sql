@@ -1161,6 +1161,7 @@ CREATE TABLE IF NOT EXISTS usage_invoice_periods (
 		status IN ('pending', 'processing', 'invoiced', 'credited', 'failed')
 	),
 	external_invoice_id TEXT,
+	invoice_attempted_at TIMESTAMPTZ,
 	attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
 	last_error TEXT,
 	locked_at TIMESTAMPTZ,
@@ -1215,6 +1216,7 @@ CREATE TABLE IF NOT EXISTS usage_invoice_adjustments (
 		status IN ('pending', 'processing', 'invoiced', 'credited', 'failed')
 	),
 	external_invoice_id TEXT,
+	invoice_attempted_at TIMESTAMPTZ,
 	attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
 	last_error TEXT,
 	locked_at TIMESTAMPTZ,

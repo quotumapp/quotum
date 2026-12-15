@@ -241,7 +241,13 @@ export class ProjectionSyncWorker {
 			return "failed";
 		}
 
-		await this.repository.markProjectionSyncJobSucceeded(job.project_id, job.id, this.workerId);
+		if (!(await this.markSucceededSafely(job))) {
+			safelyIncrementBillingMetric(this.metrics, "billing_projection_sync_jobs_total", {
+				result: "failed",
+			});
+			this.recordWorkerJobMetric("failed");
+			return "failed";
+		}
 		safelyIncrementBillingMetric(this.metrics, "billing_projection_sync_jobs_total", {
 			result: "succeeded",
 		});
@@ -270,6 +276,20 @@ export class ProjectionSyncWorker {
 			retryDelayMs,
 			this.workerId,
 		);
+	}
+
+	private async markSucceededSafely(job: ProjectionSyncJobRow): Promise<boolean> {
+		try {
+			await this.repository.markProjectionSyncJobSucceeded(job.project_id, job.id, this.workerId);
+			return true;
+		} catch (markerError) {
+			safelyLogError(this.logger, "Projection sync job success marker failed", markerError, {
+				jobId: job.id,
+				workerId: this.workerId,
+				result: "failed",
+			});
+			return false;
+		}
 	}
 
 	private async markFailedSafely(job: ProjectionSyncJobRow, error: unknown): Promise<void> {

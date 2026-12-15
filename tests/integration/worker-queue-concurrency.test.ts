@@ -431,7 +431,7 @@ async function expectLockedBy(
 	const matched = rows.filter((row) => ids.includes(row.id));
 	expect(matched).toHaveLength(ids.length);
 	expect(matched.every((row) => workers.includes(row.locked_by))).toBe(true);
-	if (table !== "subscriptions") {
-		expect(matched.every((row) => row.status === "processing")).toBe(true);
-	}
+	expect(table === "subscriptions" || matched.every((row) => row.status === "processing")).toBe(
+		true,
+	);
 }

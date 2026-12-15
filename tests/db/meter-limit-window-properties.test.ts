@@ -13,6 +13,7 @@ import {
 	cadenceSplits,
 	canonicalCadence,
 } from "../../src/shared/cadence";
+import { PROPERTY_SEED } from "../helpers/property";
 
 const NUM_RUNS = Number(process.env.FC_NUM_RUNS ?? 500);
 const DAY = 86_400_000;
@@ -147,7 +148,7 @@ describe("meter-limit window partition properties", () => {
 					expect(bounds(p, end, reset, now)).toEqual(referenceBounds(p, end, reset, now));
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -166,7 +167,7 @@ describe("meter-limit window partition properties", () => {
 					);
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -188,7 +189,7 @@ describe("meter-limit window partition properties", () => {
 					expect(bounds(p, end, reset, window.end).start).toEqual(window.end);
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -212,7 +213,7 @@ describe("meter-limit window partition properties", () => {
 					expectOneResetInterval(window, reset);
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -231,7 +232,7 @@ describe("meter-limit window partition properties", () => {
 					expectOneResetInterval(window, reset);
 				},
 			),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 
@@ -245,7 +246,7 @@ describe("meter-limit window partition properties", () => {
 				expect(result.getUTCDate()).toBe(Math.min(start.getUTCDate(), lastDay));
 				expect(result.getTime() % DAY).toBe(start.getTime() % DAY);
 			}),
-			{ numRuns: NUM_RUNS },
+			{ seed: PROPERTY_SEED, numRuns: NUM_RUNS },
 		);
 	});
 });

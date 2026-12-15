@@ -358,7 +358,10 @@ describe("promotion routes", () => {
 		expect([empty, unknown, selector, badDiscount, missingActor].map((r) => r.status)).toEqual([
 			400, 400, 400, 400, 400,
 		]);
-		expect([401, 403]).toContain(missingOperatorKey.status);
+		expect(missingOperatorKey.status).toBe(403);
+		expect(await missingOperatorKey.json()).toMatchObject({
+			error: { code: "BILLING_OPERATOR_KEY_INVALID" },
+		});
 		expect(calls).toEqual([
 			{
 				method: "updatePromotionTerms",

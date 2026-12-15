@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { Elysia } from "elysia";
 import { attachHeadlessRuntime, composeRuntimeApp } from "../../src/composition/merchant-runtime";
 import { createRemoteMcpApp } from "../../src/composition/remote-mcp";
@@ -35,6 +35,8 @@ function merchantApp() {
 }
 
 describe("composeRuntimeApp request scopes", () => {
+	afterEach(() => setSystemTime());
+
 	it("isolates MCP Host, Origin, rate limits and error handling from health and API routes", async () => {
 		const calls: string[] = [];
 		let rateLimits = 0;
@@ -185,9 +187,8 @@ describe("composeRuntimeApp request scopes", () => {
 	});
 
 	it("keys the headless setup ingress on the forwarded client only when proxy headers are trusted", async () => {
-		// The setup ingress limiter allows 120 per minute; keep the burst inside one window.
-		const remaining = 60_000 - (Date.now() % 60_000);
-		if (remaining < 2_000) await Bun.sleep(remaining + 10);
+		// The setup ingress limiter allows 120 per minute; pin the burst inside one window.
+		setSystemTime(new Date("2026-01-01T00:00:30.000Z"));
 		const lastStatus = async (trustProxyHeaders: boolean) => {
 			const app = withEnv(
 				{

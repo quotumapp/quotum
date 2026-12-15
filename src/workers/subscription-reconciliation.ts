@@ -290,11 +290,9 @@ export class SubscriptionReconciliationWorker {
 			return "failed";
 		}
 
-		await this.repository.markProviderSubscriptionReconciliationSucceeded(
-			subscription.project_id,
-			subscription.id,
-			this.workerId,
-		);
+		if (!(await this.markSucceededSafely(subscription))) {
+			return "failed";
+		}
 		return result.status;
 	}
 
@@ -339,6 +337,32 @@ export class SubscriptionReconciliationWorker {
 			retryDelayMs,
 			this.workerId,
 		);
+	}
+
+	private async markSucceededSafely(
+		subscription: ProviderSubscriptionReconciliationRow,
+	): Promise<boolean> {
+		try {
+			await this.repository.markProviderSubscriptionReconciliationSucceeded(
+				subscription.project_id,
+				subscription.id,
+				this.workerId,
+			);
+			return true;
+		} catch (markerError) {
+			safelyLogError(
+				this.logger,
+				"Subscription reconciliation success marker failed",
+				markerError,
+				{
+					subscriptionId: subscription.id,
+					provider: subscription.provider,
+					workerId: this.workerId,
+					result: "failed",
+				},
+			);
+			return false;
+		}
 	}
 
 	private async markFailedSafely(

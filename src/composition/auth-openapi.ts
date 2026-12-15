@@ -6,6 +6,7 @@ import { MERCHANT_AUTH_POST_PATHS, resetPasswordBodySchema, userNameSchema } fro
 import { createMerchantAuth } from "../platform/auth";
 import { createMcpAuthProvider } from "../platform/mcp/auth-provider";
 import { MerchantStore } from "../platform/store";
+import { MERCHANT_IDEMPOTENCY_KEY_SCHEMA } from "./openapi-shared";
 
 /** Export-only configuration: real auth options/plugins, no persistence or external effects. */
 export async function generateAuthOpenApi(): Promise<OpenAPIObject> {
@@ -123,7 +124,12 @@ export async function generateAuthOpenApi(): Promise<OpenAPIObject> {
 				{ in: "header", name: "Origin", required: true, schema: { type: "string" } },
 				...(operation.parameters ?? []),
 				{ in: "header", name: "X-CSRF-Token", required: true, schema: { type: "string" } },
-				{ in: "header", name: "Idempotency-Key", required: true, schema: { type: "string" } },
+				{
+					in: "header",
+					name: "Idempotency-Key",
+					required: true,
+					schema: MERCHANT_IDEMPOTENCY_KEY_SCHEMA,
+				},
 			];
 			// Quotum deliberately returns a non-enumerating acknowledgement for these endpoints.
 			if (

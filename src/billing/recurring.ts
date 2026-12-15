@@ -116,7 +116,19 @@ export interface UsageInvoiceJob {
 	billableQuantity: string;
 	amountMinor: number;
 	currency: string;
+	/** The provider invoice confirmed before any line, finalization or payment step. */
+	externalInvoiceId?: string | null;
+	/** When the first provider attempt for this job started, deciding a key replay from lookup. */
+	attemptedAt?: string | null;
 }
+
+/** Stripe keeps idempotency keys for 24 hours; past half of that the invoice is looked up instead. */
+export const USAGE_INVOICE_RESEND_WINDOW_MS = 12 * 60 * 60 * 1000;
+/** How long Stripe retains an idempotency key for an invoice it may already have created. */
+export const USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+/** Persisted right after invoice creation; a failed checkpoint aborts before further provider steps. */
+export type UsageInvoiceCheckpoint = (checkpoint: { invoiceId: string }) => Promise<void>;
 
 /** The recurring billing jobs an operator can put back in the queue once they are parked. */
 export const recurringJobKinds = [

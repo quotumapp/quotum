@@ -10,7 +10,7 @@ import {
 	readProjectionBalances,
 } from "./entitlements";
 import { parseProjectionSyncJobRow } from "./parsers";
-import { assertUpdated, executeOne, executeRows, jsonb } from "./query";
+import { assertUpdated, executeOne, executeRows, jsonb, readAccountingClock } from "./query";
 import type { ProjectionSyncJobRow } from "./types";
 import { requireNonBlank, requirePositiveLimit } from "./validation";
 import { workerRetryAtSql } from "./worker-clock";
@@ -163,12 +163,13 @@ export class ProjectionJobBillingRepository extends RepositoryModule {
 	): Promise<ProjectionJobPayload> {
 		return await this.transaction(async (tx) => {
 			// The sequence advance is issued first; the reads behind it are pipelined in order.
-			const [customer, entitlements, balances] = await Promise.all([
+			const [customer, entitlements, balances, generatedAtInstant] = await Promise.all([
 				nextProjectionSequence(tx, projectId, customerId),
 				readEntitlementRows(tx, projectId, customerId),
 				readProjectionBalances(tx, projectId, customerId),
+				readAccountingClock(tx),
 			]);
-			const generatedAt = new Date().toISOString();
+			const generatedAt = generatedAtInstant.toISOString();
 			const payload: ProjectionJobPayload = {
 				billingAccountId: customer.billingAccountId,
 				generatedAt,

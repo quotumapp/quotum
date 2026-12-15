@@ -323,6 +323,7 @@ localDescribe("paid automatic top-up completion recovery", () => {
 			const worker = providerWorker(client);
 			for (let attempt = 0; attempt < 3; attempt++) {
 				await context.sql`UPDATE auto_topup_jobs SET next_attempt_at=clock_timestamp()`;
+				await context.sql`UPDATE auto_topup_states SET cooldown_until=now()-interval '1 second'`;
 				expect(await worker.runOnce()).toMatchObject({
 					claimed: 1,
 					failed: 1,
@@ -364,6 +365,7 @@ localDescribe("paid automatic top-up completion recovery", () => {
 		const worker = providerWorker(client);
 		for (let attempt = 0; attempt < 10; attempt++) {
 			await context.sql`UPDATE auto_topup_jobs SET next_attempt_at=clock_timestamp()`;
+			await context.sql`UPDATE auto_topup_states SET cooldown_until=now()-interval '1 second'`;
 			expect(await worker.runOnce()).toMatchObject({
 				claimed: 1,
 				retryScheduled: attempt === 9 ? 0 : 1,

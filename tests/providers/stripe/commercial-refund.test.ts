@@ -20,6 +20,7 @@ import {
 	resolveRefundPreview,
 	type StripeRefundAnswer,
 } from "../../../src/providers/stripe/refunds";
+import { PROPERTY_SEED } from "../../helpers/property";
 
 const billingAccountId = "user_1";
 const previewToken = "11111111-1111-4111-8111-111111111111";
@@ -183,6 +184,7 @@ describe("refund amounts", () => {
 					expect(later_).toBeLessThanOrEqual(sooner);
 				},
 			),
+			{ seed: PROPERTY_SEED },
 		);
 	});
 });

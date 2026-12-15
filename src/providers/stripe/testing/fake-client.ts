@@ -111,6 +111,19 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 		this.failures.set(method, error);
 	}
 
+	/** Forgets every idempotency key and replay, simulating Stripe's 24 hour expiry. */
+	expireIdempotencyKeys(): void {
+		this.idempotency.expireAll();
+		this.promotions.expireIdempotencyKeys();
+		this.sessionsByIdempotencyKey.clear();
+		this.subscriptionsByIdempotencyKey.clear();
+		this.invoicesByIdempotencyKey.clear();
+		this.invoiceLineKeys.clear();
+		this.refundsByIdempotencyKey.clear();
+		this.subscriptionUpdates.clear();
+		this.subscriptionCancellations.clear();
+	}
+
 	private throwIfFailed(method: string): void {
 		const error = this.failures.get(method);
 		if (error !== undefined) {
@@ -485,6 +498,15 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 	async retrieveInvoice(invoiceId: string): Promise<unknown> {
 		return invoiceReceipt(this.requireInvoice(invoiceId));
 	}
+	async findInvoicesByMetadata(
+		metadata: Record<string, string>,
+	): Promise<Array<Record<string, unknown>>> {
+		this.throwIfFailed("findInvoicesByMetadata");
+		const entries = Object.entries(metadata);
+		return [...this.invoices.values()]
+			.filter((invoice) => entries.every(([key, value]) => invoice.metadata[key] === value))
+			.map(invoiceReceipt);
+	}
 	async createInvoice(
 		params: Stripe.InvoiceCreateParams,
 		idempotencyKey: string,
@@ -494,7 +516,10 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 		this.invoiceCreateParams.push(params);
 		const existing = this.invoicesByIdempotencyKey.get(idempotencyKey);
 		if (existing !== undefined) return { id: existing.id };
-		const id = `in_fake_${digest(idempotencyKey).slice(0, 24)}`;
+		const baseId = `in_fake_${digest(idempotencyKey).slice(0, 24)}`;
+		let id = baseId;
+		let suffix = 1;
+		while (this.invoices.has(id)) id = `${baseId}_${++suffix}`;
 		const invoice: FakeInvoice = {
 			metadata:
 				params.metadata !== null && typeof params.metadata === "object"

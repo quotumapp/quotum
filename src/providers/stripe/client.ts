@@ -79,6 +79,10 @@ interface StripeClientLike {
 	};
 	invoices?: {
 		retrieve?(invoiceId: string, params?: Stripe.InvoiceRetrieveParams): Promise<Stripe.Invoice>;
+		search?(
+			params: Stripe.InvoiceSearchParams,
+			options?: Stripe.RequestOptions,
+		): Promise<{ data: Stripe.Invoice[] }>;
 		create(
 			params: Stripe.InvoiceCreateParams,
 			options?: Stripe.RequestOptions,
@@ -410,6 +414,21 @@ export class StripeBillingClient {
 	retrieveInvoice(invoiceId: string) {
 		if (!this.stripe.invoices?.retrieve) throw new Error("Stripe invoice recovery is unavailable");
 		return this.stripe.invoices.retrieve(invoiceId, { expand: ["payments"] });
+	}
+
+	/** Finds invoices carrying every given metadata entry, used once an idempotency key may have expired. */
+	async findInvoicesByMetadata(
+		metadata: Record<string, string>,
+	): Promise<Record<string, unknown>[]> {
+		if (!this.stripe.invoices?.search) throw new Error("Stripe invoice search is unavailable");
+		const query = Object.entries(metadata)
+			.map(
+				([key, value]) =>
+					`metadata['${key}']:'${value.replaceAll("\\", "\\\\").replaceAll("'", "\\'")}'`,
+			)
+			.join(" AND ");
+		const result = await this.stripe.invoices.search({ query, limit: 10 });
+		return result.data as unknown as Record<string, unknown>[];
 	}
 
 	createInvoice(params: Stripe.InvoiceCreateParams, idempotencyKey: string) {

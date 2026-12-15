@@ -18,10 +18,8 @@ describe("e2e gating", () => {
 			names.push(`skip:${name}`);
 		}) as unknown as typeof describe;
 		describeE2e(run, skip)("gated", () => undefined);
-		if (process.env.RUN_BILLING_E2E_TESTS === "1") {
-			expect(names).toEqual(["run:gated"]);
-		} else {
-			expect(names).toEqual(["skip:gated"]);
-		}
+		expect(names).toEqual(
+			process.env.RUN_BILLING_E2E_TESTS === "1" ? ["run:gated"] : ["skip:gated"],
+		);
 	});
 });

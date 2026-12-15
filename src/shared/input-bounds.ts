@@ -52,6 +52,29 @@ export function hasUnstorableText(value: unknown): boolean {
 	return false;
 }
 
+/** Deeper than any request body a caller needs; same bound as `/v1` request-body inspection. */
+export const MAX_REQUEST_BODY_DEPTH = 64;
+
+/** Whether a parsed JSON value nests objects or arrays deeper than `maxDepth` levels. */
+export function hasExcessiveJsonDepth(value: unknown, maxDepth = MAX_REQUEST_BODY_DEPTH): boolean {
+	const pending: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }];
+	const seen = new Set<object>();
+	while (pending.length > 0) {
+		const next = pending.pop();
+		if (next === undefined) break;
+		const { value: current, depth } = next;
+		if (typeof current !== "object" || current === null || seen.has(current)) continue;
+		if (depth >= maxDepth) return true;
+		seen.add(current);
+		if (Array.isArray(current)) {
+			for (const item of current) pending.push({ value: item, depth: depth + 1 });
+			continue;
+		}
+		for (const child of Object.values(current)) pending.push({ value: child, depth: depth + 1 });
+	}
+	return false;
+}
+
 /** An instant a Postgres `timestamptz` round-trips: finite, with a year from 1 to 9999. */
 export function isStorableInstant(date: Date): boolean {
 	if (!Number.isFinite(date.getTime())) return false;

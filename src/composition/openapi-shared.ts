@@ -9,6 +9,64 @@ const RESPONSE_REF = "#/components/responses/";
 const PARAMETER_REF = "#/components/parameters/";
 const OPERATION_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"];
 
+/** Header schemas shared by generated paths and handwritten Better Auth/MCP paths. */
+export const V1_IDEMPOTENCY_KEY_SCHEMA = { type: "string", minLength: 1, maxLength: 200 } as const;
+export const V1_CHECKOUT_IDEMPOTENCY_KEY_SCHEMA = {
+	type: "string",
+	minLength: 1,
+	maxLength: 200,
+	pattern: "^[A-Za-z0-9._:-]{1,200}$",
+} as const;
+export const MERCHANT_IDEMPOTENCY_KEY_SCHEMA = {
+	type: "string",
+	minLength: 8,
+	maxLength: 128,
+	pattern: "^[A-Za-z0-9._:-]{8,128}$",
+} as const;
+
+export const REQUEST_ID_HEADER = "X-Request-Id";
+export const RETRY_AFTER_HEADER = "Retry-After";
+export const RATE_LIMIT_REMAINING_HEADER = "RateLimit-Remaining";
+export const RATE_LIMIT_RESET_HEADER = "RateLimit-Reset";
+
+export function requestIdHeader(): Json {
+	return {
+		description: "Request identifier, also repeated in the error body as error.requestId.",
+		schema: { type: "string" },
+	};
+}
+
+export function retryAfterHeader(description = "Whole seconds to wait before retrying."): Json {
+	return { description, schema: { type: "integer", minimum: 1 } };
+}
+
+export function rateLimitResponseHeaders(): Record<string, Json> {
+	return {
+		[RATE_LIMIT_REMAINING_HEADER]: {
+			description: "Requests remaining in the current rate-limit window.",
+			schema: { type: "integer", minimum: 0 },
+		},
+		[RATE_LIMIT_RESET_HEADER]: {
+			description: "Absolute ISO timestamp when the current rate-limit window resets.",
+			schema: { type: "string", format: "date-time" },
+		},
+	};
+}
+
+/** Headers every standard error envelope declares; 429 and 503 may name a retry wait. */
+export function standardResponseHeaders(status: number): Record<string, Json> {
+	const headers: Record<string, Json> = { [REQUEST_ID_HEADER]: requestIdHeader() };
+	if (status === 429) {
+		headers[RETRY_AFTER_HEADER] = retryAfterHeader();
+		Object.assign(headers, rateLimitResponseHeaders());
+	} else if (status === 503) {
+		headers[RETRY_AFTER_HEADER] = retryAfterHeader(
+			"Present when a provider outage supplied a retry window.",
+		);
+	}
+	return headers;
+}
+
 /** Statuses every `/v1` and `/api` operation answers with the shared error envelope. */
 export const STANDARD_ERROR_STATUSES = [
 	400, 401, 403, 404, 409, 410, 413, 415, 422, 429, 500, 501, 502, 503,
@@ -18,6 +76,7 @@ export const STANDARD_ERROR_STATUSES = [
 export function standardErrorResponse(status: number): Json {
 	return {
 		description: `Request failed (${status}); see the error code and request ID.`,
+		headers: standardResponseHeaders(status),
 		content: { "application/json": { schema: { $ref: ERROR_SCHEMA_REF } } },
 	};
 }

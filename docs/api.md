@@ -41,8 +41,10 @@ when it is 1 to 128 characters of letters, digits, `.`, `_`, `:` and `-`; any ot
 replaced with a generated ID and never echoed or logged. `/v1` error bodies repeat it as
 `error.requestId`, as the merchant API already does, so quote it when reporting a failure. A `401`
 carries `WWW-Authenticate: Bearer realm="quotum"`, and a `429` carries `Retry-After` in whole
-seconds, also repeated as `error.retryAfter`. Responses are sent with `Cache-Control: no-store` and
-`X-Content-Type-Options: nosniff`: billing state is private to the caller and changes with every
+seconds, also repeated as `error.retryAfter`. `/v1` rate-limited responses also carry
+`ratelimit-remaining` and `ratelimit-reset`; the contract documents these response headers on the
+generated operations and shared error responses. Responses are sent with `Cache-Control: no-store`
+and `X-Content-Type-Options: nosniff`: billing state is private to the caller and changes with every
 write.
 
 Stripe operations can answer `502` with the standard error envelope when a provider response
@@ -75,8 +77,11 @@ trimmed: the trimmed key would be another caller identity. Invalid keys answer
 and answers a missing one with `400 PADDLE_CHECKOUT_INVALID`; the Stripe checkout route takes it
 optionally. A key supplied to either checkout route must use only letters, digits and `._:-`, or it
 answers `400 INVALID_IDEMPOTENCY_KEY`
-(see [subscriptions](subscriptions.md#paddle-fixed-plan-checkout)). The contract lists every query
-parameter an operation reads, including the admin list filters.
+(see [subscriptions](subscriptions.md#paddle-fixed-plan-checkout)). The merchant `/api` surface
+requires an 8 to 128 character key from the same character set on every mutation. The OpenAPI
+contract encodes each surface's `Idempotency-Key` length and pattern, including the optional Stripe
+checkout header. The contract lists every query parameter an operation reads, including the admin
+list filters.
 
 A `/v1` path that exists answers another method with `405 METHOD_NOT_ALLOWED` and an `Allow`
 header listing the methods it accepts (`HEAD` wherever `GET` is); a path that does not exist answers
@@ -133,7 +138,7 @@ that write nothing and call no provider, plus `POST .../usage/check`. Everything
 
 The stored credential decides the access level; the prefix only lets a client refuse a full key
 without a lookup. In [gateway mode](deployment.md#authentication) the trusted gateway states the
-level with `x-billing-credential-access` instead. Both kinds share the project's rate-limit buckets. Each refusal logs a warning,
+level with the required `x-billing-credential-access` header (`full` or `read_only`). Both kinds share the project's rate-limit buckets. Each refusal logs a warning,
 `Read-only project credential refused`, with the project instance, method and route. It is worth an
 alert: a read-only key used for writes is either a misconfigured tool or a leaked key being probed.
 
@@ -255,6 +260,9 @@ Operator routes:
 - Webhook endpoints under `/v1/admin/webhook-endpoints`, their deliveries under
   `/v1/admin/webhook-deliveries` and `GET /v1/admin/webhook-event-types`; see
   [Outbound webhooks](webhooks.md).
+
+All of these require `X-Billing-Operator-Key`, and their mutations require `X-Billing-Actor`.
+
 - `POST /v1/admin/store-events/:eventId/replay`: an event of another project, or none, answers
   `404 NOT_FOUND`; one already processed, or leased by a worker that is still live, answers
   `409 STORE_EVENT_NOT_REPLAYABLE`.

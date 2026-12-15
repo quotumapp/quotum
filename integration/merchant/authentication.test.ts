@@ -619,6 +619,58 @@ describe("real Better Auth merchant authentication", () => {
 			"second_factor.replaced",
 		]);
 	});
+	it("expires a pending authenticator enrolment and requires starting again", async () => {
+		const browser = new MerchantBrowser(f);
+		await browser.signup();
+		const email = "owner@example.com";
+		const active = f.authenticators.get(email) ?? "";
+		await browser.resetReplay(email);
+		const setup = await browser.json<{ secret: string }>("/api/platform/second-factor/enrolment", {
+			code: await totpCode(active),
+		});
+		const pending = authenticatorSecret(setup.secret);
+		const [fresh] = await f.sql<{ expires: Date }[]>`
+			SELECT pending_secret_expires_at AS expires FROM platform_auth_two_factors
+		`;
+		expect(fresh?.expires).toBeInstanceOf(Date);
+		await f.sql`
+			UPDATE platform_auth_two_factors
+			SET pending_secret_expires_at = now() - interval '1 second'
+		`;
+		const refused = await browser.request("/api/platform/second-factor/enrolment/confirm", {
+			code: await totpCode(pending),
+		});
+		expect([refused.status, (await refused.json()).error.code]).toEqual([
+			409,
+			"ENROLMENT_NOT_STARTED",
+		]);
+		const [factor] = await f.sql`
+			SELECT verified, pending_secret IS NOT NULL AS pending FROM platform_auth_two_factors
+		`;
+		expect(factor).toEqual({ verified: true, pending: true });
+
+		// Starting enrolment again replaces the expired secret with a fresh deadline and can confirm.
+		await browser.resetReplay(email);
+		const restarted = await browser.json<{ secret: string }>(
+			"/api/platform/second-factor/enrolment",
+			{ code: await totpCode(active) },
+		);
+		const replacement = authenticatorSecret(restarted.secret);
+		const confirmed = await browser.json<{ recoveryCodes: string[] }>(
+			"/api/platform/second-factor/enrolment/confirm",
+			{ code: await totpCode(replacement) },
+		);
+		expect(confirmed.recoveryCodes).toHaveLength(10);
+		const [promoted] = await f.sql`
+			SELECT verified, pending_secret, pending_secret_expires_at FROM platform_auth_two_factors
+		`;
+		expect(promoted).toEqual({
+			verified: true,
+			pending_secret: null,
+			pending_secret_expires_at: null,
+		});
+	});
+
 	it("does not let a session that never enrolled set an authenticator up", async () => {
 		const browser = new MerchantBrowser(f);
 		await browser.signup();

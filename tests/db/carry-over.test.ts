@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import fc from "fast-check";
 import { type CarriedUsageEdge, sharedCarriedUsage } from "../../src/db/repository/carry-over";
 import { carriedUsageQuantity } from "../../src/db/repository/recurring-pricing";
+import { PROPERTY_SEED } from "../helpers/property";
 
 const edge = (from: string, to: string, applied: bigint): CarriedUsageEdge => ({
 	from,
@@ -93,7 +94,7 @@ describe("usage a carry shares with the allowance it returns to", () => {
 					}
 				},
 			),
-			{ seed: 20261003, numRuns: 200 },
+			{ seed: PROPERTY_SEED, numRuns: 200 },
 		);
 	});
 

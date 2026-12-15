@@ -503,7 +503,7 @@ describe("loadPostgresPreparedStatements", () => {
 		expect(loadEnv({ ...developmentSource, ...off }).stripeWritePermissionProbes).toBe(false);
 		expect(() =>
 			loadStripeWritePermissionProbes({ BILLING_STRIPE_WRITE_PERMISSION_PROBES: "no" }),
-		).toThrow();
+		).toThrow("BILLING_STRIPE_WRITE_PERMISSION_PROBES");
 	});
 
 	it("follows BILLING_POSTGRES_PREPARED_STATEMENTS as the server does", () => {

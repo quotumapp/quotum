@@ -282,6 +282,69 @@ it.each(["before", "during", "unavailable"] as const)(
 	},
 );
 
+it("continues later jobs when success and failure outcome markers throw", async () => {
+	const clock = heartbeatTimers();
+	const f = repository([job("ready-marker-fails"), job("failed-marker-fails"), job("later-ready")]);
+	const syncCalls: string[] = [];
+	const logged: Array<{ message: string; error: unknown }> = [];
+	const worker = new PromotionMaintenanceWorker({
+		workerId: "worker-1",
+		referralRewards: noReferralRewards,
+		repository: {
+			...f.repo,
+			async markStripeObjectOutcome(projectId, objectId, workerId, outcome) {
+				if (objectId.endsWith("-marker-fails")) {
+					throw new Error(
+						`Promotion provider object ${objectId} was not owned by worker ${workerId}`,
+					);
+				}
+				await f.repo.markStripeObjectOutcome(projectId, objectId, workerId, outcome);
+			},
+		},
+		projectContextResolver: resolver,
+		leaseHeartbeatTimers: clock.timers,
+		adapterForJob: () => ({
+			promotions: {
+				async syncObject(claimed) {
+					syncCalls.push(claimed.objectId);
+					if (claimed.objectId === "failed-marker-fails") {
+						throw new Error("Stripe timed out");
+					}
+					return { kind: "ready", externalId: claimed.objectId, providerActive: true };
+				},
+			},
+		}),
+		logger: {
+			error(message, error) {
+				logged.push({ message, error });
+			},
+		},
+	});
+
+	const result = await worker.runOnce();
+
+	expect(syncCalls).toEqual(["ready-marker-fails", "failed-marker-fails", "later-ready"]);
+	expect(result).toMatchObject({
+		claimed: 3,
+		ready: 1,
+		leaseSkipped: 2,
+		failed: 0,
+		retryScheduled: 0,
+	});
+	expect(f.outcomes).toEqual([
+		{
+			objectId: "later-ready",
+			outcome: { kind: "ready", externalId: "later-ready", providerActive: true },
+		},
+	]);
+	expect(logged.map((entry) => entry.message)).toEqual([
+		"Promotion provider outcome marker failed",
+		"Promotion provider sync failed",
+		"Promotion provider outcome marker failed",
+	]);
+	expect(clock.active).toBe(0);
+});
+
 it("heartbeats waiting promotion jobs while the first provider call is active", async () => {
 	const clock = heartbeatTimers();
 	const f = repository([job("first"), job("waiting")]);

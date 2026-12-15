@@ -249,21 +249,36 @@ export class MerchantTeam {
 	}
 	async list(identity: MerchantIdentity, slug: string): Promise<TeamView> {
 		const member = await this.store.membership(this.store.sql, identity.principalId, slug);
-		const members = await this.store.sql<
-			TeamView["members"]
-		>`SELECT m.id,u.name,u.email,m.role,m.status FROM platform_memberships m JOIN platform_principals p ON p.id=m.principal_id JOIN platform_auth_users u ON u.id=p.auth_user_id WHERE m.organization_id=${member.organization_id} ORDER BY m.created_at,m.id`;
+		const memberRows = await this.store.sql<
+			(TeamView["members"][number] & { principal_id: string })[]
+		>`SELECT m.id,m.principal_id,u.name,u.email,m.role,m.status FROM platform_memberships m JOIN platform_principals p ON p.id=m.principal_id JOIN platform_auth_users u ON u.id=p.auth_user_id WHERE m.organization_id=${member.organization_id} ORDER BY m.created_at,m.id`;
 		const rows = await this.store.sql<
 			InviteRow[]
 		>`SELECT i.*,o.name,o.slug FROM platform_invitations i JOIN platform_organizations o ON o.id=i.organization_id WHERE i.organization_id=${member.organization_id} ORDER BY i.created_at DESC,i.id LIMIT 100`;
+		const canManage = member.role === "Owner" || member.role === "Admin";
+		const members = memberRows.map(({ principal_id, ...row }) => ({
+			...row,
+			email: canManage || principal_id === identity.principalId ? row.email : maskEmail(row.email),
+		}));
+		const invitations = await Promise.all(
+			rows.map(async (row) => {
+				// Only managers get the management view; everyone else sees invitee addresses masked,
+				// except an invitation addressed to their own verified email.
+				const view = await this.view(row, null, this.store.sql, canManage);
+				return canManage || normalizeEmail(identity.email) === row.email
+					? { ...view, email: row.email }
+					: view;
+			}),
+		);
 		return {
 			organizationSlug: slug,
 			roleDefinitions: MerchantRoleSchema.options.map((role) => ({
 				role,
 				capabilities: capabilitiesFor(role),
 			})),
-			canManage: member.role === "Owner" || member.role === "Admin",
-			members: [...members],
-			invitations: await Promise.all(rows.map((r) => this.view(r, identity, this.store.sql, true))),
+			canManage,
+			members,
+			invitations,
 		};
 	}
 	async invite(

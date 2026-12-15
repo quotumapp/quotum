@@ -261,6 +261,46 @@ describe("Stripe method guards", () => {
 		expect(await response.json()).toEqual({ success: true, data: catalog });
 	});
 
+	it("rejects an unknown Stripe portal session body field instead of ignoring it", async () => {
+		let called = false;
+		const stripe = {
+			...requiredOnlyStripeService(),
+			async createPortalSession() {
+				called = true;
+				return { url: "https://billing.stripe.com/p/session" };
+			},
+		};
+		const app = appWith(stripe);
+		const refused = await testRequest(
+			app,
+			"/v1/billing-accounts/user_1/providers/stripe/portal-sessions",
+			{
+				method: "POST",
+				headers: json,
+				body: JSON.stringify({ returnURL: "https://app.example.test/account" }),
+			},
+		);
+
+		expect(refused.status).toBe(400);
+		expect(await refused.json()).toMatchObject({
+			success: false,
+			error: { code: "INVALID_REQUEST", message: expect.stringContaining("returnURL") },
+		});
+		expect(called).toBe(false);
+
+		const accepted = await testRequest(
+			app,
+			"/v1/billing-accounts/user_1/providers/stripe/portal-sessions",
+			{
+				method: "POST",
+				headers: json,
+				body: JSON.stringify({ returnUrl: "https://app.example.test/account" }),
+			},
+		);
+		expect(accepted.status).toBe(200);
+		expect(called).toBe(true);
+	});
+
 	it("throws a 503 not-configured error that names the adapter method", () => {
 		let thrown: unknown;
 		try {

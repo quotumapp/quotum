@@ -39,10 +39,12 @@ describe("customer erasure dispositions", () => {
 	});
 
 	it("gives every retained table a reason", () => {
-		for (const [table, disposition] of Object.entries(customerErasureDispositions)) {
-			if (disposition.kind === "retain") {
-				expect(disposition.reason.length, table).toBeGreaterThan(0);
-			}
+		const retained = Object.entries(customerErasureDispositions).flatMap(([table, disposition]) =>
+			disposition.kind === "retain" ? [{ table, reason: disposition.reason }] : [],
+		);
+		expect(retained.length).toBeGreaterThan(0);
+		for (const { table, reason } of retained) {
+			expect(reason.length, table).toBeGreaterThan(0);
 		}
 	});
 

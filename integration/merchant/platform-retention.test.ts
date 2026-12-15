@@ -558,12 +558,10 @@ describe("runtime wiring", () => {
 			const jobs = await scheduledJobs(mode, overrides);
 			const intervals = Object.fromEntries(jobs.map((job) => [job.name, job.pollIntervalMs]));
 			expect(intervals).toMatchObject(expected);
-			if (mode === "merchant") {
-				expect(intervals.stripe_app_events).toBe(112);
-				expect(intervals.platform_retention).toBe(113);
-			} else {
-				expect(intervals.platform_retention).toBe(113);
-			}
+			expect(intervals.platform_retention).toBe(113);
+			const stripeAppEventsInterval: number | undefined = intervals.stripe_app_events;
+			expect(stripeAppEventsInterval === 112).toBe(mode === "merchant");
+			expect(stripeAppEventsInterval === undefined).toBe(mode === "headless");
 		}
 		const disabled = await scheduledJobs("headless", { ...overrides, usagePartitionUpkeep: false });
 		expect(disabled.map((job) => job.name)).not.toContain("usage_partition_upkeep");

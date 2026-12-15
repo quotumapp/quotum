@@ -14,6 +14,7 @@ import { BillingAccountRepository, requireBillingAccount } from "./billing-accou
 import { getEntitlementSnapshot } from "./entitlements";
 import { MeteringBillingRepository } from "./metering";
 import { requireActiveFeature, resolveEntityId } from "./metering-persistence";
+import { readAccountingClock } from "./query";
 import type { TransactionalQueryExecutor } from "./types";
 import { UsageReceiptRepository } from "./usage-receipts";
 import { UsageReservationRepository } from "./usage-reservations";
@@ -82,11 +83,12 @@ export class UsageApiRepository extends RepositoryModule implements UsageApiServ
 			entityId: input.entityId,
 			occurredAt: input.occurredAt,
 		});
+		const checkedAt = (await readAccountingClock(this.database)).toISOString();
 		return {
 			...usageContext(input, feature.unit, decision),
 			...usageVerdict(decision),
 			kind: "metered",
-			checkedAt: new Date().toISOString(),
+			checkedAt,
 		};
 	}
 

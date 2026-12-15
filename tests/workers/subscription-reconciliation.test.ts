@@ -46,6 +46,7 @@ function createRepository({
 	noticeError,
 	subscriptions = [],
 	succeedError,
+	succeedErrorFor,
 	failError,
 }: {
 	expiredResult?: ExpiredSubscriptionReconciliationResult;
@@ -53,6 +54,7 @@ function createRepository({
 	noticeError?: Error;
 	subscriptions?: ProviderSubscriptionReconciliationRow[];
 	succeedError?: Error;
+	succeedErrorFor?: (subscriptionId: string) => Error | undefined;
 	failError?: Error;
 } = {}) {
 	const calls: unknown[] = [];
@@ -103,8 +105,9 @@ function createRepository({
 					subscriptionId,
 					workerId,
 				});
-				if (succeedError !== undefined) {
-					return Promise.reject(succeedError);
+				const markerError = succeedErrorFor?.(subscriptionId) ?? succeedError;
+				if (markerError !== undefined) {
+					return Promise.reject(markerError);
 				}
 				return Promise.resolve();
 			},
@@ -350,13 +353,14 @@ describe("SubscriptionReconciliationWorker", () => {
 		expect(providerCalls).toEqual(["acme:subscription_acme", "globex:subscription_globex"]);
 	});
 
-	it("does not mark processed or skipped subscriptions failed when success finalization throws", async () => {
-		for (const status of ["processed", "skipped"] as const) {
-			const finalizationError = new Error(`success marker timed out for ${status}`);
+	it.each(["processed", "skipped"] as const)(
+		"does not invoke the failure marker when a %s success marker fails",
+		async (status) => {
 			const { calls, repository } = createRepository({
 				subscriptions: [subscription({ id: `subscription_${status}` })],
-				succeedError: finalizationError,
+				succeedError: new Error(`success marker timed out for ${status}`),
 			});
+			const { logger, errors } = createRecordingLogger();
 			const worker = new SubscriptionReconciliationWorker({
 				projectContextResolver: workerProjectResolver,
 				workerId: "worker-a",
@@ -373,9 +377,18 @@ describe("SubscriptionReconciliationWorker", () => {
 				},
 				now: () => new Date("2026-05-31T00:10:00.000Z"),
 				jitterMs: () => 0,
+				logger,
 			});
 
-			await expect(worker.runOnce()).rejects.toThrow(`success marker timed out for ${status}`);
+			const result = await worker.runOnce();
+
+			expect(result).toMatchObject({
+				outcome: "failed",
+				providerClaimed: 1,
+				providerProcessed: 0,
+				providerSkipped: 0,
+				providerFailed: 1,
+			});
 			expect(calls).toEqual([
 				{
 					method: "claimProviderSubscriptionReconciliations",
@@ -388,8 +401,140 @@ describe("SubscriptionReconciliationWorker", () => {
 					subscriptionId: `subscription_${status}`,
 					workerId: "worker-a",
 				},
+				{ method: "reconcileExpiredSubscriptions", limit: 10 },
+				{ method: "reconcilePlanGrants", limit: 10 },
+				{ method: "enqueueTrialEndingNotices", limit: 10 },
 			]);
-		}
+			expect(errors).toHaveLength(1);
+			expect(errors[0]?.message).toBe("Subscription reconciliation success marker failed");
+			expect(errors[0]?.context).toEqual({
+				subscriptionId: `subscription_${status}`,
+				provider: "apple",
+				workerId: "worker-a",
+				result: "failed",
+			});
+		},
+	);
+
+	it("continues remaining subscriptions when a success marker fails", async () => {
+		const rows = [
+			subscription({ id: "subscription_marker_fails" }),
+			subscription({ id: "subscription_later" }),
+		];
+		const { calls, repository } = createRepository({
+			subscriptions: rows,
+			succeedErrorFor: (subscriptionId) =>
+				subscriptionId === "subscription_marker_fails"
+					? new Error("subscription subscription_marker_fails is not locked by worker worker-a")
+					: undefined,
+		});
+		const providerCalls: string[] = [];
+		const worker = new SubscriptionReconciliationWorker({
+			projectContextResolver: workerProjectResolver,
+			workerId: "worker-a",
+			maxAttempts: 3,
+			batchSize: 10,
+			staleAfterMs: 5 * 60 * 1000,
+			repository,
+			providers: {
+				apple: {
+					reconcileSubscription: async (row) => {
+						providerCalls.push(row.id);
+						return { status: "processed" };
+					},
+				},
+				google: null,
+				stripe: null,
+			},
+			now: () => new Date("2026-05-31T00:10:00.000Z"),
+			jitterMs: () => 0,
+		});
+
+		const result = await worker.runOnce();
+
+		expect(result).toMatchObject({
+			outcome: "partial",
+			providerClaimed: 2,
+			providerProcessed: 1,
+			providerSkipped: 0,
+			providerFailed: 1,
+		});
+		expect(providerCalls).toEqual(["subscription_marker_fails", "subscription_later"]);
+		expect(calls).toEqual([
+			{
+				method: "claimProviderSubscriptionReconciliations",
+				workerId: "worker-a",
+				limit: 10,
+				staleAfterMs: 300000,
+			},
+			{
+				method: "markProviderSubscriptionReconciliationSucceeded",
+				subscriptionId: "subscription_marker_fails",
+				workerId: "worker-a",
+			},
+			{
+				method: "markProviderSubscriptionReconciliationSucceeded",
+				subscriptionId: "subscription_later",
+				workerId: "worker-a",
+			},
+			{ method: "reconcileExpiredSubscriptions", limit: 10 },
+			{ method: "reconcilePlanGrants", limit: 10 },
+			{ method: "enqueueTrialEndingNotices", limit: 10 },
+		]);
+		expect(
+			calls.some(
+				(call) =>
+					(call as { method?: string }).method === "markProviderSubscriptionReconciliationFailed",
+			),
+		).toBe(false);
+	});
+
+	it("reconciles a Paddle subscription through its provider", async () => {
+		const row = subscription({
+			id: "subscription_paddle",
+			provider: "paddle",
+			channel: "web",
+			external_subscription_id: "sub_paddle",
+		});
+		const { calls, repository } = createRepository({ subscriptions: [row] });
+		const reconciled: string[] = [];
+		const worker = new SubscriptionReconciliationWorker({
+			projectContextResolver: workerProjectResolver,
+			workerId: "worker-a",
+			maxAttempts: 3,
+			batchSize: 10,
+			staleAfterMs: 5 * 60 * 1000,
+			repository,
+			providers: {
+				apple: null,
+				google: null,
+				stripe: null,
+				paddle: {
+					reconcileSubscription: async (subscriptionRow) => {
+						reconciled.push(subscriptionRow.id);
+						return { status: "processed" };
+					},
+				},
+			},
+			now: () => new Date("2026-05-31T00:10:00.000Z"),
+			jitterMs: () => 0,
+		});
+
+		const result = await worker.runOnce();
+
+		expect(result).toMatchObject({
+			outcome: "succeeded",
+			providerClaimed: 1,
+			providerProcessed: 1,
+			providerSkipped: 0,
+			providerFailed: 0,
+		});
+		expect(reconciled).toEqual(["subscription_paddle"]);
+		expect(calls).toContainEqual({
+			method: "markProviderSubscriptionReconciliationSucceeded",
+			subscriptionId: "subscription_paddle",
+			workerId: "worker-a",
+		});
 	});
 
 	it("marks missing providers and thrown provider errors failed with retry backoff", async () => {

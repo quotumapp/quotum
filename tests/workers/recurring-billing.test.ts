@@ -3,6 +3,10 @@ import type { SubscriptionChangeOperation, UsageInvoiceJob } from "../../src/bil
 import type { ClaimedSubscriptionChange, ClaimedUsageInvoiceJob } from "../../src/db/repository";
 import { createInMemoryBillingMetrics } from "../../src/observability/metrics";
 import type { OperationTiming } from "../../src/providers/contract";
+import { wrapStripeService } from "../../src/providers/stripe/adapter";
+import { buildStripeConfig } from "../../src/providers/stripe/client";
+import { StripeBillingService } from "../../src/providers/stripe/service";
+import { FakeStripeBillingClient } from "../../src/providers/stripe/testing/fake-client";
 import {
 	RecurringBillingWorker,
 	type RecurringBillingWorkerAdapter,
@@ -128,6 +132,7 @@ function recordingRepository({
 		async loadClaimedUsageInvoiceJob(_projectInstanceId, jobKind, jobId) {
 			return usage.find((job) => job.jobKind === jobKind && job.jobId === jobId) ?? null;
 		},
+		async checkpointUsageInvoice() {},
 		async markUsageInvoiceSucceeded(
 			projectInstanceId,
 			jobKind,
@@ -257,6 +262,7 @@ it("applies due changes and invoices closed overage periods", async () => {
 				expect(workerId).toBe("worker-1");
 				return usage;
 			},
+			async checkpointUsageInvoice() {},
 			async markUsageInvoiceSucceeded(projectInstanceId, _kind, id, _externalInvoiceId, workerId) {
 				expect(projectInstanceId).toBe(usage.projectInstanceId);
 				invoiced.push(id);
@@ -317,6 +323,7 @@ it("fails claimed recurring-billing work when its project id and key disagree", 
 			async loadClaimedUsageInvoiceJob() {
 				return null;
 			},
+			async checkpointUsageInvoice() {},
 			async markUsageInvoiceSucceeded() {},
 			async markUsageInvoiceFailed() {},
 		},
@@ -1137,4 +1144,218 @@ it("keeps an uncertain provider write retryable even when it mentions a cancelle
 
 	expect(await worker.runOnce()).toMatchObject({ subscriptionChangesCancelled: 0, failed: 1 });
 	expect(calls.map(({ kind }) => kind)).toEqual(["change_failed"]);
+});
+
+const usageRecoveryConfig = buildStripeConfig({
+	secretKey: "sk_test_usage_worker_recovery",
+	webhookSecret: "whsec_test_usage_worker_recovery",
+	checkoutSuccessUrl: "https://app.example.test/success",
+	checkoutCancelUrl: "https://app.example.test/cancel",
+	portalReturnUrl: "https://app.example.test/billing",
+});
+
+function usageRecoveryProvider(client: FakeStripeBillingClient) {
+	return new StripeBillingService({
+		config: {
+			checkoutSuccessUrl: usageRecoveryConfig.checkoutSuccessUrl,
+			checkoutCancelUrl: usageRecoveryConfig.checkoutCancelUrl,
+			portalReturnUrl: usageRecoveryConfig.portalReturnUrl,
+		},
+		client,
+		repository: {} as never,
+	});
+}
+
+function instrumentUsageClient(client: FakeStripeBillingClient) {
+	const counts = { create: 0, line: 0, finalize: 0, pay: 0 };
+	const invoiceIds: string[] = [];
+	const create = client.createInvoice.bind(client);
+	client.createInvoice = async (...args) => {
+		counts.create += 1;
+		const invoice = await create(...args);
+		invoiceIds.push(invoice.id);
+		return invoice;
+	};
+	const addLine = client.addInvoiceLines.bind(client);
+	client.addInvoiceLines = async (...args) => {
+		counts.line += 1;
+		return await addLine(...args);
+	};
+	const finalize = client.finalizeInvoice.bind(client);
+	client.finalizeInvoice = async (...args) => {
+		counts.finalize += 1;
+		return await finalize(...args);
+	};
+	const pay = client.payInvoice.bind(client);
+	client.payInvoice = async (...args) => {
+		counts.pay += 1;
+		return await pay(...args);
+	};
+	return { counts, invoiceIds };
+}
+
+function usageRecoveryRepository(
+	overrides: {
+		checkpoint?: (externalInvoiceId: string, workerId: string) => Promise<void>;
+		markSucceeded?: (externalInvoiceId: string, workerId: string) => Promise<void>;
+		markFailed?: (error: string, workerId: string) => Promise<void>;
+	} = {},
+) {
+	const base = usageFixture({ jobKind: "period" });
+	const state = {
+		leaseOwner: "worker-a",
+		externalInvoiceId: null as string | null,
+		attemptedAt: new Date().toISOString(),
+		markers: [] as Array<Record<string, unknown>>,
+	};
+	const repository: RecurringBillingWorkerRepository = {
+		async renewSubscriptionChangeLease() {
+			return false;
+		},
+		async renewUsageInvoiceJobLease(_projectId, _jobKind, _jobId, workerId) {
+			return state.leaseOwner === workerId;
+		},
+		async claimSubscriptionChanges() {
+			return [];
+		},
+		async loadClaimedSubscriptionChange() {
+			return null;
+		},
+		async markSubscriptionChangeApplied() {},
+		async markSubscriptionChangeFailed() {},
+		async markSubscriptionChangeCancelled() {},
+		async materializeAndClaimUsageInvoicePeriods() {
+			return { materialized: 0, jobs: [claimedUsageJob(base)] };
+		},
+		async loadClaimedUsageInvoiceJob(_projectId, _jobKind, jobId, workerId) {
+			if (state.leaseOwner !== workerId || jobId !== base.jobId) return null;
+			return {
+				...base,
+				externalInvoiceId: state.externalInvoiceId,
+				attemptedAt: state.attemptedAt,
+			};
+		},
+		async checkpointUsageInvoice(_projectId, _jobKind, _jobId, externalInvoiceId, workerId) {
+			if (overrides.checkpoint !== undefined) {
+				await overrides.checkpoint(externalInvoiceId, workerId);
+			}
+			if (state.leaseOwner !== workerId) {
+				throw new Error("Usage invoice checkpoint lost ownership or changed identity");
+			}
+			state.externalInvoiceId = externalInvoiceId;
+			state.markers.push({ kind: "checkpoint", externalInvoiceId, workerId });
+		},
+		async markUsageInvoiceSucceeded(_projectId, _jobKind, _jobId, externalInvoiceId, workerId) {
+			if (overrides.markSucceeded !== undefined) {
+				await overrides.markSucceeded(externalInvoiceId, workerId);
+			}
+			state.markers.push({ kind: "succeeded", externalInvoiceId, workerId });
+		},
+		async markUsageInvoiceFailed(_projectId, _jobKind, _jobId, error, workerId) {
+			if (overrides.markFailed !== undefined) await overrides.markFailed(error, workerId);
+			state.markers.push({ kind: "failed", error, workerId });
+		},
+	};
+	return { repository, state };
+}
+
+function usageRecoveryWorker(
+	workerId: string,
+	repository: RecurringBillingWorkerRepository,
+	client: FakeStripeBillingClient,
+	errors: Array<{ message: string; error: unknown }> = [],
+) {
+	return new RecurringBillingWorker({
+		workerId,
+		repository,
+		projectContextResolver: workerProjectResolver,
+		adapterForJob: () => wrapStripeService(usageRecoveryProvider(client)),
+		logger: {
+			error(message, error) {
+				errors.push({ message, error });
+			},
+		},
+	});
+}
+
+it("resumes the same paid usage invoice after >24h instead of creating or paying a second", async () => {
+	const client = new FakeStripeBillingClient(usageRecoveryConfig, {
+		defaultPaymentMethod: "pm_saved",
+	});
+	const { counts, invoiceIds } = instrumentUsageClient(client);
+	let markersUnavailable = true;
+	const { repository, state } = usageRecoveryRepository({
+		async markSucceeded() {
+			if (markersUnavailable) throw new Error("database disconnected");
+		},
+		async markFailed() {
+			if (markersUnavailable) throw new Error("database disconnected");
+		},
+	});
+	const errors: Array<{ message: string; error: unknown }> = [];
+	const first = await usageRecoveryWorker("worker-a", repository, client, errors).runOnce();
+	expect(first).toMatchObject({ usageInvoicesCreated: 0, failed: 1 });
+	expect(state.externalInvoiceId).toBe(invoiceIds[0] ?? null);
+	expect(counts).toEqual({ create: 1, line: 1, finalize: 1, pay: 1 });
+	expect(state.markers).toEqual([
+		{ kind: "checkpoint", externalInvoiceId: invoiceIds[0], workerId: "worker-a" },
+	]);
+
+	client.expireIdempotencyKeys();
+	state.attemptedAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+	state.leaseOwner = "worker-b";
+	markersUnavailable = false;
+	const second = await usageRecoveryWorker("worker-b", repository, client, errors).runOnce();
+	expect(second).toMatchObject({ usageInvoicesCreated: 1, failed: 0 });
+	expect(new Set(invoiceIds).size).toBe(1);
+	expect(invoiceIds.every((id) => id === state.externalInvoiceId)).toBe(true);
+	expect(counts).toEqual({ create: 1, line: 1, finalize: 1, pay: 1 });
+	expect(state.markers.at(-1)).toEqual({
+		kind: "succeeded",
+		externalInvoiceId: state.externalInvoiceId,
+		workerId: "worker-b",
+	});
+});
+
+it("does not mark another worker's job when the checkpoint lease is lost, and resumes the same invoice", async () => {
+	const client = new FakeStripeBillingClient(usageRecoveryConfig, {
+		defaultPaymentMethod: "pm_saved",
+	});
+	const { counts, invoiceIds } = instrumentUsageClient(client);
+	let checkpointCalls = 0;
+	const { repository, state } = usageRecoveryRepository({
+		async checkpoint(_externalInvoiceId, workerId) {
+			checkpointCalls += 1;
+			if (checkpointCalls === 1) {
+				// The lease moved before the fenced checkpoint write could commit.
+				state.leaseOwner = workerId === "worker-a" ? "worker-b" : "worker-a";
+				throw new Error("Usage invoice checkpoint lost ownership or changed identity");
+			}
+		},
+	});
+	const errors: Array<{ message: string; error: unknown }> = [];
+	const first = await usageRecoveryWorker("worker-a", repository, client, errors).runOnce();
+	expect(first).toMatchObject({ usageInvoicesCreated: 0, failed: 0 });
+	expect(state.externalInvoiceId).toBeNull();
+	expect(state.markers).toEqual([]);
+	expect(counts).toMatchObject({ create: 1, line: 0, finalize: 0, pay: 0 });
+	expect(invoiceIds).toHaveLength(1);
+
+	const second = await usageRecoveryWorker("worker-b", repository, client, errors).runOnce();
+	expect(second).toMatchObject({ usageInvoicesCreated: 1, failed: 0 });
+	expect(new Set(invoiceIds).size).toBe(1);
+	expect(invoiceIds.every((id) => id === state.externalInvoiceId)).toBe(true);
+	expect(counts).toMatchObject({ create: 2, line: 1, finalize: 1, pay: 1 });
+	expect(state.markers).toEqual([
+		{
+			kind: "checkpoint",
+			externalInvoiceId: state.externalInvoiceId,
+			workerId: "worker-b",
+		},
+		{
+			kind: "succeeded",
+			externalInvoiceId: state.externalInvoiceId,
+			workerId: "worker-b",
+		},
+	]);
 });

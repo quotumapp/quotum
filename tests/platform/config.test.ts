@@ -172,7 +172,9 @@ describe("headless mode", () => {
 });
 
 it("MCP billing writes require an enabled remote transport and explicit opt-in", () => {
-	expect(() => loadMerchantConfig({ ...merchantEnv, QUOTUM_MCP_WRITES_ENABLED: "true" })).toThrow();
+	expect(() => loadMerchantConfig({ ...merchantEnv, QUOTUM_MCP_WRITES_ENABLED: "true" })).toThrow(
+		"QUOTUM_MCP_WRITES_ENABLED requires QUOTUM_MCP_ENABLED",
+	);
 	expect(
 		loadMerchantConfig({
 			...merchantEnv,
@@ -181,7 +183,9 @@ it("MCP billing writes require an enabled remote transport and explicit opt-in",
 			QUOTUM_MCP_WRITES_ENABLED: "true",
 		}).mcp?.writesEnabled,
 	).toBe(true);
-	expect(() => loadMerchantConfig({ ...merchantEnv, QUOTUM_MCP_WRITES_ENABLED: "yes" })).toThrow();
+	expect(() => loadMerchantConfig({ ...merchantEnv, QUOTUM_MCP_WRITES_ENABLED: "yes" })).toThrow(
+		"QUOTUM_MCP_WRITES_ENABLED must be true or false",
+	);
 });
 
 describe("organization project limit", () => {
@@ -270,14 +274,21 @@ it("validates all MCP proposal quota overrides", () => {
 		QUOTUM_MCP_ENABLED: "true",
 		QUOTUM_MCP_PUBLIC_ORIGIN: "https://api.example.com",
 	};
-	for (const name of [
-		"QUOTUM_MCP_MAX_PENDING_PROPOSALS",
-		"QUOTUM_MCP_MAX_DAILY_PROPOSALS",
-		"QUOTUM_MCP_MAX_PROPOSAL_BYTES",
-		"QUOTUM_MCP_MAX_RETAINED_PROPOSAL_BYTES",
-	]) {
-		for (const value of ["0", "-1", "1.5", "Infinity", "9007199254740992"])
-			expect(() => loadMerchantConfig({ ...env, [name]: value })).toThrow();
+	const quotaKeys = {
+		QUOTUM_MCP_MAX_PENDING_PROPOSALS: "maxPending",
+		QUOTUM_MCP_MAX_DAILY_PROPOSALS: "maxDaily",
+		QUOTUM_MCP_MAX_PROPOSAL_BYTES: "maxProposalBytes",
+		QUOTUM_MCP_MAX_RETAINED_PROPOSAL_BYTES: "maxRetainedBytes",
+	} as const;
+	for (const [name, key] of Object.entries(quotaKeys)) {
+		for (const value of ["-1", "1.5", "Infinity"])
+			expect(() => loadMerchantConfig({ ...env, [name]: value })).toThrow(
+				`${name} must be a positive integer`,
+			);
+		for (const value of ["0", "9007199254740992"])
+			expect(() => loadMerchantConfig({ ...env, [name]: value })).toThrow(
+				`MCP ${key} must be a positive safe integer`,
+			);
 	}
 	expect(
 		loadMerchantConfig({ ...env, QUOTUM_MCP_MAX_PENDING_PROPOSALS: "7" }).mcp?.proposalLimits

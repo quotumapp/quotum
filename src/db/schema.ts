@@ -3889,6 +3889,7 @@ export const usageInvoicePeriods = pgTable(
 			.notNull()
 			.default("pending"),
 		externalInvoiceId: text("external_invoice_id"),
+		invoiceAttemptedAt: timestamp("invoice_attempted_at", { withTimezone: true }),
 		attempts: integer("attempts").notNull().default(0),
 		lastError: text("last_error"),
 		lockedAt: timestamp("locked_at", { withTimezone: true }),
@@ -3984,6 +3985,7 @@ export const usageInvoiceAdjustments = pgTable(
 			.notNull()
 			.default("pending"),
 		externalInvoiceId: text("external_invoice_id"),
+		invoiceAttemptedAt: timestamp("invoice_attempted_at", { withTimezone: true }),
 		attempts: integer("attempts").notNull().default(0),
 		lastError: text("last_error"),
 		lockedAt: timestamp("locked_at", { withTimezone: true }),

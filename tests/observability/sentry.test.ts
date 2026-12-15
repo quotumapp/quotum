@@ -632,10 +632,17 @@ describe("createSentryRequestScope", () => {
 	it("keeps concurrent requests on their own scopes", async () => {
 		const { sentry, calls } = createRecordingSentry();
 		const requestScope = createSentryRequestScope(sentry, { service: "billing" });
+		let arrived = 0;
+		let releaseBoth = () => {};
+		const bothArrived = new Promise<void>((resolve) => {
+			releaseBoth = resolve;
+		});
 		const app = new Elysia()
 			.use(requestScope.plugin)
 			.post("/v1/projects/:projectKey/webhooks/apple", async () => {
-				await Bun.sleep(1);
+				arrived += 1;
+				if (arrived === 2) releaseBoth();
+				await bothArrived;
 				return { ok: true };
 			});
 

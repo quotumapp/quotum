@@ -630,6 +630,83 @@ describe("ProjectionSyncWorker", () => {
 		]);
 	});
 
+	it("continues processing remaining jobs when marking a succeeded job throws", async () => {
+		const calls: string[] = [];
+		const metrics = createInMemoryBillingMetrics();
+		const { logger, errors } = createRecordingLogger();
+		const markerJob: ProjectionSyncJobRow = { ...job, id: "job_marker" };
+		const laterJob: ProjectionSyncJobRow = {
+			...job,
+			id: "job_later",
+			customer_id: "customer_2",
+			idempotency_key: "stripe:txn_2:projection",
+			payload: {
+				...job.payload,
+				billingAccountId: "user_2",
+				entitlements: {
+					...job.payload.entitlements,
+					billingAccountId: "user_2",
+				},
+			},
+		};
+		const worker = new ProjectionSyncWorker({
+			projectContextResolver: workerProjectResolver,
+			workerId: "worker-a",
+			maxAttempts: 10,
+			batchSize: 5,
+			concurrency: 1,
+			repository: {
+				buildUsageProjection: async (): Promise<never> => {
+					throw new Error("usage projections are not expected here");
+				},
+				prepareProjectionSyncJobDelivery: async () => "ready",
+				claimProjectionSyncJobs: async () => [markerJob, laterJob],
+				markProjectionSyncJobSucceeded: async (_projectId, jobId) => {
+					calls.push(`succeeded:${jobId}`);
+					if (jobId === "job_marker") {
+						throw new Error("projection sync job job_marker is not locked by worker worker-a");
+					}
+				},
+				markProjectionSyncJobFailed: async (projectId, jobId) => {
+					calls.push(`failed:${projectId}:${jobId}`);
+					throw new Error("failure marker must not be called");
+				},
+			},
+			delivery: {
+				deliver: async ({ jobId }) => {
+					calls.push(`sync:${jobId}`);
+				},
+			},
+			now: () => new Date("2026-05-31T00:00:00.000Z"),
+			jitterMs: () => 0,
+			metrics,
+			logger,
+		});
+
+		const result = await worker.runOnce();
+
+		expect(result).toEqual({ claimed: 2, succeeded: 1, failed: 1, skipped: 0 });
+		expect(calls).toEqual([
+			"sync:job_marker",
+			"succeeded:job_marker",
+			"sync:job_later",
+			"succeeded:job_later",
+		]);
+		expect(errors).toHaveLength(1);
+		expect(errors[0]?.message).toBe("Projection sync job success marker failed");
+		expect(errors[0]?.context).toEqual({
+			jobId: "job_marker",
+			workerId: "worker-a",
+			result: "failed",
+		});
+		expect(metrics.renderPrometheus()).toContain(
+			'billing_projection_sync_jobs_total{result="failed"} 1',
+		);
+		expect(metrics.renderPrometheus()).toContain(
+			'billing_projection_sync_jobs_total{result="succeeded"} 1',
+		);
+	});
+
 	it("records run failures when jobs cannot be claimed", async () => {
 		const metrics = createInMemoryBillingMetrics();
 		const { logger, errors } = createRecordingLogger();

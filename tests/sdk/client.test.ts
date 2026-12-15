@@ -3,6 +3,22 @@ import type { GiftRecord } from "../../src/billing/promotions";
 import { BillingApiError, BillingClient } from "../../src/sdk/client";
 
 describe("BillingClient", () => {
+	it("sends explicit gateway access beside the project key", async () => {
+		const calls: Request[] = [];
+		const client = new BillingClient({
+			baseUrl: "https://billing.example",
+			projectKey: "acme",
+			fetch: async (input, init) => {
+				calls.push(new Request(input, init));
+				return Response.json({ success: true, data: {} });
+			},
+		});
+		await client.admin.statsSummary();
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.headers.get("x-billing-project-key")).toBe("acme");
+		expect(calls[0]?.headers.get("x-billing-credential-access")).toBe("full");
+	});
+
 	it("preserves Paddle checkout keys and scopes audited observation requests", async () => {
 		const calls: Request[] = [];
 		const client = new BillingClient({

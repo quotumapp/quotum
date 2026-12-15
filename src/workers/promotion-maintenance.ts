@@ -294,7 +294,6 @@ export class PromotionMaintenanceWorker {
 		job: PromotionStripeSyncJob,
 		owns: () => Promise<boolean>,
 	): Promise<PromotionJobOutcome | null> {
-		const { repository, workerId } = this.dependencies;
 		try {
 			const project = await resolveClaimedProjectInstance(
 				this.dependencies.projectContextResolver,
@@ -306,12 +305,12 @@ export class PromotionMaintenanceWorker {
 			const adapter = await this.dependencies.adapterForJob(project, job.provider);
 			if (!(await owns())) return null;
 			if (adapter === null) {
-				await repository.markStripeObjectOutcome(job.projectId, job.objectId, workerId, {
+				const marked = await this.markOutcomeSafely(job, {
 					kind: "deferred",
 					error: "Stripe is not configured for this environment",
 					retryDelayMs: NOT_CONFIGURED_RETRY_MS,
 				});
-				return "deferred";
+				return marked ? "deferred" : null;
 			}
 			if (adapter.promotions === undefined) {
 				throw new Error(`${job.provider} provider does not serve promotion.hosted_code`);
@@ -319,18 +318,49 @@ export class PromotionMaintenanceWorker {
 			const outcome = await adapter.promotions.syncObject(job);
 			if (!(await owns())) return null;
 			if (outcome.kind === "ready" || outcome.kind === "retired") {
-				await repository.markStripeObjectOutcome(job.projectId, job.objectId, workerId, outcome);
-				return outcome.kind;
+				const marked = await this.markOutcomeSafely(job, outcome);
+				return marked ? outcome.kind : null;
 			}
 			return await this.fail(job, outcome.error, outcome.terminal);
 		} catch (error) {
 			if (error instanceof JobLeaseRenewalError || !(await owns())) return null;
-			this.dependencies.logger.error("Promotion provider sync failed", error, {
-				projectKey: job.projectKey,
-				objectId: job.objectId,
-				objectKind: job.objectKind,
-			});
+			try {
+				this.dependencies.logger.error("Promotion provider sync failed", error, {
+					projectKey: job.projectKey,
+					objectId: job.objectId,
+					objectKind: job.objectKind,
+				});
+			} catch {
+				// Diagnostics cannot abandon the rest of the batch.
+			}
 			return await this.fail(job, normalizeWorkerError(error), false);
+		}
+	}
+
+	private async markOutcomeSafely(
+		job: PromotionStripeSyncJob,
+		outcome: Parameters<PromotionMaintenanceRepository["markStripeObjectOutcome"]>[3],
+	): Promise<boolean> {
+		try {
+			await this.dependencies.repository.markStripeObjectOutcome(
+				job.projectId,
+				job.objectId,
+				this.dependencies.workerId,
+				outcome,
+			);
+			return true;
+		} catch (markerError) {
+			try {
+				this.dependencies.logger.error("Promotion provider outcome marker failed", markerError, {
+					projectKey: job.projectKey,
+					objectId: job.objectId,
+					objectKind: job.objectKind,
+					outcome: outcome.kind,
+				});
+			} catch {
+				// Diagnostics cannot abandon the rest of the batch.
+			}
+			return false;
 		}
 	}
 
@@ -338,19 +368,15 @@ export class PromotionMaintenanceWorker {
 		job: PromotionStripeSyncJob,
 		error: string,
 		terminal: boolean,
-	): Promise<"retryScheduled" | "failed"> {
+	): Promise<"retryScheduled" | "failed" | null> {
 		const retryDelayMs = terminal
 			? null
 			: calculateRetryDelayMs({
 					attempts: job.attempts - 1,
 					maxAttempts: this.dependencies.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
 				});
-		await this.dependencies.repository.markStripeObjectOutcome(
-			job.projectId,
-			job.objectId,
-			this.dependencies.workerId,
-			{ kind: "failed", error, retryDelayMs },
-		);
+		const marked = await this.markOutcomeSafely(job, { kind: "failed", error, retryDelayMs });
+		if (!marked) return null;
 		return retryDelayMs === null ? "failed" : "retryScheduled";
 	}
 

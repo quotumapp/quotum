@@ -1,11 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createSanitizedProcessEnv } from "../../scripts/lib/sanitized-env";
 import { sha256Hex } from "../../src/billing/decimal";
 import {
+	assertSafeMigrationExecution,
 	calculateMigrationChecksum,
 	findMigrationIntegrityProblems,
+	findNonTransactionalMigrationProblems,
 	shouldRunMigrationInTransaction,
 	verifyAppliedMigrations,
 } from "../../src/db/migration-integrity";
@@ -127,6 +130,98 @@ describe("shouldRunMigrationInTransaction", () => {
 			expect(shouldRunMigrationInTransaction(readFileSync(join(migrationsDir, file), "utf8"))).toBe(
 				true,
 			);
+		}
+	});
+});
+
+describe("non-transactional migration safety", () => {
+	it("allows concurrent index statements and ignores comments and strings", async () => {
+		const content = [
+			"-- migrate: no-transaction",
+			"CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_a ON t (a);",
+			"/* DROP TABLE t; */",
+			"DROP INDEX CONCURRENTLY IF EXISTS idx_old;",
+			"REINDEX INDEX CONCURRENTLY idx_a;",
+			"",
+		].join("\n");
+
+		expect(shouldRunMigrationInTransaction(content)).toBe(false);
+		expect(findNonTransactionalMigrationProblems(content)).toEqual([]);
+		expect(() => assertSafeMigrationExecution("005_indexes.sql", content)).not.toThrow();
+	});
+
+	it("rejects non-idempotent DDL in a no-transaction migration", () => {
+		const content = [
+			"-- migrate: no-transaction",
+			"CREATE TABLE platform_probe (id int);",
+			"CREATE INDEX CONCURRENTLY idx_probe ON platform_probe (id);",
+			"",
+		].join("\n");
+
+		expect(findNonTransactionalMigrationProblems(content)).toEqual([
+			"CREATE TABLE platform_probe (id int)",
+		]);
+		expect(() => assertSafeMigrationExecution("001_platform.sql", content)).toThrow(
+			/Migration 001_platform\.sql runs outside a transaction.*CREATE TABLE platform_probe.*Move each concurrent index/,
+		);
+	});
+
+	it("rejects a future CONCURRENTLY statement added to each baseline's DDL", () => {
+		for (const file of ["001_platform.sql", "004_merchant.sql"]) {
+			const content = `${readFileSync(join(migrationsDir, file), "utf8")}\nCREATE INDEX CONCURRENTLY idx_probe ON projects (id);\n`;
+			expect(shouldRunMigrationInTransaction(content)).toBe(false);
+			expect(findNonTransactionalMigrationProblems(content).length).toBeGreaterThan(0);
+			expect(() => assertSafeMigrationExecution(file, content)).toThrow(
+				new RegExp(`${file.replace(".", "\\.")} runs outside a transaction`),
+			);
+		}
+	});
+
+	it("keeps transactional migrations unchanged by the guard", async () => {
+		for (const file of readdirSync(migrationsDir).filter((name) => name.endsWith(".sql"))) {
+			const content = readFileSync(join(migrationsDir, file), "utf8");
+			expect(findNonTransactionalMigrationProblems(content)).toEqual([]);
+			expect(() => assertSafeMigrationExecution(file, content)).not.toThrow();
+		}
+	});
+
+	it("fails a dangerous non-transactional migration before connecting or running SQL", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "quotum-migrate-guard-"));
+		try {
+			writeFileSync(
+				join(directory, "001_probe.sql"),
+				[
+					"-- migrate: no-transaction",
+					"CREATE TABLE guard_probe (id int);",
+					"CREATE INDEX CONCURRENTLY idx_guard_probe ON guard_probe (id);",
+					"",
+				].join("\n"),
+			);
+			const processHandle = Bun.spawn([process.execPath, "run", "src/migrate.ts"], {
+				cwd: repositoryRoot,
+				env: {
+					...createSanitizedProcessEnv(),
+					POSTGRES_URI: "postgresql://postgres:postgres@127.0.0.1:1/unreachable",
+					BILLING_ENV: "test",
+					BILLING_MIGRATIONS_DIR: directory,
+				},
+				stdin: "ignore",
+				stdout: "pipe",
+				stderr: "pipe",
+			});
+			const [stdout, stderr, exitCode] = await Promise.all([
+				new Response(processHandle.stdout).text(),
+				new Response(processHandle.stderr).text(),
+				processHandle.exited,
+			]);
+
+			expect(exitCode).toBe(1);
+			expect(stdout).toBe("");
+			expect(stderr).toContain("001_probe.sql runs outside a transaction");
+			expect(stderr).toContain("CREATE TABLE guard_probe");
+			expect(stderr).not.toContain("ECONNREFUSED");
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
 		}
 	});
 });

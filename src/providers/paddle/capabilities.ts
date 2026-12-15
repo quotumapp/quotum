@@ -307,6 +307,7 @@ const paddleDeclaration: ProviderCapabilityDeclaration = {
 				"checkout.hosted",
 				"webhook.ingest",
 				"event.replay",
+				"subscription.reconcile",
 			].map((operation) => [
 				operation,
 				{

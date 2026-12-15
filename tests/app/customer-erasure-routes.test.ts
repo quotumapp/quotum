@@ -265,7 +265,7 @@ describe("customer erasure routes", () => {
 			expect(response.status).toBe(status);
 			const payload = await response.json();
 			expect(payload.error.code).toBe(code);
-			if (details !== undefined) expect(payload.error.details).toEqual(details);
+			expect(payload.error.details).toEqual(details);
 		}
 	});
 

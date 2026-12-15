@@ -874,7 +874,7 @@ export async function recordUsageAlertDelta(
 		entityId: string | null;
 		featureId: string;
 		delta: string;
-		now?: Date;
+		now?: Date | string;
 		alerts?: readonly UsageAlertRow[];
 		/**
 		 * A correction passes when the usage it corrects was recorded: the delta counts in that
@@ -885,7 +885,10 @@ export async function recordUsageAlertDelta(
 ): Promise<void> {
 	const deltaUnits = signedDecimalToUnits(input.delta, 9);
 	if (deltaUnits === 0n) return;
-	const now = input.now ?? new Date();
+	const now = await readControlClock(
+		executor,
+		input.now === undefined ? undefined : new Date(input.now),
+	);
 	const correcting = input.correctsRecordedAt !== undefined;
 	const countedAt =
 		input.correctsRecordedAt === undefined ? now : new Date(input.correctsRecordedAt);
@@ -986,7 +989,7 @@ export async function recordUsageAlertDelta(
 			UPDATE usage_alert_states SET window_start_at = ${bounds.start.toISOString()},
 				window_end_at = ${bounds.end?.toISOString() ?? null}, current_value = ${unitsToDecimal(nextUnits, 9)}::numeric,
 				threshold_value = ${threshold}::numeric, crossed = ${nextCrossed}, crossing_sequence = ${sequence},
-				last_evaluated_at = now()
+				last_evaluated_at = ${now.toISOString()}::timestamptz
 			WHERE project_id = ${input.projectId} AND alert_id = ${String(alert.id)}::bigint RETURNING alert_id
 		`,
 		);
@@ -1148,25 +1151,29 @@ export async function scheduleAutoTopupIfNeeded(
 	`,
 	);
 	if (state === null || state.status === "suspended") return;
-	const now = new Date();
+	const now = await readControlClock(executor);
+	const nowIso = now.toISOString();
 	let purchases = state.purchases_in_interval;
 	let spend = Number(state.spend_minor_in_interval);
+	let cooldownUntil = state.cooldown_until;
 	if (
 		new Date(state.interval_started_at).getTime() + policy.limit_interval_seconds * 1000 <=
 		now.getTime()
 	) {
 		purchases = 0;
 		spend = 0;
+		cooldownUntil = null;
 		await executeOne(
 			executor,
 			drizzleSql`
-			UPDATE auto_topup_states SET interval_started_at = now(), purchases_in_interval = 0,
-				spend_minor_in_interval = 0, status = 'ready', cooldown_until = NULL, updated_at = now()
+			UPDATE auto_topup_states SET interval_started_at = ${nowIso}::timestamptz, purchases_in_interval = 0,
+				spend_minor_in_interval = 0, status = 'ready', cooldown_until = NULL,
+				updated_at = ${nowIso}::timestamptz
 			WHERE project_id = ${input.projectId} AND policy_id = ${String(policy.id)}::bigint RETURNING policy_id
 		`,
 		);
 	}
-	if (state.cooldown_until !== null && new Date(state.cooldown_until) > now) return;
+	if (cooldownUntil !== null && new Date(cooldownUntil).getTime() > now.getTime()) return;
 	if (purchases >= policy.max_purchases_per_interval) return;
 	const amount = Number(policy.amount_minor ?? 0);
 	const supported = automaticTopupProviders(input.capabilities).has(policy.provider);
@@ -1196,7 +1203,7 @@ export async function scheduleAutoTopupIfNeeded(
 			${supported ? "pending" : "provider_action_required"},
 			${amount}, ${policy.currency?.toUpperCase() ?? null},
 			${supported ? null : "Provider-native purchase action is required"},
-			${supported ? null : now.toISOString()}
+			${supported ? null : nowIso}
 		) ON CONFLICT (project_id, policy_id, trigger_key) DO NOTHING RETURNING id
 	`,
 	);
@@ -1220,8 +1227,8 @@ export async function scheduleAutoTopupIfNeeded(
 		executor,
 		drizzleSql`
 		UPDATE auto_topup_states SET status = 'cooldown',
-			cooldown_until = now() + (${policy.cooldown_seconds}::text || ' seconds')::interval,
-			updated_at = now()
+			cooldown_until = ${nowIso}::timestamptz + (${policy.cooldown_seconds}::text || ' seconds')::interval,
+			updated_at = ${nowIso}::timestamptz
 		WHERE project_id = ${input.projectId} AND policy_id = ${String(policy.id)}::bigint RETURNING policy_id
 	`,
 	);

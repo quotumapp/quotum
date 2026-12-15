@@ -601,10 +601,30 @@ describe("remote MCP browser authorization", () => {
 	});
 	it("requires PKCE and the authorized client/resource, and revokes on code reuse", async () => {
 		const browser = await owner();
-		const invalidRequests: Record<string, string>[] = [
-			{ code_verifier: "invalid" },
-			{ client_id: "quotum-cursor" },
-			{ resource: "https://other.example/mcp" },
+		const invalidRequests: Array<{
+			body: Record<string, string>;
+			status: number;
+			error: string;
+			description: string;
+		}> = [
+			{
+				body: { code_verifier: "invalid" },
+				status: 401,
+				error: "invalid_request",
+				description: "code verification failed",
+			},
+			{
+				body: { client_id: "quotum-cursor" },
+				status: 400,
+				error: "invalid_grant",
+				description: "Reconnect Quotum to authorize access.",
+			},
+			{
+				body: { resource: "https://other.example/mcp" },
+				status: 400,
+				error: "invalid_target",
+				description: "requested resource not authorized",
+			},
 		];
 		for (const invalid of invalidRequests) {
 			const grant = await authorize(browser);
@@ -613,10 +633,15 @@ describe("remote MCP browser authorization", () => {
 				code: grant.code,
 				code_verifier: grant.verifier,
 				redirect_uri: redirect,
-				...invalid,
+				...invalid.body,
 			});
-			expect([400, 401]).toContain(denied.status);
-			expect((await denied.json()).access_token).toBeUndefined();
+			expect(denied.status, JSON.stringify(invalid.body)).toBe(invalid.status);
+			const body = await denied.json();
+			expect(body).toMatchObject({
+				error: invalid.error,
+				error_description: invalid.description,
+			});
+			expect(body.access_token).toBeUndefined();
 		}
 		const grant = await authorize(browser);
 		const body = {
@@ -1130,8 +1155,9 @@ describe("MCP browser-approved writes", () => {
 
 	it("serializes a replacement and the approval of the proposal it replaces", async () => {
 		const { change, proposed, approved } = await proposalAndApprovalRace(true);
-		if (!proposed.ok)
-			expect(proposed.error).toMatchObject({ code: "ACTION_REJECTED", status: 409 });
+		expect(proposed.ok ? null : proposed.error).toEqual(
+			proposed.ok ? null : expect.objectContaining({ code: "ACTION_REJECTED", status: 409 }),
+		);
 		// Never a 503 from a deadlock: the approval either applied first or finds it cancelled.
 		expect(approved.ok && approved.value.status).toBeLessThan(500);
 		const [row] = await f.sql<
@@ -1337,7 +1363,11 @@ describe("MCP browser-approved writes", () => {
 			config.writesEnabled = true;
 		}
 		await new McpAuthorizations(f.store).revoke(grant.id, grant.principal_id, "user");
-		await expect(f.mcpChanges.get(grant.id, change.id)).rejects.toThrow();
+		await expect(f.mcpChanges.get(grant.id, change.id)).rejects.toMatchObject({
+			code: "MCP_AUTHORIZATION_REVOKED",
+			message: "Reconnect Quotum to authorize access.",
+			status: 401,
+		});
 	});
 	it("requires step-up in production and keeps approval bound to the connected person", async () => {
 		const browser = await owner();

@@ -332,6 +332,16 @@ describe("BillingRepository workers", () => {
 		expect(query).toContain("s.provider_reconciliation_next_attempt_at = 'infinity'::timestamptz");
 	});
 
+	it("claims Paddle subscriptions for provider reconciliation", async () => {
+		const database = new FakeDatabase([[]]);
+		const repository = new BillingRepository(database as never);
+
+		await repository.claimProviderSubscriptionReconciliations("worker-a", 10, 300_000);
+
+		const query = database.queries[0] ?? "";
+		expect(query).toContain("s.provider IN ('apple', 'google', 'stripe', 'paddle')");
+	});
+
 	it("throws when marking a job that is not owned by the worker", async () => {
 		const database = new FakeDatabase([[]]);
 		const repository = new BillingRepository(database as never);
@@ -395,6 +405,37 @@ describe("BillingRepository workers", () => {
 		expect(database.params[2]).toContain("project-id");
 		expect(database.params[2]).toContain("change-id");
 		expect(database.params[2]).not.toContain("worker-a");
+	});
+
+	it("fences usage invoice checkpoints by project, worker and confirmed invoice identity", async () => {
+		const database = new FakeDatabase([[{ id: "period-id" }], []]);
+		const repository = new BillingRepository(database as never);
+
+		await repository.checkpointUsageInvoice(
+			"project-id",
+			"period",
+			"period-id",
+			"in_created",
+			"worker-a",
+		);
+		await expect(
+			repository.checkpointUsageInvoice(
+				"project-id",
+				"period",
+				"period-id",
+				"in_other",
+				"worker-a",
+			),
+		).rejects.toThrow("lost ownership or changed identity");
+
+		const query = database.queries[0] ?? "";
+		expect(query).toContain("SET external_invoice_id =");
+		expect(query).toContain("status = 'processing'");
+		expect(query).toContain("locked_by =");
+		expect(query).toContain("(external_invoice_id IS NULL OR external_invoice_id =");
+		expect(database.params[0]).toEqual(
+			expect.arrayContaining(["in_created", "project-id", "period-id", "worker-a"]),
+		);
 	});
 
 	it("claims subscription changes as ids carrying their project", async () => {

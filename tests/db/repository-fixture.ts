@@ -20,6 +20,20 @@ export class FakeDatabase {
 	async execute(query: { toQuery?: () => { sql: string } } | unknown) {
 		this.queries.push(renderDrizzleSql(query));
 		this.params.push(renderDrizzleSqlParams(query));
+		// The database accounting clock is infrastructure, not a business read; answer it without
+		// consuming the scripted business responses (an explicitly scripted clock still wins).
+		if (/SELECT clock_timestamp\(\) AS accounting_now/.test(this.queries.at(-1) ?? "")) {
+			const scripted = this.responses[0];
+			if (
+				scripted?.length === 1 &&
+				typeof scripted[0] === "object" &&
+				scripted[0] !== null &&
+				"accounting_now" in scripted[0]
+			) {
+				return this.responses.shift() ?? [];
+			}
+			return [{ accounting_now: new Date("2026-06-01T00:00:00.000Z") }];
+		}
 		if (this.options.strict && this.responses.length === 0) {
 			throw new Error(`Unscripted query #${this.queries.length}: ${this.queries.at(-1)}`);
 		}

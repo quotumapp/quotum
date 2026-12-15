@@ -35,23 +35,32 @@ describe("Paddle candidate commands", () => {
 			{ ...price, quantity: { minimum: 3, maximum: 100 } },
 		])
 			expect(() => validatePaddlePrice(binding, changed)).toThrow("published binding");
-		expect(() => validatePaddlePrice({ ...binding, quantity: 1.5 }, price)).toThrow();
+		expect(() => validatePaddlePrice({ ...binding, quantity: 1.5 }, price)).toThrow(
+			"Paddle price does not match the published binding",
+		);
 	});
 	it("requires distinct complete item sets with a shared currency and cadence", () => {
-		for (const bindings of [
-			[],
-			[binding, binding],
-			[binding, { ...binding, priceId: id("pri", "b"), currency: "EUR" }],
+		const cases: Array<[Parameters<typeof validatePaddleItemSet>[0], string]> = [
+			[[], "Paddle requires a nonempty set of distinct price items"],
+			[[binding, binding], "Paddle requires a nonempty set of distinct price items"],
 			[
-				binding,
-				{
-					...binding,
-					priceId: id("pri", "b"),
-					billingCycle: { interval: "year" as const, frequency: 1 },
-				},
+				[binding, { ...binding, priceId: id("pri", "b"), currency: "EUR" }],
+				"Paddle items must share a currency and billing interval",
 			],
-		]) {
-			expect(() => validatePaddleItemSet(bindings)).toThrow();
+			[
+				[
+					binding,
+					{
+						...binding,
+						priceId: id("pri", "b"),
+						billingCycle: { interval: "year" as const, frequency: 1 },
+					},
+				],
+				"Paddle items must share a currency and billing interval",
+			],
+		];
+		for (const [bindings, message] of cases) {
+			expect(() => validatePaddleItemSet(bindings)).toThrow(message);
 		}
 	});
 	it("creates hosted transactions with durable correlation and a fixed payment page", () => {
@@ -84,7 +93,7 @@ describe("Paddle candidate commands", () => {
 					config: { paymentPageUrl },
 					correlation,
 				}),
-			).toThrow();
+			).toThrow("Invalid Paddle payment page");
 		}
 	});
 	it("maps all five billing policies without confusing collection with entitlement timing", () => {
@@ -123,22 +132,35 @@ describe("Paddle candidate commands", () => {
 		);
 	});
 	it("blocks renewal races, past-due/manual subscriptions and pending changes", () => {
-		for (const changed of [
-			{ ...subscription, status: "past_due" as const },
-			{ ...subscription, collection_mode: "manual" as const },
-			{
-				...subscription,
-				scheduled_change: { action: "cancel" as const, effective_at: "2026-11-01T00:00:00Z" },
-			},
-			{ ...subscription, next_billed_at: "2026-10-01T00:20:00Z" },
-		])
+		const cases: Array<[typeof subscription, string]> = [
+			[
+				{ ...subscription, status: "past_due" },
+				"Paddle subscription cannot be changed in its current state",
+			],
+			[
+				{ ...subscription, collection_mode: "manual" },
+				"Paddle subscription cannot be changed in its current state",
+			],
+			[
+				{
+					...subscription,
+					scheduled_change: { action: "cancel", effective_at: "2026-11-01T00:00:00Z" },
+				},
+				"Paddle plan changes require an active subscription without a scheduled change",
+			],
+			[
+				{ ...subscription, next_billed_at: "2026-10-01T00:20:00Z" },
+				"Paddle subscription is within the renewal exclusion window",
+			],
+		];
+		for (const [changed, message] of cases)
 			expect(() =>
 				paddleChangeCommand({
 					...changeInput(),
 					subscription: changed,
 					expectedFingerprint: paddleSubscriptionFingerprint(changed),
 				}),
-			).toThrow();
+			).toThrow(message);
 	});
 	it("schedules cancellation and clears only a scheduled cancellation", () => {
 		const input = {

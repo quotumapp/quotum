@@ -141,7 +141,7 @@ export async function materializeUsageInvoicePeriod(
 				${charge.billableQuantity}::numeric, ${String(pricing.billing_units)}::numeric,
 				${pricing.unit_amount_minor}, ${charge.amountMinor.toString()}, ${pricing.currency},
 				${charge.amountMinor === 0n ? "credited" : "pending"},
-				${charge.amountMinor === 0n ? new Date().toISOString() : null}
+				${charge.amountMinor === 0n ? drizzleSql`now()` : null}
 			)
 			ON CONFLICT (project_id, subscription_id, plan_item_id, period_start_at, period_end_at)
 			DO NOTHING
@@ -267,7 +267,7 @@ export async function recordUsageInvoicePeriodAdjustment(
 				${input.usageEventRecordedAtExact}::timestamptz,
 				${input.quantityDelta}::numeric, ${amountDelta.toString()},
 				${period.currency}, ${amountDelta === 0n ? "credited" : "pending"},
-				${amountDelta === 0n ? new Date().toISOString() : null}
+				${amountDelta === 0n ? drizzleSql`now()` : null}
 			)
 			ON CONFLICT (project_id, usage_event_recorded_at, usage_event_id) DO NOTHING
 		`,

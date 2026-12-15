@@ -16,6 +16,7 @@ import {
 	type StripeBillingServiceDependencies,
 } from "../../../src/providers/stripe/service";
 import { evaluateCapability } from "../../../src/shared/provider-capabilities";
+import { PROPERTY_SEED } from "../../helpers/property";
 
 type Repository = StripeBillingServiceDependencies["repository"];
 type Client = StripeBillingServiceDependencies["client"];
@@ -536,19 +537,19 @@ describe("commercial cancellation capability reads", () => {
 					);
 					// Both sides agree on which subscription states Stripe can still cancel.
 					expect(stateBlocked).toBe(refused === "SUBSCRIPTION_NOT_CANCELLABLE");
-					if (verdict.outcome === "available") {
-						// A change a worker holds is a transient lease the declaration does not model: the
-						// read reports it as the subscription's pending change, and a retry succeeds.
-						expect(refused).toBe(
-							request !== "uncancel" && pendingChange === "processing"
-								? "SUBSCRIPTION_CHANGE_PENDING"
-								: null,
-						);
-					}
+					// A change a worker holds is a transient lease the declaration does not model: the
+					// read reports it as the subscription's pending change, and a retry succeeds.
+					expect(verdict.outcome === "available" ? refused : null).toBe(
+						verdict.outcome === "available" &&
+							request !== "uncancel" &&
+							pendingChange === "processing"
+							? "SUBSCRIPTION_CHANGE_PENDING"
+							: null,
+					);
 				},
 			),
 			// Every combination runs as an example first; fast-check counts examples within numRuns.
-			{ examples: combinations, numRuns: combinations.length + 100 },
+			{ seed: PROPERTY_SEED, examples: combinations, numRuns: combinations.length + 100 },
 		);
 	});
 });

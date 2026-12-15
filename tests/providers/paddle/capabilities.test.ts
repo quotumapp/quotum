@@ -14,6 +14,7 @@ const qualified = new Set([
 	"checkout.plan",
 	"webhook.ingest",
 	"event.replay",
+	"subscription.reconcile",
 ]);
 const facts = {
 	configuration: { connectionEnabled: true, connectionValidated: true, accountFlags: {} },

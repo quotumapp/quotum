@@ -36,7 +36,7 @@ import { operationDetail } from "../shared/http";
 import { operatorKeyPaths } from "../shared/operator-key-paths";
 import * as responses from "./contracts/admin-responses";
 import { readOnlyCredentialError } from "./credential-access";
-import { privateProject } from "./request-context";
+import { privateProject, requireActor } from "./request-context";
 import type { BillingElysia, PostAuthGuard } from "./types";
 
 /** Customer-scoped lists take the customer from the path; a `customerId` query value is ignored. */
@@ -447,7 +447,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/store-events/:eventId/replay",
-		async ({ params, project }) => {
+		async ({ params, project, request }) => {
+			requireActor(request.headers);
 			const scopedProject = privateProject(project);
 			const eventId = params.eventId;
 			safelyLogInfo(billingLogger, "Billing admin store event replay requested", {
@@ -474,7 +475,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/reconciliation/subscriptions/run",
-		async ({ project }) => {
+		async ({ project, request }) => {
+			requireActor(request.headers);
 			const scopedProject = privateProject(project);
 			safelyLogInfo(billingLogger, "Billing admin subscription reconciliation requested", {
 				projectKey: scopedProject.projectInstanceKey,
@@ -496,7 +498,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/projection-jobs/:jobId/retry",
-		async ({ params, project }) => {
+		async ({ params, project, request }) => {
+			requireActor(request.headers);
 			const scopedProject = privateProject(project);
 			const jobId = params.jobId;
 			safelyLogInfo(billingLogger, "Billing admin projection retry requested", {
@@ -525,7 +528,9 @@ export function registerAdminRoutes({
 		project: Parameters<typeof privateProject>[0],
 		jobKind: RecurringJobKind,
 		jobId: string,
+		headers: Headers,
 	) => {
+		requireActor(headers);
 		const scopedProject = privateProject(project);
 		safelyLogInfo(billingLogger, "Billing admin recurring job retry requested", {
 			projectKey: scopedProject.projectInstanceKey,
@@ -542,7 +547,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/subscription-changes/:changeId/retry",
-		({ params, project }) => retryRecurringJob(project, "subscription-change", params.changeId),
+		({ params, project, request }) =>
+			retryRecurringJob(project, "subscription-change", params.changeId, request.headers),
 		{
 			parse: "none",
 			params: z.object({ changeId: z.string().min(1) }),
@@ -559,7 +565,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/usage-invoice-periods/:periodId/retry",
-		({ params, project }) => retryRecurringJob(project, "usage-invoice-period", params.periodId),
+		({ params, project, request }) =>
+			retryRecurringJob(project, "usage-invoice-period", params.periodId, request.headers),
 		{
 			parse: "none",
 			params: z.object({ periodId: z.string().min(1) }),
@@ -576,8 +583,8 @@ export function registerAdminRoutes({
 
 	app.post(
 		"/v1/admin/usage-invoice-adjustments/:adjustmentId/retry",
-		({ params, project }) =>
-			retryRecurringJob(project, "usage-invoice-adjustment", params.adjustmentId),
+		({ params, project, request }) =>
+			retryRecurringJob(project, "usage-invoice-adjustment", params.adjustmentId, request.headers),
 		{
 			parse: "none",
 			params: z.object({ adjustmentId: z.string().min(1) }),

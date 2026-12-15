@@ -372,7 +372,10 @@ localDescribe("operator binding adoption", () => {
 			// The same store product under another key, or the same key with another store product.
 			await expect(
 				bindings.adopt(project, { ...apple, productKey: "other_key" }, "operator", "apple-3"),
-			).rejects.toThrow();
+			).rejects.toMatchObject({
+				code: "STORE_BINDING_INVALID",
+				details: { check: "binding", reason: "binding_identity_conflict" },
+			});
 			await expect(
 				bindings.adopt(
 					project,

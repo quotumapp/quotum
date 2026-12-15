@@ -14,7 +14,11 @@ import type {
 	SubscriptionDiscountInput,
 	SubscriptionDiscountOutcome,
 } from "../billing/promotions";
-import type { SubscriptionChangeOperation, UsageInvoiceJob } from "../billing/recurring";
+import type {
+	SubscriptionChangeOperation,
+	UsageInvoiceCheckpoint,
+	UsageInvoiceJob,
+} from "../billing/recurring";
 import type { WebBillingService } from "../billing/web-provider";
 import type { ProjectScopedBillingRepository } from "../db/repository";
 import type { BillingLogger } from "../observability/logger";
@@ -155,6 +159,7 @@ export interface ProviderSettlementGroup {
 	/** Collects a closed period's rated charge, or issues the adjustment for a corrected one. */
 	collectFinalizedCharge(
 		job: UsageInvoiceJob,
+		checkpoint?: UsageInvoiceCheckpoint,
 	): Promise<ProviderWriteResult<{ externalChargeId: string }>>;
 }
 

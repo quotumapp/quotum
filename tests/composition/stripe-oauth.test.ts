@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { ZodError } from "zod";
 import { createStripeOAuthPort } from "../../src/composition/stripe-oauth";
 
 const env = {
@@ -20,7 +21,7 @@ describe("createStripeOAuthPort", () => {
 
 	it("requires the Stripe App resource id when OAuth is enabled", () => {
 		for (const appId of [undefined, "ca_oauth-client", "com.example.app"])
-			expect(() => createStripeOAuthPort({ ...env, STRIPE_APP_ID: appId })).toThrow();
+			expect(() => createStripeOAuthPort({ ...env, STRIPE_APP_ID: appId })).toThrow(ZodError);
 	});
 
 	it.each(["sandbox", "production"] as const)(

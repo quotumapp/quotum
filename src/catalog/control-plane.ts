@@ -1017,10 +1017,18 @@ function normalizeCatalog(
 		...topups.map((topup) => topup.featureKey),
 		...rateCards.map((entry) => entry.walletFeatureKey),
 	]);
+	const rateCardMeterFeatures = new Set(rateCards.map((entry) => entry.meterFeatureKey));
 	for (const featureKey of meterLimitFeatures) {
 		if (allocationFeatures.has(featureKey)) {
 			throw new InvalidRequestError(
 				`Feature ${featureKey} cannot use both a usage window and an allocation stack`,
+			);
+		}
+		// A meter limit preempts rate-card rating for its feature, so the rate card would never
+		// charge its wallet; refuse the combination at publication instead of silently ignoring it.
+		if (rateCardMeterFeatures.has(featureKey)) {
+			throw new InvalidRequestError(
+				`Feature ${featureKey} cannot use both a usage window and a rate-card meter`,
 			);
 		}
 	}

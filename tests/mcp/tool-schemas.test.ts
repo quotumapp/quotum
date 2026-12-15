@@ -42,12 +42,9 @@ describe("MCP tool schemas", () => {
 				"input",
 				[],
 			]);
-			if (tool.outputSchema !== undefined)
-				expect([tool.name, "output", metaSchemaErrors(tool.outputSchema)]).toEqual([
-					tool.name,
-					"output",
-					[],
-				]);
+			const outputErrors =
+				tool.outputSchema === undefined ? [] : metaSchemaErrors(tool.outputSchema);
+			expect([tool.name, "output", outputErrors]).toEqual([tool.name, "output", []]);
 		}
 	});
 

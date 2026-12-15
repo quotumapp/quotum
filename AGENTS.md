@@ -141,9 +141,13 @@ failures map to a 400 `INVALID_REQUEST` envelope) and `detail: operationDetail(.
   `components`. `generateOpenApi` keeps the expanded form that route tests inspect; anything that
   reads the committed file must follow `$ref` for `responses`, `parameters` and `requestBody`.
   CI publishes an `oasdiff breaking` report against the base revision.
-- `contracts/v1/errors.json` inventories every error-code literal in `src/` outside `src/mcp` and
-  `src/testing`, so adding or renaming a code fails `openapi:check` until you regenerate, even
-  when no route changed.
+- `contracts/v1/errors.json` inventories Quotum wire error codes at their declarations in `src/`
+  outside `src/mcp`, `src/testing`, response-schema modules and operator CLI commands: error
+  constructors and code tables, receipt `errorCode`/`lastError` assignments, SQL error-code
+  literals, helper arguments, and expanded readiness/receipt templates. Runtime-generated families
+  such as `SQLSTATE_*` and pass-through native Better Auth/provider codes are not listed, so
+  consumers must handle unknown codes. Adding or renaming an inventoried code fails `openapi:check`
+  until you regenerate, even when no route changed.
 - Tests wrap apps with `withOpenApiAssertions`, so an undocumented status code, a response that
   does not match its schema, or a successful request whose body does not match the documented
   request schema fails the test, not just the contract check.

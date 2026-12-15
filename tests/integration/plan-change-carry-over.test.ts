@@ -222,6 +222,61 @@ describeLocalPostgres(describe, describe.skip)("carry-over on an immediate plan 
 		expect(await available()).toBe("0");
 	});
 
+	it("returns a released hold on a carry to its resumed origin after return", async () => {
+		await carryIntoVersionTwo();
+		await spend(300, "spend-new-allowance");
+		expect(await available()).toBe("70");
+		const reserved = await context.repository.reserveUsage(project, {
+			billingAccountId: "migration-stripe",
+			featureKey: "model_tokens",
+			quantity: "10",
+			idempotencyKey: "carry-hold-release",
+		});
+		expect(reserved).toMatchObject({ allowed: true, status: "active" });
+		if (!reserved.reservationId) throw new Error("Expected a carry reservation");
+
+		await migrateBackToVersionOne();
+		// The ended carry's hold was taken from the resumed version 1 allowance.
+		expect(await available()).toBe("60");
+		await context.repository.releaseUsageReservation(project, {
+			billingAccountId: "migration-stripe",
+			reservationId: reserved.reservationId,
+			idempotencyKey: "carry-hold-release-final",
+		});
+		expect(await available()).toBe("70");
+		const [origin] = await context.sql<Array<{ reversed: string }>>`
+			SELECT reversed_quantity::text AS reversed FROM balance_allocations allocation
+			JOIN plan_items item ON item.id = allocation.plan_item_id
+			JOIN plan_versions version ON version.id = item.plan_version_id
+			WHERE allocation.source_kind = 'subscription' AND version.version = 1
+		`;
+		expect(origin?.reversed).toBe("0.000000000");
+	});
+
+	it("keeps only the confirmed part of a carry hold after return", async () => {
+		await carryIntoVersionTwo();
+		await spend(300, "spend-new-allowance-confirm");
+		const reserved = await context.repository.reserveUsage(project, {
+			billingAccountId: "migration-stripe",
+			featureKey: "model_tokens",
+			quantity: "10",
+			idempotencyKey: "carry-hold-confirm",
+		});
+		expect(reserved).toMatchObject({ allowed: true, status: "active" });
+		if (!reserved.reservationId) throw new Error("Expected a carry reservation");
+
+		await migrateBackToVersionOne();
+		expect(await available()).toBe("60");
+		const confirmed = await context.repository.confirmUsageReservation(project, {
+			billingAccountId: "migration-stripe",
+			reservationId: reserved.reservationId,
+			quantity: "4",
+			idempotencyKey: "carry-hold-confirm-final",
+		});
+		expect(confirmed).toMatchObject({ allowed: true, status: "confirmed" });
+		expect(await available()).toBe("66");
+	});
+
 	it("grants an allowance without a reset once per subscription, however often it renews", async () => {
 		await addAllowance(1, "100", null);
 		await sync(1);

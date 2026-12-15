@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import {
 	type AutoTopupPolicyRow,
 	scheduleAutoTopupIfNeeded,
@@ -39,16 +39,20 @@ function policyRow(overrides: Partial<AutoTopupPolicyRow> = {}): AutoTopupPolicy
 }
 
 /** A ready state whose interval is young, so the interval-reset UPDATE never runs. */
-function readyState(): Array<Record<string, unknown>> {
+function readyState(now = new Date()): Array<Record<string, unknown>> {
 	return [
 		{
 			status: "ready",
-			interval_started_at: new Date().toISOString(),
+			interval_started_at: now.toISOString(),
 			purchases_in_interval: 0,
 			spend_minor_in_interval: 0,
 			cooldown_until: null,
 		},
 	];
+}
+
+function clockResponse(now = new Date()): Array<Record<string, unknown>> {
+	return [{ current_time: now.toISOString() }];
 }
 
 async function schedule(
@@ -78,11 +82,15 @@ function timestampParams(params: unknown[]): string[] {
 }
 
 describe("automatic top-up scheduling", () => {
+	afterEach(() => setSystemTime());
+
 	for (const provider of ["apple", "google"] as const) {
 		it(`writes a terminal provider-action job for ${provider}`, async () => {
+			const dbNow = new Date();
 			const database = new FakeDatabase(
 				[
-					readyState(),
+					readyState(dbNow),
+					clockResponse(dbNow),
 					[{ pending: false }],
 					[{ id: "77" }],
 					[{ subscribed: false }],
@@ -90,7 +98,6 @@ describe("automatic top-up scheduling", () => {
 				],
 				{ strict: true },
 			);
-			const before = Date.now();
 			const { queries, insertParams } = await schedule(
 				database,
 				policyRow({
@@ -100,11 +107,9 @@ describe("automatic top-up scheduling", () => {
 					currency: null,
 				}),
 			);
-			const after = Date.now();
-
 			// The terminal job is an outbound event; the subscriber check finds no endpoint.
-			expect(queries).toHaveLength(5);
-			expect(queries[3]).toContain("FROM webhook_endpoints endpoint");
+			expect(queries).toHaveLength(6);
+			expect(queries[4]).toContain("FROM webhook_endpoints endpoint");
 			expect(queries.some((query) => query.includes("interval_started_at = now()"))).toBe(false);
 			// Asserted by value: PR1 shifted every positional index in this insert.
 			expect(insertParams).toContain(provider);
@@ -113,21 +118,19 @@ describe("automatic top-up scheduling", () => {
 			expect(insertParams).not.toContain("pending");
 			expect(insertParams).toContain("Provider-native purchase action is required");
 			const completedAt = timestampParams(insertParams);
-			expect(completedAt).toHaveLength(1);
-			expect(new Date(completedAt[0] ?? "").getTime()).toBeGreaterThanOrEqual(before);
-			expect(new Date(completedAt[0] ?? "").getTime()).toBeLessThanOrEqual(after);
+			expect(completedAt).toEqual([dbNow.toISOString()]);
 			database.assertConsumed();
 		});
 	}
 
 	it("queues a pending job for Stripe with a positive amount", async () => {
 		const database = new FakeDatabase(
-			[readyState(), [{ pending: false }], [{ id: "77" }], [{ policy_id: "11" }]],
+			[readyState(), clockResponse(), [{ pending: false }], [{ id: "77" }], [{ policy_id: "11" }]],
 			{ strict: true },
 		);
 		const { queries, insertParams } = await schedule(database, policyRow({ amount_minor: 499 }));
 
-		expect(queries).toHaveLength(4);
+		expect(queries).toHaveLength(5);
 		expect(insertParams).toContain("stripe");
 		expect(insertParams).toContain("cus_fixture");
 		expect(insertParams).toContain("pending");
@@ -141,13 +144,90 @@ describe("automatic top-up scheduling", () => {
 	});
 
 	it("returns before the pending query when a Stripe policy has no chargeable amount", async () => {
-		const database = new FakeDatabase([readyState()]);
+		const database = new FakeDatabase([readyState(), clockResponse()]);
 		const { queries, insertParams } = await schedule(database, policyRow({ amount_minor: 0 }));
 
-		expect(queries).toHaveLength(1);
+		expect(queries).toHaveLength(2);
 		expect(queries[0]).toContain("FROM auto_topup_states");
+		expect(queries[1]).toContain("CURRENT_TIMESTAMP");
 		expect(insertParams).toEqual([]);
 		expect(queries.some((query) => query.includes("auto_topup_jobs"))).toBe(false);
+	});
+
+	it("does not reset recent counters or clear cooldown when the host clock is ahead", async () => {
+		const dbNow = new Date("2026-10-01T12:00:00.000Z");
+		setSystemTime(new Date(dbNow.getTime() + 2 * 86_400_000));
+		const state = readyState(dbNow);
+		state[0] = {
+			...(state[0] ?? {}),
+			purchases_in_interval: 5,
+			cooldown_until: new Date(dbNow.getTime() + 300_000).toISOString(),
+		};
+		const database = new FakeDatabase([state, clockResponse(dbNow)], { strict: true });
+		const { queries } = await schedule(database, policyRow({ max_purchases_per_interval: 5 }));
+
+		expect(queries).toHaveLength(2);
+		expect(queries.some((query) => query.includes("UPDATE auto_topup_states"))).toBe(false);
+		expect(queries.some((query) => query.includes("INSERT INTO auto_topup_jobs"))).toBe(false);
+		database.assertConsumed();
+	});
+
+	it("resets an expired interval and stamps cooldown on the database clock when the host lags", async () => {
+		const dbNow = new Date("2026-10-01T12:00:00.000Z");
+		setSystemTime(new Date(dbNow.getTime() - 2 * 86_400_000));
+		const state = readyState(new Date(dbNow.getTime() - 2 * 86_400_000));
+		state[0] = { ...(state[0] ?? {}), purchases_in_interval: 5 };
+		const database = new FakeDatabase(
+			[
+				state,
+				clockResponse(dbNow),
+				[{ policy_id: "11" }],
+				[{ pending: false }],
+				[{ id: "77" }],
+				[{ policy_id: "11" }],
+			],
+			{ strict: true },
+		);
+		const { queries, insertParams } = await schedule(
+			database,
+			policyRow({ max_purchases_per_interval: 5 }),
+		);
+
+		expect(queries).toHaveLength(6);
+		expect(queries[2]).toContain("UPDATE auto_topup_states");
+		expect(database.params[2]).toContain(dbNow.toISOString());
+		expect(queries[5]).toContain("cooldown_until");
+		expect(database.params[5]).toContain(dbNow.toISOString());
+		expect(insertParams).toContain("stripe");
+		database.assertConsumed();
+	});
+
+	it("schedules after an interval reset even when the old cooldown was still in the future", async () => {
+		const dbNow = new Date("2026-10-01T12:00:00.000Z");
+		setSystemTime(dbNow);
+		const state = readyState(new Date(dbNow.getTime() - 2 * 86_400_000));
+		state[0] = {
+			...(state[0] ?? {}),
+			purchases_in_interval: 0,
+			cooldown_until: new Date(dbNow.getTime() + 3_600_000).toISOString(),
+		};
+		const database = new FakeDatabase(
+			[
+				state,
+				clockResponse(dbNow),
+				[{ policy_id: "11" }],
+				[{ pending: false }],
+				[{ id: "77" }],
+				[{ policy_id: "11" }],
+			],
+			{ strict: true },
+		);
+		const { queries, insertParams } = await schedule(database, policyRow());
+
+		expect(queries).toHaveLength(6);
+		expect(queries[2]).toContain("UPDATE auto_topup_states");
+		expect(insertParams).toContain("pending");
+		database.assertConsumed();
 	});
 });
 
@@ -236,10 +316,12 @@ describe("which automatic top-up policies a usage write triggers", () => {
 		const database = new FakeDatabase(
 			[
 				readyState(),
+				clockResponse(),
 				[{ pending: false }],
 				[{ id: "77" }],
 				[{ policy_id: "11" }],
 				readyState(),
+				clockResponse(),
 				[{ pending: false }],
 				[{ id: "78" }],
 				[{ policy_id: "12" }],

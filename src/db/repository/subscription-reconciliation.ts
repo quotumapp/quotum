@@ -32,7 +32,7 @@ export function dueProviderReconciliationsSql(limit: number, staleAfterMs: numbe
 		SELECT s.id
 		FROM subscriptions s
 		WHERE s.status IN ('active', 'grace_period', 'billing_retry', 'cancelled', 'expired')
-			AND s.provider IN ('apple', 'google', 'stripe')
+			AND s.provider IN ('apple', 'google', 'stripe', 'paddle')
 			AND (
 				s.provider_reconciliation_next_attempt_at <= now()
 				OR s.provider_reconciliation_next_attempt_at = 'infinity'::timestamptz

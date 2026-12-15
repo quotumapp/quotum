@@ -8,6 +8,13 @@ import { sql as drizzleSql } from "drizzle-orm";
  */
 export const RECURRING_JOB_MAX_ATTEMPTS = 20;
 
+/**
+ * Rows parked by an older release have no recorded provider attempt time. Their last failure can
+ * be up to the full retry span (about 14 hours) after the first attempt, leaving under ten hours
+ * before Stripe's 24 hour idempotency retention ends.
+ */
+export const LEGACY_RECURRING_JOB_RETRY_WINDOW_MS = 9 * 60 * 60 * 1000;
+
 const FIRST_RETRY_MINUTES = 1;
 const LONGEST_RETRY_MINUTES = 60;
 /** 2 ** 12 minutes is far past the cap; the exponent stops here so the interval cannot overflow. */

@@ -4,6 +4,7 @@ import {
 	commercialActionExecuteBodySchema,
 	commercialActionPreviewBodySchema,
 } from "../../src/app/customer-routes";
+import { correctionBodySchema } from "../../src/app/metering-routes";
 
 describe("billing request validation", () => {
 	it("trims checkout URLs and preserves omitted and nullable fields", () => {
@@ -50,6 +51,19 @@ describe("billing request validation", () => {
 		}
 		for (const effectiveAt of ["2026-09-16T12:30:00", "2026-02-30T12:30:00Z", "bad"]) {
 			expect(contractBody.safeParse({ ...body, effectiveAt }).success).toBe(false);
+		}
+	});
+
+	it("rejects surrounding whitespace around a correction quantity", () => {
+		const input = {
+			originalRecordedAt: "2026-09-16T12:30:00Z",
+			reason: "generation returned fewer tokens",
+		};
+		expect(correctionBodySchema.parse({ ...input, quantity: "100.5" })).toMatchObject({
+			quantity: "100.5",
+		});
+		for (const quantity of [" 100 ", "100\n", "\t100", "100 ", " 100", "+100", "1e2"]) {
+			expect(correctionBodySchema.safeParse({ ...input, quantity }).success, quantity).toBe(false);
 		}
 	});
 

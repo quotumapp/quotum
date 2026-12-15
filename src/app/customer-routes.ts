@@ -67,6 +67,7 @@ const stripeCheckoutSessionBodySchema = z
 /** Portal sessions historically accept a request without a body. */
 const stripePortalSessionBodySchema = z
 	.object({ returnUrl: z.string().trim().check(z.url()).nullable().optional() })
+	.strict()
 	.optional();
 
 const stripeCatalogQuerySchema = z

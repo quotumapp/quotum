@@ -414,7 +414,7 @@ describe("Stripe App webhook verification", () => {
 			expect(rows).toHaveLength(3);
 			for (const row of rows) {
 				expect(row.processed_at !== null).toBe(status !== "indeterminate");
-				if (status === "indeterminate") expect(row.deferred).toBe(true);
+				expect(row.deferred).toBe(status === "indeterminate");
 			}
 			// A replay after retention still reconciles the replacement's current installation.
 			if (status === "installed") {

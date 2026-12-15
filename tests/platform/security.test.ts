@@ -7,6 +7,7 @@ import {
 	CSRF_COOKIE,
 	canProposeBillingChanges,
 	capabilitiesFor,
+	idempotencyKey,
 	maskEmail,
 	randomToken,
 	safeReturnTo,
@@ -96,8 +97,27 @@ describe("merchant security boundaries", () => {
 		for (const role of ["Owner", "Admin", "Developer", "Operator"] as const)
 			expect(canProposeBillingChanges(role)).toBe(true);
 	});
+	it("requires merchant idempotency keys of 8 to 128 safe characters", () => {
+		const request = (key: string) =>
+			new Request("https://app.example.test/api/platform/projects", {
+				method: "POST",
+				headers: { "idempotency-key": key },
+			});
+		for (const key of ["a".repeat(8), "a".repeat(128), "order-1._:key"])
+			expect(idempotencyKey(request(key))).toBe(key);
+		for (const key of ["a".repeat(7), "a".repeat(129), "with space", "slash/key!"])
+			expect(() => idempotencyKey(request(key)), key).toThrow(
+				expect.objectContaining({ code: "IDEMPOTENCY_KEY_REQUIRED" }),
+			);
+	});
 	it("binds confirmation to the canonical payload and HTTP method/path", () => {
 		expect(canonicalJson({ b: 2, a: [1, { z: null }] })).toBe('{"a":[1,{"z":null}],"b":2}');
+		let deep: unknown = 0;
+		for (let depth = 0; depth < 50_000; depth += 1) deep = [deep];
+		expect(canonicalJson(deep)).toHaveLength(100_001);
+		expect(mutationTarget("POST", "/api/billing/x", deep)).toMatch(
+			/^POST \/api\/billing\/x [a-f0-9]{64}$/,
+		);
 		expect(mutationTarget("POST", "/api/billing/admin/catalog/publish", { b: 2, a: 1 })).toBe(
 			mutationTarget("POST", "/api/billing/admin/catalog/publish", { a: 1, b: 2 }),
 		);

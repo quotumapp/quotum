@@ -346,7 +346,7 @@ describe("quotum dispatch", () => {
 		};
 		const run = recorder({ signals, spawn: () => child });
 		const exitCode = runQuotumCli(["mcp"], run.dependencies);
-		await Bun.sleep(0);
+		expect(signals.listenerCount("SIGTERM")).toBe(1);
 		signals.emit("SIGTERM", "SIGTERM");
 		signals.emit("SIGINT", "SIGINT");
 		signals.emit("SIGHUP", "SIGHUP");

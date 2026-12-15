@@ -81,13 +81,13 @@ describeLocalPostgres(describe, describe.skip)(
 			quantities: { licensed_seats: seats },
 		});
 
-		async function expectInvalidQuantity(response: Response, mentions?: string) {
+		async function expectInvalidQuantity(response: Response, mentions: string) {
 			const body = await response.json();
 			expect({ status: response.status, code: body.error?.code }).toEqual({
 				status: 400,
 				code: "INVALID_QUANTITY",
 			});
-			if (mentions !== undefined) expect(body.error.message).toContain(mentions);
+			expect(body.error.message).toContain(mentions);
 		}
 
 		async function count(table: "subscription_changes" | "commercial_action_previews") {
@@ -222,6 +222,7 @@ describeLocalPostgres(describe, describe.skip)(
 					{ previewToken },
 					{ "idempotency-key": "stale-over-range" },
 				),
+				`cannot exceed ${largest}`,
 			);
 			expect(app.stripe.checkoutSessionParams).toHaveLength(0);
 		});

@@ -171,19 +171,19 @@ describe("read-only project credentials", () => {
 		const app = testApp();
 		for (const route of gatedRoutes(app).filter((candidate) => !candidate.readOnly)) {
 			const variants = [
-				`http://localhost${route.requestPath}/`,
-				`http://a/xx${route.requestPath}`,
-				`http://a/x${route.requestPath}`,
+				{ url: `http://localhost${route.requestPath}/`, status: 404 },
+				{ url: `http://a/xx${route.requestPath}`, status: 403 },
+				{ url: `http://a/x${route.requestPath}`, status: 404 },
 			];
-			for (const url of variants) {
+			for (const variant of variants) {
 				const response = await app.handle(
-					new Request(url, {
+					new Request(variant.url, {
 						method: route.method,
 						headers: headers("read-key", route.method),
 						body: route.method === "GET" ? undefined : "{}",
 					}),
 				);
-				expect([403, 404], `${route.method} ${url}`).toContain(response.status);
+				expect(response.status, `${route.method} ${variant.url}`).toBe(variant.status);
 			}
 			if (route.method === "GET") {
 				const head = await app.handle(
@@ -192,7 +192,7 @@ describe("read-only project credentials", () => {
 						headers: headers("read-key", "HEAD"),
 					}),
 				);
-				expect([403, 404], `HEAD ${route.path}`).toContain(head.status);
+				expect(head.status, `HEAD ${route.path}`).toBe(403);
 			}
 		}
 	});
@@ -327,20 +327,30 @@ describe("gateway credential access header", () => {
 		expect(allowed.status).toBe(200);
 	});
 
-	it("keeps full access when the header is absent or says full", async () => {
+	it("rejects a request without the header before resolving the project, never reading it as full", async () => {
+		const { app, lookups } = gatewayApp();
+		const response = await testRequest(withOpenApiAssertions(app), write, {
+			method: "POST",
+			headers: gatewayHeaders(),
+			body: "{}",
+		});
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ error: { code: "INVALID_REQUEST" } });
+		expect(lookups).toEqual([]);
+	});
+
+	it("keeps full access when the header says full", async () => {
 		const { app } = gatewayApp();
-		for (const access of [undefined, "full"]) {
-			const response = await testRequest(app, write, {
-				method: "POST",
-				headers: gatewayHeaders(access),
-				body: "{}",
-			});
-			// The empty body fails validation: the request got past the access gate.
-			expect([access, response.status]).toEqual([access, 400]);
-			expect(await response.json()).not.toMatchObject({
-				error: { code: "READ_ONLY_CREDENTIAL" },
-			});
-		}
+		const response = await testRequest(app, write, {
+			method: "POST",
+			headers: gatewayHeaders("full"),
+			body: "{}",
+		});
+		// The empty body fails validation: the request got past the access gate.
+		expect(response.status).toBe(400);
+		expect(await response.json()).not.toMatchObject({
+			error: { code: "READ_ONLY_CREDENTIAL" },
+		});
 	});
 
 	it("refuses any other value before resolving the project, never reading it as full", async () => {

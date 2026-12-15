@@ -352,6 +352,7 @@ function operatorHeaders(fixture: ReturnType<typeof createIntegrationApp>): Head
 	return {
 		...fixture.authHeaders("acme"),
 		"x-billing-operator-key": context.env.operatorApiKey ?? "",
+		"x-billing-actor": "integration-admin-operator",
 	};
 }
 

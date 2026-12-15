@@ -136,18 +136,28 @@ localDescribe("projection delivery contract", () => {
 			repository: context.repository.forProject(integrationProjectContext("acme")),
 		});
 		let created = Math.floor(Date.now() / 1000) - 3600;
-		const apply = async (name: string, type: string, object: Delivery): Promise<Delivery> => {
+		const apply = async (
+			name: string,
+			type: string,
+			object: Delivery,
+			eventCreated?: number,
+		): Promise<Delivery> => {
 			created += 10;
 			await service.handleVerifiedAppEvent({
 				id: `evt_${name}`,
 				type,
-				created,
+				created: eventCreated ?? created,
 				data: { object },
 			});
 			return await deliverQueued(name);
 		};
-		const deliver = async (example: string, type: string, object: Delivery): Promise<Delivery> =>
-			expectPublished(example, await apply(example, type, object));
+		const deliver = async (
+			example: string,
+			type: string,
+			object: Delivery,
+			eventCreated?: number,
+		): Promise<Delivery> =>
+			expectPublished(example, await apply(example, type, object, eventCreated));
 		return { apply, deliver };
 	}
 
@@ -208,14 +218,16 @@ localDescribe("projection delivery contract", () => {
 				...nextPeriod,
 			}),
 		);
+		const endedAt = Math.floor(Date.now() / 1000);
 		const ended = await deliver(
 			"stripe_subscription_ended",
 			"customer.subscription.deleted",
 			stripeSubscriptionObject({
 				status: "canceled",
 				cancellation_details: { reason: "cancellation_requested" },
-				...stripeSubscriptionPeriod(start, Math.floor(Date.now() / 1000) - 60),
+				...stripeSubscriptionPeriod(start, endedAt - 60),
 			}),
+			endedAt,
 		);
 
 		expect(purchase.idempotencyKey).toBe(

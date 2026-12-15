@@ -79,6 +79,11 @@ import { AppleBillingRepository } from "./repository/apple";
 import { ApplePromotionRepository } from "./repository/apple-promotions";
 import { AutoTopupJobRepository } from "./repository/auto-topup-jobs";
 import { BalanceAdjustmentRepository } from "./repository/balance-adjustments";
+import {
+	joinTransaction,
+	runTransaction,
+	serializableTransactionRetrySqlStates,
+} from "./repository/base";
 import { CommercialActionRepository } from "./repository/commercial-actions";
 import { ControlsEnterpriseRepository } from "./repository/controls-enterprise";
 import { CoreBillingRepository } from "./repository/core";
@@ -289,13 +294,14 @@ export class BillingRepository {
 			}
 		}
 		try {
-			await this.database.transaction(async (tx) => {
-				const bound = new BillingRepository({
-					execute: (query) => tx.execute(query),
-					transaction: (callback) => callback(tx),
-				});
-				throw new PreviewRollback(await work(bound));
-			});
+			await runTransaction(
+				this.database,
+				async (tx) => {
+					const bound = new BillingRepository(joinTransaction(tx));
+					throw new PreviewRollback(await work(bound));
+				},
+				{ sqlstates: serializableTransactionRetrySqlStates },
+			);
 		} catch (error) {
 			if (error instanceof PreviewRollback) return error.result;
 			throw error;
@@ -322,37 +328,38 @@ export class BillingRepository {
 		hash: string,
 		work: (repo: BillingRepository) => Promise<{ status: number; body: unknown }>,
 	) {
-		return this.database.transaction(async (tx) => {
-			await tx.execute(administrationSql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
-			await tx.execute(
-				administrationSql`INSERT INTO billing_administration_receipts(project_id,operation_key,request_hash) VALUES(${projectId},${key},${hash}) ON CONFLICT DO NOTHING`,
-			);
-			const [row] = await tx.execute<{
-				request_hash: string;
-				response: { status: number; body: unknown } | null;
-			}>(
-				administrationSql`SELECT request_hash,response FROM billing_administration_receipts WHERE project_id=${projectId} AND operation_key=${key} FOR UPDATE`,
-			);
-			if (!row || row.request_hash !== hash)
-				throw new BillingError("Operation input changed", "IDEMPOTENCY_CONFLICT", 409);
-			if (row.response) return row.response;
-			const bound = new BillingRepository({
-				execute: (query) => tx.execute(query),
-				transaction: (callback) => callback(tx),
-			});
-			const response = await work(bound);
-			if (response.status >= 400)
-				throw new BillingError(
-					"Billing change was rejected",
-					"BILLING_CHANGE_REJECTED",
-					response.status,
-					{ details: { response } },
+		return await runTransaction(
+			this.database,
+			async (tx) => {
+				await tx.execute(administrationSql`SET TRANSACTION ISOLATION LEVEL SERIALIZABLE`);
+				await tx.execute(
+					administrationSql`INSERT INTO billing_administration_receipts(project_id,operation_key,request_hash) VALUES(${projectId},${key},${hash}) ON CONFLICT DO NOTHING`,
 				);
-			await tx.execute(
-				administrationSql`UPDATE billing_administration_receipts SET response=${JSON.stringify(response)}::text::jsonb WHERE project_id=${projectId} AND operation_key=${key}`,
-			);
-			return response;
-		});
+				const [row] = await tx.execute<{
+					request_hash: string;
+					response: { status: number; body: unknown } | null;
+				}>(
+					administrationSql`SELECT request_hash,response FROM billing_administration_receipts WHERE project_id=${projectId} AND operation_key=${key} FOR UPDATE`,
+				);
+				if (!row || row.request_hash !== hash)
+					throw new BillingError("Operation input changed", "IDEMPOTENCY_CONFLICT", 409);
+				if (row.response) return row.response;
+				const bound = new BillingRepository(joinTransaction(tx));
+				const response = await work(bound);
+				if (response.status >= 400)
+					throw new BillingError(
+						"Billing change was rejected",
+						"BILLING_CHANGE_REJECTED",
+						response.status,
+						{ details: { response } },
+					);
+				await tx.execute(
+					administrationSql`UPDATE billing_administration_receipts SET response=${JSON.stringify(response)}::text::jsonb WHERE project_id=${projectId} AND operation_key=${key}`,
+				);
+				return response;
+			},
+			{ sqlstates: serializableTransactionRetrySqlStates },
+		);
 	}
 
 	async renewAutoTopupJobLease(
@@ -936,6 +943,22 @@ export class BillingRepository {
 		);
 	}
 
+	async checkpointUsageInvoice(
+		projectInstanceId: string,
+		jobKind: UsageInvoiceJob["jobKind"],
+		jobId: string,
+		externalInvoiceId: string,
+		workerId: string,
+	): Promise<void> {
+		await this.recurringPricing.checkpointUsageInvoice(
+			projectInstanceId,
+			jobKind,
+			jobId,
+			externalInvoiceId,
+			workerId,
+		);
+	}
+
 	async markUsageInvoiceSucceeded(
 		projectInstanceId: string,
 		jobKind: UsageInvoiceJob["jobKind"],
@@ -1055,6 +1078,10 @@ export class BillingRepository {
 		input: RecordStripeSkippedEventInput,
 	): Promise<StripeRecordingResult> {
 		return await this.stripe.recordStripeSkippedEvent(project, input);
+	}
+
+	async readStripeClock(): Promise<Date> {
+		return await this.stripe.readStripeClock();
 	}
 
 	async recordStoreKitTransactionAndEnqueueProjection(

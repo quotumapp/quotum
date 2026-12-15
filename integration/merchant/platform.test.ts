@@ -564,12 +564,12 @@ describe("merchant platform transactions", () => {
 				});
 			} finally {
 				const response = await pending;
-				if (response)
-					expect([step.path, response.status, (await response.json()).error?.code]).toEqual([
-						step.path,
-						409,
-						"DRAFT_CHANGED",
-					]);
+				expect(response, step.path).toBeDefined();
+				expect([step.path, response?.status, (await response?.json())?.error?.code]).toEqual([
+					step.path,
+					409,
+					"DRAFT_CHANGED",
+				]);
 			}
 		}
 		const draft = await browser.json<OnboardingDraftView>("/api/platform/onboarding");

@@ -40,7 +40,7 @@ export async function resetSecondFactor(
 		const [factor] = await tx<
 			{ verified: boolean | null }[]
 		>`SELECT verified FROM platform_auth_two_factors WHERE user_id=${person.id} FOR UPDATE`;
-		await tx`INSERT INTO platform_auth_two_factors(user_id,secret,backup_codes,verified) VALUES(${person.id},${UNENROLLED_SECRET},'[]',false) ON CONFLICT(user_id) DO UPDATE SET secret=${UNENROLLED_SECRET},backup_codes='[]',verified=false,pending_secret=NULL,last_used_step=NULL,enrolled_at=NULL,backup_codes_remaining=0,failed_verification_count=0,locked_until=NULL`;
+		await tx`INSERT INTO platform_auth_two_factors(user_id,secret,backup_codes,verified) VALUES(${person.id},${UNENROLLED_SECRET},'[]',false) ON CONFLICT(user_id) DO UPDATE SET secret=${UNENROLLED_SECRET},backup_codes='[]',verified=false,pending_secret=NULL,pending_secret_expires_at=NULL,last_used_step=NULL,enrolled_at=NULL,backup_codes_remaining=0,failed_verification_count=0,locked_until=NULL`;
 		const revoked = await tx<
 			{ id: string }[]
 		>`UPDATE platform_merchant_sessions SET revoked_at=now() WHERE principal_id IN (SELECT id FROM platform_principals WHERE auth_user_id=${person.id}) AND revoked_at IS NULL RETURNING id`;

@@ -150,9 +150,9 @@ async function expectAuthenticatedProjectStatus(status: number, errorCode?: stri
 		headers: { authorization: `Bearer ${e2eApiKey}` },
 	});
 	expect(response?.status).toBe(status);
-	if (errorCode !== undefined) {
-		expect(await response?.json()).toMatchObject({ error: { code: errorCode } });
-	}
+	const body = await response?.json();
+	expect(body?.error?.code).toBe(errorCode);
+	expect(body?.error === undefined).toBe(errorCode === undefined);
 }
 
 async function postSignedStripeWebhook(event: Record<string, unknown>): Promise<Response> {

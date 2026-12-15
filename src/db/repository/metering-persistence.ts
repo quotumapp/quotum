@@ -2462,7 +2462,11 @@ export function planConfirmation(
  * consumed (on a live allocation it may exceed the hold). What leaves the hold unconsumed is freed.
  * Quantity freed on a revoked operator grant is revoked as well, onto the allocation's reversed
  * quantity and the grant's revoked quantity, so it never becomes spendable; freed quantity of an
- * expired allocation stays expired. The allocation row is already locked by the caller.
+ * expired allocation stays expired. A hold on a carry allocation that a return to its origin's
+ * version ended was already charged to the resumed origin's reversed quantity when the carry
+ * ended, so its unconsumed released quantity is taken back from that origin while the origin is
+ * live; otherwise releasing the hold would strand the quantity on both rows. The allocation row
+ * (and, for a returned carry, its origin row) is already locked by the caller.
  */
 export function settleHeldQuantitySql(input: {
 	projectId: string;
@@ -2483,7 +2487,8 @@ export function settleHeldQuantitySql(input: {
 				END,
 				updated_at = now()
 			WHERE project_id = ${input.projectId} AND id = ${input.allocationId}::bigint
-			RETURNING id, source_kind, reversed_at, operator_grant_id
+			RETURNING id, source_kind, reversed_at, operator_grant_id,
+				carry_over_origin_allocation_id, rollover_processed_at
 		),
 		revoked AS (
 			UPDATE operator_grants grants
@@ -2498,6 +2503,27 @@ export function settleHeldQuantitySql(input: {
 				AND grants.id = settled.operator_grant_id
 				AND grants.revoked_at IS NOT NULL
 			RETURNING grants.id
+		),
+		returned AS (
+			UPDATE balance_allocations origin
+			SET
+				reversed_quantity = GREATEST(
+					origin.reversed_quantity
+						- (${input.release}::numeric - ${input.consume}::numeric),
+					0
+				),
+				updated_at = now()
+			FROM settled
+			WHERE settled.source_kind = 'carry_over'
+				AND settled.rollover_processed_at IS NOT NULL
+				AND settled.carry_over_origin_allocation_id IS NOT NULL
+				AND ${input.release}::numeric > ${input.consume}::numeric
+				AND origin.project_id = ${input.projectId}
+				AND origin.id = settled.carry_over_origin_allocation_id
+				AND origin.reversed_at IS NULL
+				AND (origin.expires_at IS NULL OR origin.expires_at > now())
+				AND origin.rollover_processed_at IS NULL
+			RETURNING origin.id
 		)
 		SELECT id FROM settled
 	`;
@@ -2626,33 +2652,32 @@ export async function confirmMeterLimitReservation(
 		scale,
 	);
 	const confirmed = decimalToUnits(quantity, scale);
-	const sameWindow =
-		toIso(window.window_start_at) === toIso(reservation.usage_window_start_at) &&
-		toIso(window.window_end_at) === toIso(reservation.usage_window_end_at);
+	// The reservation's usage_window_id names this window row, whose bounds are immutable; the row
+	// is the source of truth for the exposure check, the increment and any late invoice adjustment.
+	// Keeping a fallback that skipped those writes when the stored reservation bounds differed from
+	// the row would silently drop billable usage.
 	// A confirmation up to its hold always settles: that capacity was reserved when the hold was
 	// admitted, even if the scope's aggregate has since gone over the cap. Only a confirmation
 	// beyond the hold is checked against everything else the scope set counts.
-	const otherExposure = sameWindow
-		? await (async () => {
-				const scoped = await meterLimitScope(
-					executor,
-					reservation.project_id,
-					reservation.customer_id,
-					reservationEntityId,
-					{
-						...meterLimit,
-						windowStartAt: new Date(window.window_start_at),
-						windowEndAt: new Date(window.window_end_at),
-					},
-				);
-				return await readScopeSetExposure(executor, scoped.window, scoped.selector, reservation.id);
-			})()
-		: { usage: databaseDecimal(window.usage, "window usage", scale), held: "0" };
+	const scoped = await meterLimitScope(
+		executor,
+		reservation.project_id,
+		reservation.customer_id,
+		reservationEntityId,
+		{
+			...meterLimit,
+			windowStartAt: new Date(window.window_start_at),
+			windowEndAt: new Date(window.window_end_at),
+		},
+	);
+	const otherExposure = await readScopeSetExposure(
+		executor,
+		scoped.window,
+		scoped.selector,
+		reservation.id,
+	);
 	const otherHolds = otherExposure.held;
 	if (confirmed > reserved) {
-		if (!sameWindow) {
-			return await insufficientMeterLimitConfirmation(executor, reservation, meterLimit);
-		}
 		const used = decimalToUnits(otherExposure.usage, scale);
 		const held = decimalToUnits(otherHolds, scale);
 		const limit = decimalToUnits(meterLimit.limit, scale);
@@ -2710,18 +2735,16 @@ export async function confirmMeterLimitReservation(
 			control: controls.denial,
 		};
 	}
-	if (sameWindow) {
-		await executeOne(
-			executor,
-			drizzleSql`
-				UPDATE usage_windows
-				SET usage = usage + ${quantity}::numeric, updated_at = now()
-				WHERE project_id = ${reservation.project_id}
-					AND id = ${String(window.id)}::bigint
-				RETURNING id
-			`,
-		);
-	}
+	await executeOne(
+		executor,
+		drizzleSql`
+			UPDATE usage_windows
+			SET usage = usage + ${quantity}::numeric, updated_at = now()
+			WHERE project_id = ${reservation.project_id}
+				AND id = ${String(window.id)}::bigint
+			RETURNING id
+		`,
+	);
 	const rate = directRate(feature);
 	const event = await insertUsageEvent(executor, {
 		projectId: reservation.project_id,
@@ -2739,9 +2762,9 @@ export async function confirmMeterLimitReservation(
 		metadata: {
 			...context.metadata,
 			usageWindowId: String(window.id),
-			usageWindowStartAt: toIso(reservation.usage_window_start_at),
-			usageWindowEndAt: toIso(reservation.usage_window_end_at),
-			lateAdjustment: !sameWindow,
+			usageWindowStartAt: toIso(window.window_start_at),
+			usageWindowEndAt: toIso(window.window_end_at),
+			lateAdjustment: false,
 		},
 	});
 	await recordUsageControlEntries(executor, {
@@ -2750,16 +2773,14 @@ export async function confirmMeterLimitReservation(
 		usageEventRecordedAt: event.recorded_at,
 		entries: controls.entries,
 	});
-	if (sameWindow) {
-		await recordLateUsageAdjustment(executor, {
-			projectId: reservation.project_id,
-			window,
-			usageEventId: event.id,
-			usageEventRecordedAtExact: event.recorded_at_exact,
-			quantity,
-			now: await readAccountingClock(executor),
-		});
-	}
+	await recordLateUsageAdjustment(executor, {
+		projectId: reservation.project_id,
+		window,
+		usageEventId: event.id,
+		usageEventRecordedAtExact: event.recorded_at_exact,
+		quantity,
+		now: await readAccountingClock(executor),
+	});
 	await executeOne(
 		executor,
 		drizzleSql`
@@ -2922,10 +2943,26 @@ export async function releaseReservationHolds(
 		drizzleSql`
 			SELECT allocation.id
 			FROM balance_allocations allocation
-			JOIN reservation_allocations held
-				ON held.project_id = allocation.project_id AND held.allocation_id = allocation.id
 			WHERE allocation.project_id = ${reservation.project_id}
-				AND held.reservation_id = ${reservation.id}
+				AND (
+					EXISTS (
+						SELECT 1 FROM reservation_allocations held
+						WHERE held.project_id = allocation.project_id
+							AND held.allocation_id = allocation.id
+							AND held.reservation_id = ${reservation.id}
+					)
+					OR EXISTS (
+						SELECT 1 FROM balance_allocations carry
+						JOIN reservation_allocations held
+							ON held.project_id = carry.project_id
+							AND held.allocation_id = carry.id
+						WHERE carry.project_id = allocation.project_id
+							AND carry.carry_over_origin_allocation_id = allocation.id
+							AND carry.source_kind = 'carry_over'
+							AND carry.rollover_processed_at IS NOT NULL
+							AND held.reservation_id = ${reservation.id}
+					)
+				)
 			ORDER BY ${allocationSpendOrderSql(drizzleSql`allocation`)}
 			FOR UPDATE OF allocation
 		`,

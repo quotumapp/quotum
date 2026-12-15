@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, setSystemTime } from "bun:test";
 import { Elysia } from "elysia";
 import { createApp } from "../../src/app";
 import { createConnectionEventApp } from "../../src/composition/connection-events";
@@ -713,6 +713,8 @@ describe("rate limit envelope helpers", () => {
  * address; neither may reject another project or another client.
  */
 describe("limiter isolation", () => {
+	afterEach(() => setSystemTime());
+
 	/** Enough distinct keys to fill the default 10,000-key table and drain any shared remainder. */
 	const FLOOD = 10_130;
 	const LIMIT = 3;
@@ -917,10 +919,10 @@ describe("limiter isolation", () => {
 		return app.handle(request);
 	}
 
-	/** Waits out the last two seconds of a fixed window so a burst cannot straddle a reset. */
-	async function awayFromWindowEdge(windowMs: number): Promise<void> {
-		const remaining = windowMs - (Date.now() % windowMs);
-		if (remaining < 2_000) await Bun.sleep(remaining + 10);
+	/** Pins the clock halfway through the current fixed window so a burst cannot straddle a reset. */
+	function awayFromWindowEdge(windowMs: number): void {
+		const windowStart = Math.floor(Date.now() / windowMs) * windowMs;
+		setSystemTime(new Date(windowStart + Math.floor(windowMs / 2)));
 	}
 
 	/** What the other client, and another project behind the flooding address, get back. */
@@ -938,7 +940,7 @@ describe("limiter isolation", () => {
 				const baseline = await bystanders(testCase.createApp(), testCase);
 				expect(baseline.otherPeer).not.toBe(429);
 				expect(baseline.otherProject).not.toBe(429);
-				await awayFromWindowEdge(testCase.windowMs);
+				awayFromWindowEdge(testCase.windowMs);
 
 				const app = testCase.createApp();
 				const statuses: number[] = [];
@@ -954,7 +956,7 @@ describe("limiter isolation", () => {
 
 			it("never rejects another client once its bucket table is full", async () => {
 				const baseline = await bystanders(testCase.createApp(), testCase);
-				await awayFromWindowEdge(testCase.windowMs);
+				awayFromWindowEdge(testCase.windowMs);
 
 				const app = testCase.createApp();
 				for (let index = 0; index < FLOOD; index += 1) {
@@ -1019,7 +1021,7 @@ describe("limiter isolation", () => {
 
 		for (const ingress of ingresses) {
 			it(`keys the ${ingress.name} on the forwarded client only when trusted`, async () => {
-				await awayFromWindowEdge(INGRESS_WINDOW_MS);
+				awayFromWindowEdge(INGRESS_WINDOW_MS);
 				const lastStatus = async (trustProxyHeaders: boolean) => {
 					const app = ingress.create(trustProxyHeaders);
 					// Every request arrives from the ingress controller's socket.

@@ -575,7 +575,8 @@ an error. With no key configured, nothing is matched and the creation paths run 
 Defaults in parentheses.
 
 - `BILLING_AUTH_MODE=api_key|gateway` (`api_key`). Use `gateway` only when a trusted gateway
-  enforces access to non-webhook `/v1/*` routes and sends `x-billing-project-key`; it also requires
+  enforces access to non-webhook `/v1/*` routes and sends `x-billing-project-key` and
+  `x-billing-credential-access` (`full` or `read_only`); it also requires
   `BILLING_TRUST_GATEWAY_PROJECT_HEADER=true`.
 - `BILLING_PROJECTION_ALLOWED_NETWORKS` (unset). Headless only: comma-separated private networks or
   addresses, such as `10.20.0.0/16,fd00::/8`, that projection receivers may resolve to besides
@@ -825,12 +826,13 @@ authentication and rely on provider signature or token verification.
 
 In `gateway` mode, billing-level key checks are disabled for non-webhook `/v1/*` routes only when
 `BILLING_TRUST_GATEWAY_PROJECT_HEADER=true`; the gateway must enforce access and send
-`x-billing-project-key`. No credential is read in this mode, so the gateway states the access it
-granted: `x-billing-credential-access: read_only` restricts the request to the
-[read-only operations](api.md#read-only-credentials) exactly like a read-only key, while `full` or
-no header means full access. Any other value is `400 INVALID_REQUEST`, never read as full. Like the
-project header, it is trusted only from the gateway, which must strip any copy a client sends. In
-`api_key` mode the header is ignored and the stored credential decides.
+`x-billing-project-key`. No credential is read in this mode, so the gateway must also state the
+access it granted with `x-billing-credential-access: full` or `read_only`. The header is required:
+`read_only` restricts the request to the [read-only operations](api.md#read-only-credentials)
+exactly like a read-only key, `full` grants full access, and a missing or any other value is
+`400 INVALID_REQUEST`, never read as full. Like the project header, it is trusted only from the
+gateway, which must strip any copy a client sends. In `api_key` mode the header is ignored and the
+stored credential decides.
 
 ## Test entrypoints
 

@@ -25,6 +25,7 @@ import {
 	integrationProjectCredential,
 	integrationProjectReadOnlyCredential,
 } from "./helpers/platform-fixture";
+import { runSubscriptionReconciliationWorkerOnce } from "./helpers/worker-fixture";
 
 const localDescribe = describeLocalPostgres(describe, describe.skip);
 let project: ReturnType<typeof integrationProjectContext>;
@@ -843,6 +844,70 @@ localDescribe("Paddle fixed subscription persistence", () => {
 				await retireCatalog(reason, true);
 			}
 		});
+
+	// capability: subscription.reconcile
+	it("claims and reconciles a due Paddle subscription through the worker", async () => {
+		const h = harness();
+		await h.create();
+		await h.deliver(h.rawEvent("subscription.activated"));
+		expect(await activeAccess(h.billingAccountId)).toBe(true);
+		const [current] = await context.sql<{ id: string }[]>`
+			SELECT id FROM subscriptions
+			WHERE project_id=${project.projectInstanceId} AND provider='paddle'
+				AND external_subscription_id=${h.current.id}
+		`;
+		if (current === undefined) throw new Error("Missing Paddle subscription");
+		h.current = {
+			...h.current,
+			status: "canceled",
+			canceled_at: new Date().toISOString(),
+			updated_at: new Date().toISOString(),
+			current_billing_period: null,
+		};
+		await context.sql`
+			UPDATE subscriptions SET provider_reconciliation_next_attempt_at = now() + INTERVAL '1 day'
+			WHERE id <> ${current.id}
+		`;
+		await context.sql`
+			UPDATE subscriptions
+			SET provider_reconciled_at = now() - INTERVAL '12 hours',
+				provider_reconciliation_next_attempt_at = now() - INTERVAL '1 hour',
+				provider_reconciliation_locked_at = NULL,
+				provider_reconciliation_locked_by = NULL
+			WHERE id = ${current.id}
+		`;
+
+		const result = await runSubscriptionReconciliationWorkerOnce({
+			env: context.env,
+			repository: context.repository,
+			providers: { apple: null, google: null, stripe: null, paddle: h.service },
+		});
+
+		expect(result).toMatchObject({
+			outcome: "succeeded",
+			providerClaimed: 1,
+			providerProcessed: 1,
+			providerSkipped: 0,
+			providerFailed: 0,
+		});
+		expect(await activeAccess(h.billingAccountId)).toBe(false);
+		const [row] = await context.sql<
+			{
+				provider_reconciliation_locked_by: string | null;
+				provider_reconciliation_error: string | null;
+				provider_reconciliation_attempts: number;
+			}[]
+		>`
+			SELECT provider_reconciliation_locked_by, provider_reconciliation_error,
+				provider_reconciliation_attempts
+			FROM subscriptions WHERE id = ${current.id}
+		`;
+		expect(row).toEqual({
+			provider_reconciliation_locked_by: null,
+			provider_reconciliation_error: null,
+			provider_reconciliation_attempts: 0,
+		});
+	});
 
 	it("extends a paid period through reconciliation after the mapping was retired", async () => {
 		const h = harness();

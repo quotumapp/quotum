@@ -235,6 +235,39 @@ localDescribe("Usage invoice period materialization", () => {
 		).toBe(0);
 	});
 
+	it("keeps a confirmation in its window and period when stored reservation bounds differ", async () => {
+		const windowEnd = await closePeriodSoon();
+		const original = await consumeRegion("us");
+		await consumeRegion("us", "again");
+		const reservation = await reserveRegion("us", 300);
+		// A drifted or legacy reservation copy must not make the window row stop being the source
+		// of truth for the increment and the late invoice adjustment.
+		await context.sql`
+			UPDATE reservations
+			SET usage_window_start_at = usage_window_start_at - interval '1 second',
+				usage_window_end_at = usage_window_end_at + interval '1 second'
+			WHERE id = ${reservation}::uuid
+		`;
+		await sleepPast(windowEnd);
+		await correctTen(original);
+		expect(await periodRows()).toEqual([
+			{ usage_quantity: "200.000000000", amount_minor: "88", status: "pending" },
+		]);
+
+		const confirmation = await context.repository.confirmUsageReservation(project, {
+			billingAccountId: account,
+			reservationId: reservation,
+			quantity: "50",
+			idempotencyKey: `${account}:confirm-drifted-bounds`,
+		});
+		expect(confirmation).toMatchObject({ allowed: true, status: "confirmed" });
+		expect(await windowUsage()).toEqual(["250.000000000"]);
+		expect(await adjustmentRows()).toEqual([
+			{ quantity: "-10.000000000", amount_minor: "-5", status: "pending" },
+			{ quantity: "50.000000000", amount_minor: "25", status: "pending" },
+		]);
+	});
+
 	it("bills a confirmation delayed across expiry after its reservation clock was read", async () => {
 		const windowEnd = await closePeriodSoon();
 		const original = await consumeRegion("us");
