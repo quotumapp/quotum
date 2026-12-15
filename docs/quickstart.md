@@ -158,8 +158,9 @@ the first catalog published and adds one plan of each kind, written in the
 - `credits_1000`, a top-up whose credits expire one calendar year after purchase.
 
 Each base plan declares its own `exports` limit, because an account whose plans declare no limit for
-a metered feature that some plan limits gets none of it. `api_calls` stays priced by its rate card in
-AI credits; a meter limit on it would stop calls drawing on the wallet. Publish it as revision 2:
+a metered feature that some plan limits gets none of it. Each `api_calls` unit costs one AI credit
+under its rate card. Catalog validation rejects a meter limit on that same feature.
+Publish the updated catalog as revision 2.
 
 ```sh
 CATALOG="$(cat examples/quickstart/catalog-plans.json)"
