@@ -10,6 +10,8 @@ CREATE TABLE platform_organizations (
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	member_limit integer NOT NULL DEFAULT 3 CHECK(member_limit > 0),
+	session_idle_timeout_minutes integer NOT NULL DEFAULT 1440
+		CHECK (session_idle_timeout_minutes IN (15, 30, 60, 240, 480, 720, 1440, 4320, 10080)),
 	project_limit integer NOT NULL DEFAULT 5 CHECK(project_limit > 0),
 	production_limit integer NOT NULL DEFAULT 1 CHECK(production_limit >= 0),
 	status text NOT NULL DEFAULT 'active' CHECK(status IN ('active','suspended','removed')),

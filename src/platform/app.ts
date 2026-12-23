@@ -22,6 +22,7 @@ import type { McpChanges } from "./mcp/changes";
 import { registerMcpRoutes } from "./mcp/routes";
 import { MerchantOnboarding } from "./onboarding";
 import * as responses from "./platform-responses";
+import { IdleTimeoutMinutesSchema } from "./schemas";
 import { registerSecondFactorRoutes } from "./second-factor-routes";
 import {
 	assertCsrf,
@@ -53,6 +54,10 @@ export const resetPasswordBodySchema = z.object({
 });
 const inviteRole = z.enum(["Admin", "Developer", "Operator", "Viewer"]);
 const organization = z.object({ organizationSlug: slug });
+const sessionTimeout = z.strictObject({
+	organizationSlug: slug,
+	idleTimeoutMinutes: IdleTimeoutMinutesSchema,
+});
 const scopeSchema = z.strictObject({
 	kind: z.literal("merchant"),
 	organizationSlug: slug,
@@ -297,8 +302,8 @@ export function createMerchantApp({
 
 	app.get(
 		"/api/platform/session",
-		async ({ request }) => {
-			const identity = await current(request);
+		async ({ request, query }) => {
+			const identity = await store.authenticate(request, query.activity !== "passive");
 			const csrf = cookieValue(request.headers, CSRF_COOKIE) ?? "";
 			const parsed = scopeSchema.safeParse({
 				kind: "merchant",
@@ -316,9 +321,14 @@ export function createMerchantApp({
 				},
 			};
 		},
-		route("getApiPlatformSession", "/api/platform/session", {
-			200: responses.getApiPlatformSessionResponse200Schema,
-		}),
+		route(
+			"getApiPlatformSession",
+			"/api/platform/session",
+			{
+				200: responses.getApiPlatformSessionResponse200Schema,
+			},
+			{ query: z.object({ activity: z.literal("passive").optional() }) },
+		),
 	);
 
 	app.post(
@@ -536,6 +546,27 @@ export function createMerchantApp({
 				"/api/platform/organizations",
 				{ 200: responses.createOrganizationResponse200Schema },
 				{ body: createOrganizationBodySchema },
+			),
+		},
+	);
+
+	app.post(
+		"/api/platform/organizations/session-timeout",
+		async ({ body, request }) => ({
+			success: true as const,
+			data: await team.setSessionTimeout(
+				await current(request),
+				idempotencyKey(request),
+				sessionTimeout.parse(body),
+			),
+		}),
+		{
+			parse: [MERCHANT_JSON_PARSE],
+			...route(
+				"setOrganizationSessionTimeout",
+				"/api/platform/organizations/session-timeout",
+				{ 200: responses.setOrganizationSessionTimeoutResponse200Schema },
+				{ body: sessionTimeout },
 			),
 		},
 	);
@@ -957,13 +988,14 @@ export function createMerchantApp({
 		"/api/platform/step-up/:id/complete",
 		async ({ params, body, request, set }) => {
 			const input = postApiPlatformStepUpByIdCompleteBodySchema.parse(body);
-			const result = await stepUp.complete(
-				await current(request),
-				z.uuid().parse(params.id),
-				input.code,
+			const identity = await current(request);
+			const result = await stepUp.complete(identity, z.uuid().parse(params.id), input.code);
+			const remaining = Math.max(
+				0,
+				Math.ceil((identity.absoluteExpiresAt.getTime() - store.now().getTime()) / 1000),
 			);
-			appendSetCookie(set, sessionCookie(result.token));
-			appendSetCookie(set, csrfCookie(result.csrf));
+			appendSetCookie(set, sessionCookie(result.token, remaining));
+			appendSetCookie(set, csrfCookie(result.csrf, remaining));
 			return {
 				success: true as const,
 				data: { grant: result.grant, expiresAt: result.expiresAt },

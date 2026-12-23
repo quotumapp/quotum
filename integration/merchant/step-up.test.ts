@@ -32,6 +32,29 @@ function challengeFor(browser: MerchantBrowser) {
 }
 
 describe("step-up confirmed with a code from the authenticator", () => {
+	it("rotates both cookies only for the remaining session lifetime", async () => {
+		const browser = await signedInOwner();
+		const deadline = new Date(f.store.now().getTime() + 3_600_000);
+		await f.sql`UPDATE platform_merchant_sessions SET absolute_expires_at=${deadline}`;
+		const challenge = await challengeFor(browser);
+		await browser.resetReplay(email);
+		const response = await browser.request(`/api/platform/step-up/${challenge.id}/complete`, {
+			code: await totpCode(f.authenticators.get(email) ?? ""),
+		});
+		expect(response.status).toBe(200);
+		const lifetimes = response.headers
+			.getSetCookie()
+			.map((cookie) => Number(/Max-Age=(\d+)/.exec(cookie)?.[1]));
+		expect(lifetimes).toHaveLength(2);
+		for (const seconds of lifetimes) {
+			expect(seconds).toBeGreaterThan(0);
+			expect(seconds).toBeLessThanOrEqual(3600);
+		}
+		expect((await browser.json("/api/platform/session")).absoluteExpiresAt).toBe(
+			deadline.toISOString(),
+		);
+	});
+
 	it("completes inline, with no sign-in, and names the factor that confirms it", async () => {
 		const browser = await signedInOwner();
 		const challenge = await challengeFor(browser);

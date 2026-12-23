@@ -56,6 +56,7 @@ const identity = {
 	subject: "subject",
 	createdAt: now,
 	lastSeenAt: now,
+	idleTimeoutMinutes: 1440,
 	absoluteExpiresAt: new Date(now.getTime() + 60_000),
 } as never;
 

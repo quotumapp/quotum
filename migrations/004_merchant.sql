@@ -109,6 +109,7 @@ CREATE TABLE platform_auth_rate_limits (
 CREATE TABLE platform_principals (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	auth_user_id uuid NOT NULL UNIQUE REFERENCES platform_auth_users(id) ON DELETE RESTRICT,
+	session_idle_expired_through timestamptz NOT NULL DEFAULT '-infinity',
 	status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','removed')),
 	created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -154,6 +155,60 @@ CREATE TABLE platform_memberships (
 );
 
 CREATE INDEX platform_memberships_principal_idx ON platform_memberships(principal_id);
+
+-- A browser sign-in belongs to the person. The fallback applies only without active memberships.
+CREATE VIEW platform_session_policies AS
+SELECT p.id AS principal_id, p.auth_user_id, p.status, p.session_idle_expired_through,
+	COALESCE((
+		SELECT min(o.session_idle_timeout_minutes)
+		FROM platform_memberships m JOIN platform_organizations o ON o.id = m.organization_id
+		WHERE m.principal_id = p.id AND m.status = 'active' AND o.status = 'active'
+	), 1440) AS idle_timeout_minutes
+FROM platform_principals p;
+
+-- Remember which last-seen times had already expired under the outgoing policy, even
+-- if the browser made no request while expired. Never lock the members' session rows
+-- here: merchant writes already hold their own session before locking the organization.
+CREATE FUNCTION platform_preserve_session_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+	changed_at timestamptz := COALESCE(
+		NULLIF(current_setting('quotum.policy_changed_at', true), '')::timestamptz,
+		statement_timestamp()
+	);
+	affected uuid[];
+BEGIN
+	IF TG_TABLE_NAME = 'platform_organizations' THEN
+		SELECT array_agg(principal_id) INTO affected FROM platform_memberships
+		WHERE organization_id = OLD.id AND status = 'active';
+	ELSIF TG_OP = 'DELETE' THEN
+		affected := ARRAY[OLD.principal_id];
+	ELSE
+		affected := ARRAY[NEW.principal_id];
+	END IF;
+	-- Lock overlapping sets in the same order, then read the previous effective limits.
+	PERFORM id FROM platform_principals WHERE id = ANY(affected) ORDER BY id FOR NO KEY UPDATE;
+	UPDATE platform_principals p SET session_idle_expired_through = greatest(
+		p.session_idle_expired_through, changed_at - policy.idle_timeout_minutes * interval '1 minute'
+	)
+	FROM platform_session_policies policy
+	WHERE policy.principal_id = p.id AND p.id = ANY(affected);
+	IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+	RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER platform_organization_session_expiry
+BEFORE UPDATE OF session_idle_timeout_minutes, status ON platform_organizations
+FOR EACH ROW WHEN (OLD.status <> NEW.status OR OLD.session_idle_timeout_minutes < NEW.session_idle_timeout_minutes)
+EXECUTE FUNCTION platform_preserve_session_expiry();
+-- Joining a first organization can replace the default with a longer timeout.
+CREATE TRIGGER platform_membership_session_join
+BEFORE INSERT OR DELETE ON platform_memberships
+FOR EACH ROW EXECUTE FUNCTION platform_preserve_session_expiry();
+CREATE TRIGGER platform_membership_session_status
+BEFORE UPDATE OF status ON platform_memberships
+FOR EACH ROW WHEN (OLD.status <> NEW.status)
+EXECUTE FUNCTION platform_preserve_session_expiry();
 
 CREATE TABLE platform_invitations (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

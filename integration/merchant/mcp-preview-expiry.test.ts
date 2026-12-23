@@ -138,7 +138,7 @@ describe("MCP domain preview lifetime", () => {
 			const later = Date.now() + 31 * 60_000;
 			const clock = spyOn(Date, "now").mockReturnValue(later);
 			try {
-				// The review lifetime is independent of the merchant's thirty-minute idle session.
+				// The review lifetime is independent of the merchant's idle timeout.
 				await f.sql`UPDATE platform_merchant_sessions SET last_seen_at=${f.store.now()} WHERE id=${identity.sessionId}`;
 				expect((await f.mcpChanges.get(grant.id, saved.id)).status).toBe("pending");
 				const applied = await f.mcpChanges.decide(identity, saved.id, true, null);

@@ -272,6 +272,7 @@ describe("merchant billing proxy paths", () => {
 					subject: "user-1",
 					createdAt: new Date(),
 					lastSeenAt: new Date(),
+					idleTimeoutMinutes: 1440,
 					absoluteExpiresAt: new Date(Date.now() + 3_600_000),
 				};
 			}

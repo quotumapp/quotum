@@ -3,14 +3,13 @@ import type { MerchantSql } from "./database";
 import { type MerchantSecondFactor, notEnrolled } from "./second-factor";
 import {
 	digest,
-	IDLE_MS,
 	MerchantError,
 	randomToken,
 	requireCapability,
 	STEP_UP_MS,
 	safeReturnTo,
 } from "./security";
-import type { MerchantIdentity, MerchantStore } from "./store";
+import { lockValidSession, type MerchantIdentity, type MerchantStore } from "./store";
 
 export function canonicalJson(value: unknown): string {
 	const out: string[] = [];
@@ -243,9 +242,7 @@ export class MerchantStepUp {
 			throw error;
 		}
 		return this.store.sql.begin(async (tx) => {
-			const sessions =
-				await tx`SELECT id FROM platform_merchant_sessions WHERE id=${identity.sessionId} AND revoked_at IS NULL AND absolute_expires_at>${this.store.now()} AND last_seen_at>${new Date(this.store.now().getTime() - IDLE_MS)} FOR UPDATE`;
-			if (!sessions.length)
+			if (!(await lockValidSession(tx, identity, this.store.now())))
 				throw new MerchantError("SESSION_EXPIRED", "Your session expired. Sign in again.", 401);
 			await tx`SELECT id FROM platform_step_up_grants WHERE id=${id} FOR UPDATE`;
 			const locked = await this.record(tx, identity, id);

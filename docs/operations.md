@@ -129,6 +129,37 @@ issues only the declared credential kinds an instance has never held, whether th
 or already exists, so it does not rotate. To add an environment or a project later, extend the
 manifest, review `--check`, and run `--apply` with a new `--credentials-out` path.
 
+### Merchant session timeout
+
+In **Organization → Overview → Session timeout**, an Owner or Admin can choose 15 or
+30 minutes, 1, 4, 8, 12 or 24 hours, or 3 or 7 days. The default is **24 hours of inactivity**.
+One sign-in covers all organizations, so the shortest limit among active memberships in active
+organizations applies everywhere. A person with no active membership gets the default. Every
+session ends seven days after sign-in, even with continuous activity.
+
+The server checks the current limit on every protected request. Activity in any organization
+counts, with the last activity time saved at most once per minute. The idle deadline can therefore
+arrive up to a minute early. Shortening a limit can sign someone out on their next request.
+Lengthening it extends only live sessions, measured from the last saved activity.
+
+`GET /api/platform/team?organization=<slug>` returns the organization's `idleTimeoutMinutes`.
+`GET /api/platform/session` returns the effective value and both deadlines. Use
+`?activity=passive` on a session check to leave the last activity time unchanged. To change
+the organization value, send `POST /api/platform/organizations/session-timeout` with the usual
+merchant CSRF and idempotency headers. For example, the request and its successful response
+for an eight-hour limit are
+
+```json
+{"organizationSlug":"acme","idleTimeoutMinutes":480}
+```
+
+```json
+{"success":true,"data":{"organizationSlug":"acme","idleTimeoutMinutes":480}}
+```
+
+Each change records `organization.session_timeout_updated` with the previous and new values.
+Step-up grants, one-time codes, project credentials and remote MCP tokens retain their own lifetimes.
+
 ### Add an organization
 
 A person who already belongs to an organization adds another with `POST /api/platform/organizations`,

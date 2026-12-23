@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
-import { ABSOLUTE_MS, IDLE_MS, SESSION_COOKIE } from "../../src/platform/security";
+import { ABSOLUTE_MS, DEFAULT_IDLE_MS, SESSION_COOKIE } from "../../src/platform/security";
 import {
 	authenticatorSecret,
 	MerchantBrowser,
@@ -270,12 +270,12 @@ describe("real Better Auth merchant authentication", () => {
 	it("expires sessions on both idle and absolute limits", async () => {
 		const browser = new MerchantBrowser(f);
 		await browser.signup();
-		f.advance(IDLE_MS - 60_000);
+		f.advance(DEFAULT_IDLE_MS - 60_000);
 		expect((await browser.request("/api/platform/onboarding")).status).toBe(200);
 		f.advance(120_000);
 		// Protected API activity extends idle expiry, not the absolute deadline.
 		expect((await browser.request("/api/platform/session")).status).toBe(200);
-		f.advance(IDLE_MS + 1);
+		f.advance(DEFAULT_IDLE_MS + 1);
 		expect((await browser.request("/api/platform/session")).status).toBe(401);
 		await f.sql`UPDATE platform_merchant_sessions SET last_seen_at=${new Date(Date.now() + ABSOLUTE_MS)}`;
 		f.advance(ABSOLUTE_MS);
