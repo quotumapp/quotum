@@ -32,6 +32,18 @@ async function secondSession() {
 	return second;
 }
 
+async function waitForBlockedChange(blocker: number) {
+	const deadline = Date.now() + 5_000;
+	while (Date.now() < deadline) {
+		const rows = await f.sql`SELECT 1 FROM pg_stat_activity
+			WHERE datname=current_database() AND wait_event_type='Lock'
+				AND ${blocker}=ANY(pg_blocking_pids(pid))`;
+		if (rows.length) return;
+		await Bun.sleep(20);
+	}
+	throw new Error("The timeout change did not reach the held lock");
+}
+
 describe("merchant session policy", () => {
 	it("defaults to one idle day without a membership, revalidates passively and caps at seven days", async () => {
 		const browser = new MerchantBrowser(f);
@@ -138,6 +150,61 @@ describe("merchant session policy", () => {
 		for (const browser of [expired, silent])
 			expect((await browser.request(session)).status).toBe(401);
 		expect((await owner.request(session)).status).toBe(200);
+	});
+
+	for (const lock of ["principal", "audit"] as const) {
+		it(`preserves idle expiry when a timeout increase waits for the ${lock} lock`, async () => {
+			const owner = await organization();
+			await setTimeoutFor(owner, 30);
+			const rejected = await secondSession();
+			const silent = await secondSession();
+			f.advance(29 * minute);
+			let change!: Promise<unknown>;
+			await f.sql.begin(async (tx) => {
+				if (lock === "principal") await tx`SELECT id FROM platform_principals FOR NO KEY UPDATE`;
+				else await tx`LOCK TABLE platform_audit_events IN SHARE MODE`;
+				const [blocker] = await tx<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+				if (!blocker) throw new Error("Missing blocking connection");
+				change = setTimeoutFor(owner, 60);
+				await waitForBlockedChange(blocker.pid);
+				f.advance(minute);
+				expect((await rejected.request(passive)).status).toBe(401);
+			});
+			await change;
+			expect((await rejected.request(session)).status).toBe(401);
+			expect((await silent.request(session)).status).toBe(401);
+			expect((await owner.json(session)).idleTimeoutMinutes).toBe(60);
+		});
+	}
+
+	it("keeps an idle rejection final even if the longer limit becomes visible just afterwards", async () => {
+		const owner = await organization();
+		await setTimeoutFor(owner, 30);
+		const idle = await secondSession();
+		f.advance(29 * minute);
+		await owner.json(session);
+		await f.sql.begin(async (tx) => {
+			await tx`UPDATE platform_organizations SET session_idle_timeout_minutes=60 WHERE slug='acme'`;
+			// Hold the commit open after PostgreSQL has calculated the outgoing cutoff.
+			await tx`SET CONSTRAINTS platform_finalize_session_expiry IMMEDIATE`;
+			f.advance(minute);
+			expect((await idle.request(passive)).status).toBe(401);
+		});
+		expect((await idle.request(session)).status).toBe(401);
+		expect((await owner.json(session)).idleTimeoutMinutes).toBe(60);
+	});
+
+	it("retains the strictest outgoing cutoff across multiple operator changes at commit", async () => {
+		const owner = await organization();
+		await setTimeoutFor(owner, 30);
+		await f.sql.begin(async (tx) => {
+			await tx`UPDATE platform_organizations SET session_idle_timeout_minutes=60`;
+			await tx`UPDATE platform_organizations SET session_idle_timeout_minutes=1440`;
+			await tx`UPDATE platform_merchant_sessions SET last_seen_at=clock_timestamp()-interval '31 minutes'`;
+		});
+		const [principal] = await f.sql`SELECT session_idle_pending_minutes FROM platform_principals`;
+		expect(principal?.session_idle_pending_minutes).toBeNull();
+		expect((await owner.request(session)).status).toBe(401);
 	});
 
 	it("extends live sessions from their last activity and enforces the cutoff on locked writes", async () => {

@@ -30,10 +30,9 @@ interface InviteRow {
 /** Invitations the inbox lists at once, newest first; each costs a few reads to judge. */
 const INBOX_LIMIT = 10;
 
-// Use the session clock for the expiry cutoff in this transaction. Direct operator and
-// database changes use the database clock.
-async function setPolicyChangeTime(tx: MerchantSql, now: Date) {
-	await tx`SELECT set_config('quotum.policy_changed_at', ${now.toISOString()}, true)`;
+// Synchronize after the writes. The deferred expiry check must keep ticking until commit.
+async function syncPolicyClock(tx: MerchantSql, now: Date) {
+	await tx`SELECT set_config('quotum.policy_clock_offset', (${now}::timestamptz - clock_timestamp())::text, true)`;
 }
 interface MembershipAccess {
 	role: MerchantRole;
@@ -191,7 +190,6 @@ export class MerchantTeam {
 			);
 		// The removed membership, if any, comes back with the invited role; its revision bump
 		// keeps invitations it issued before the removal retired.
-		await setPolicyChangeTime(tx, this.store.now());
 		await tx`INSERT INTO platform_memberships(organization_id,principal_id,role) VALUES(${row.organization_id},${identity.principalId},${row.role}) ON CONFLICT(organization_id,principal_id) DO UPDATE SET role=EXCLUDED.role,status='active',revision=platform_memberships.revision+1 WHERE platform_memberships.status='removed'`;
 		await tx`UPDATE platform_invitations SET status='used',accepted_by=${identity.principalId},accepted_at=${this.store.now()} WHERE id=${row.id}`;
 		await this.store.audit(
@@ -202,6 +200,7 @@ export class MerchantTeam {
 			row.id,
 			{ role: row.role },
 		);
+		await syncPolicyClock(tx, this.store.now());
 		return { organizationSlug: row.slug };
 	}
 	/**
@@ -309,7 +308,6 @@ export class MerchantTeam {
 				const previous = member.session_idle_timeout_minutes;
 				if (previous === input.idleTimeoutMinutes) return input;
 				const now = this.store.now();
-				await setPolicyChangeTime(tx, now);
 				await tx`UPDATE platform_organizations SET session_idle_timeout_minutes=${input.idleTimeoutMinutes},
 				updated_at=${now} WHERE id=${member.organization_id}`;
 				await this.store.audit(
@@ -320,6 +318,7 @@ export class MerchantTeam {
 					member.organization_id,
 					{ previousIdleTimeoutMinutes: previous, idleTimeoutMinutes: input.idleTimeoutMinutes },
 				);
+				await syncPolicyClock(tx, this.store.now());
 				return input;
 			},
 		);
@@ -532,7 +531,6 @@ export class MerchantTeam {
 						409,
 					);
 			}
-			if (target.status !== nextStatus) await setPolicyChangeTime(tx, this.store.now());
 			// The revision stamps invitations this member issued, so any change retires them.
 			await tx`UPDATE platform_memberships SET role=${nextRole},status=${nextStatus},revision=revision+1 WHERE id=${id}`;
 			// Sessions belong to the person, not to one organization, and every request re-reads the
@@ -551,6 +549,7 @@ export class MerchantTeam {
 				id,
 				{ role: nextRole, status: nextStatus },
 			);
+			if (target.status !== nextStatus) await syncPolicyClock(tx, this.store.now());
 			return { status: "updated" };
 		});
 	}

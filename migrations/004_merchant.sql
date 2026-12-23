@@ -110,6 +110,8 @@ CREATE TABLE platform_principals (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	auth_user_id uuid NOT NULL UNIQUE REFERENCES platform_auth_users(id) ON DELETE RESTRICT,
 	session_idle_expired_through timestamptz NOT NULL DEFAULT '-infinity',
+	-- The outgoing limit is staged only until the deferred trigger finishes the transaction.
+	session_idle_pending_minutes integer,
 	status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended','removed')),
 	created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -166,15 +168,10 @@ SELECT p.id AS principal_id, p.auth_user_id, p.status, p.session_idle_expired_th
 	), 1440) AS idle_timeout_minutes
 FROM platform_principals p;
 
--- Remember which last-seen times had already expired under the outgoing policy, even
--- if the browser made no request while expired. Never lock the members' session rows
--- here: merchant writes already hold their own session before locking the organization.
+-- Capture the outgoing policy before the membership or organization changes. Never lock
+-- session rows here: merchant writes hold their own session before locking the organization.
 CREATE FUNCTION platform_preserve_session_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-	changed_at timestamptz := COALESCE(
-		NULLIF(current_setting('quotum.policy_changed_at', true), '')::timestamptz,
-		statement_timestamp()
-	);
 	affected uuid[];
 BEGIN
 	IF TG_TABLE_NAME = 'platform_organizations' THEN
@@ -187,15 +184,37 @@ BEGIN
 	END IF;
 	-- Lock overlapping sets in the same order, then read the previous effective limits.
 	PERFORM id FROM platform_principals WHERE id = ANY(affected) ORDER BY id FOR NO KEY UPDATE;
-	UPDATE platform_principals p SET session_idle_expired_through = greatest(
-		p.session_idle_expired_through, changed_at - policy.idle_timeout_minutes * interval '1 minute'
-	)
+	UPDATE platform_principals p SET session_idle_pending_minutes = policy.idle_timeout_minutes
 	FROM platform_session_policies policy
 	WHERE policy.principal_id = p.id AND p.id = ANY(affected);
 	IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
 	RETURN NEW;
 END;
 $$;
+
+-- A write can wait on a principal or a later audit/idempotency write. Sample the live
+-- clock at commit, including for changes made directly by operators. Each queued event
+-- retains its own old limit if the same person is affected several times.
+CREATE FUNCTION platform_finalize_session_expiry() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+	clock_offset interval := COALESCE(
+		NULLIF(current_setting('quotum.policy_clock_offset', true), '')::interval, interval '0'
+	);
+BEGIN
+	UPDATE platform_principals SET
+		session_idle_pending_minutes = NULL,
+		session_idle_expired_through = greatest(session_idle_expired_through,
+			clock_timestamp() + clock_offset - NEW.session_idle_pending_minutes * interval '1 minute')
+	WHERE id = NEW.id;
+	RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER platform_finalize_session_expiry
+AFTER UPDATE OF session_idle_pending_minutes ON platform_principals
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW WHEN (NEW.session_idle_pending_minutes IS NOT NULL)
+EXECUTE FUNCTION platform_finalize_session_expiry();
 
 CREATE TRIGGER platform_organization_session_expiry
 BEFORE UPDATE OF session_idle_timeout_minutes, status ON platform_organizations

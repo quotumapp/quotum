@@ -84,6 +84,19 @@ describe("session activity writes", () => {
 			});
 		});
 	}
+	it("does not revoke a session refreshed by an earlier request during an idle rejection", async () => {
+		const { request } = await session();
+		const beforeExpiry = new Date(start.getTime() + DEFAULT_IDLE_MS - 1);
+		const earlier = new MerchantStore(f.sql, testConfig, () => beforeExpiry);
+		f.advance(DEFAULT_IDLE_MS);
+		const sql = observingSql(async (query) => {
+			if (query.startsWith("SELECT s.*")) await earlier.authenticate(request);
+		});
+		const late = new MerchantStore(sql, testConfig, f.store.now);
+		await expect(late.authenticate(request)).rejects.toMatchObject({ code: "SESSION_EXPIRED" });
+		expect((await f.store.authenticate(request)).lastSeenAt).toEqual(beforeExpiry);
+	});
+
 	for (const change of ["revoked", "rotated", "disabled"] as const) {
 		it(`rejects ${change} state committed between the read and conditional update`, async () => {
 			const { request } = await session();

@@ -225,14 +225,22 @@ export class MerchantStore {
 	}
 	private async readValidSession(hash: string, now: Date): Promise<MerchantSessionRow | undefined> {
 		const [row] = await this.sql<
-			MerchantSessionRow[]
-		>`SELECT s.*,p.auth_user_id,p.idle_timeout_minutes,u.name,u.email
+			(MerchantSessionRow & { idle_expired: boolean })[]
+		>`SELECT s.*,p.auth_user_id,p.idle_timeout_minutes,u.name,u.email,
+				s.last_seen_at+p.idle_timeout_minutes*interval '1 minute'<=${now} AS idle_expired
 			FROM platform_merchant_sessions s
 			JOIN platform_session_policies p ON p.principal_id=s.principal_id
 			JOIN platform_auth_users u ON p.auth_user_id=u.id
 			WHERE s.token_hash=${hash} AND p.status='active' AND s.revoked_at IS NULL AND s.absolute_expires_at>${now}
-				AND s.last_seen_at>p.session_idle_expired_through
-				AND s.last_seen_at+p.idle_timeout_minutes*interval '1 minute'>${now}`;
+				AND s.last_seen_at>p.session_idle_expired_through`;
+		if (row?.idle_expired) {
+			// A policy increase can commit just after this read. Preserve the observed expiry
+			// unless a concurrent request has already rotated or refreshed the session.
+			await this.sql`UPDATE platform_merchant_sessions SET revoked_at=${now}
+				WHERE id=${row.id} AND token_hash=${hash} AND revoked_at IS NULL
+					AND last_seen_at<=${new Date(now.getTime() - row.idle_timeout_minutes * 60_000)}`;
+			return undefined;
+		}
 		return row;
 	}
 	private async touchSession(hash: string, now: Date): Promise<MerchantSessionRow | undefined> {

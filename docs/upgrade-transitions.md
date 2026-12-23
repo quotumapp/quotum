@@ -17,22 +17,36 @@ arrive as incremental migrations and this procedure is no longer part of an upgr
 ## Organization session timeouts
 
 `migrations/001_platform.sql` adds `platform_organizations.session_idle_timeout_minutes`.
-`migrations/004_merchant.sql` adds `platform_principals.session_idle_expired_through`, the policy
-view and triggers that prevent a longer timeout from reopening an expired session. These baseline
-changes require a backup and restore for populated databases. Disposable databases can be recreated.
+`migrations/004_merchant.sql` adds the principal's idle cutoff and pending timeout, the policy
+view and triggers. The pending timeout holds the previous limit until the transaction commits.
+Populated databases require a backup and restore. Disposable databases can be recreated.
 
-Follow steps 1, 2 and 4 of [stored job provider identity](#stored-job-provider-identity) when
-upgrading from the 30-minute policy. Restored organizations default to 1440 minutes. Before
-starting the new API, preserve the old idle cutoff by running this once on the restored database.
+Follow steps 1, 2, 4 and 6 of [stored job provider identity](#stored-job-provider-identity)
+when upgrading from the 30-minute policy. Keep public traffic blocked through the readiness
+check. Restored organizations default to 1440 minutes. Keep the stored absolute deadlines.
+A live session still ends within its original 12 hours. New sign-ins get the seven-day maximum.
+
+Immediately before reopening traffic, run and commit the following statement on the restored
+database. It preserves the 30-minute cutoff through the returned activation deadline. A session
+that would expire in the next minute may need to sign in again.
 
 ```sql
-UPDATE platform_principals
-SET session_idle_expired_through = greatest(session_idle_expired_through, now() - interval '30 minutes');
+WITH cutover AS (
+  SELECT statement_timestamp() + interval '1 minute' AS activate_by
+), preserved AS (
+  UPDATE platform_principals
+  SET session_idle_expired_through = greatest(
+    session_idle_expired_through, cutover.activate_by - interval '30 minutes'
+  )
+  FROM cutover
+  RETURNING id
+)
+SELECT activate_by, (SELECT count(*) FROM preserved) AS principals FROM cutover;
 ```
 
-Keep the stored absolute deadlines. A live session still ends within its original 12 hours.
-New sign-ins get the seven-day maximum. Finish step 6, verify the migration status and readiness,
-and deploy the matching console after the API. Check the [session limits](operations.md#merchant-session-timeout)
+Reopen traffic by `activate_by`. If the deadline passes, keep traffic blocked and rerun the
+statement with enough time for the update and the traffic switch. A longer allowance signs out
+more idle sessions. Deploy the matching console after the API. Check the [session limits](operations.md#merchant-session-timeout)
 on an existing organization and a fresh sign-in. Rollback requires the old backup and matching
 binary and keys. Reconcile any writes since the backup before restoring traffic.
 
