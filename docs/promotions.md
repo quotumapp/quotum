@@ -128,8 +128,14 @@ generate its codes.
 - `startsAt` and `expiresAt` accept timestamps. Omit them to start immediately without expiry.
   An expiry must be in the future and after the start.
 - `firstPurchaseOnly` and `hostedCheckoutEnabled` default to false. Hosted entry requires
-  a web discount and uses the existing Stripe synchronization process. Allow time for each
-  provider code to sync. The single global redemption limit still applies.
+  a web discount. Allow time for each code to sync to Stripe.
+
+For a single place to enforce the one-use limit, leave hosted entry off and submit
+`promotionCode` through your backend. Quotum counts reservations toward the limit. If
+you also allow entry in Stripe Checkout, Stripe can accept a discount before Quotum
+learns about it. A late payment can also arrive after its reservation was released.
+Quotum records completed payments even if they take a code past its limit and reports
+`limitViolation: "global"` on the redemption.
 
 A successful request returns HTTP 200. Its `data` contains `batchId`, `promotionKey`, the
 quantity and settings, `createdAt` and `createdBy`. The response contains no redeemable values.
