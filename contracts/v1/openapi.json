@@ -30039,14 +30039,22 @@
                   "anyOf": [
                     {
                       "properties": {
-                        "redirect_uri": {
-                          "description": "The URI to redirect to, either with an authorization code or an error",
-                          "format": "uri",
+                        "redirect": {
+                          "description": "Always true. Indicates the caller should redirect to `url`.",
+                          "enum": [
+                            true
+                          ],
+                          "type": "boolean"
+                        },
+                        "url": {
+                          "description": "The absolute or relative URI to redirect to next.",
+                          "format": "uri-reference",
                           "type": "string"
                         }
                       },
                       "required": [
-                        "redirect_uri"
+                        "redirect",
+                        "url"
                       ],
                       "type": "object"
                     },
@@ -30638,14 +30646,22 @@
                   "anyOf": [
                     {
                       "properties": {
-                        "redirect_uri": {
-                          "description": "The URI to redirect to, either with an authorization code or an error",
-                          "format": "uri",
+                        "redirect": {
+                          "description": "Always true. Indicates the caller should redirect to `url`.",
+                          "enum": [
+                            true
+                          ],
+                          "type": "boolean"
+                        },
+                        "url": {
+                          "description": "The absolute or relative URI to redirect to next.",
+                          "format": "uri-reference",
                           "type": "string"
                         }
                       },
                       "required": [
-                        "redirect_uri"
+                        "redirect",
+                        "url"
                       ],
                       "type": "object"
                     },
@@ -30668,7 +30684,7 @@
                 }
               }
             },
-            "description": "Consent processed successfully",
+            "description": "Authorization flow continued successfully",
             "headers": {
               "X-Request-Id": {
                 "description": "Request identifier, also repeated in the error body as error.requestId.",
