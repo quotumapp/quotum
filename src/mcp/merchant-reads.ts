@@ -173,9 +173,9 @@ function queryRecord(values: Record<string, QueryValue>): Record<string, string>
 }
 
 function defineMerchantRead<
-	const Shape extends z.ZodRawShape,
-	const Tool extends string,
-	const Operation extends string,
+	Shape extends z.ZodRawShape,
+	Tool extends string,
+	Operation extends string,
 >(input: {
 	tool: Tool;
 	operation: Operation;
