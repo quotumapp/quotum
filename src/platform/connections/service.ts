@@ -3,9 +3,19 @@ import type { PlatformProjectInstanceRecord } from "../application/ports";
 import type { MerchantCapability, MerchantScope } from "../contracts";
 import type { MerchantSql } from "../database";
 import { MerchantError, requireCapability } from "../security";
-import { consumeStepUpGrant } from "../step-up";
+import {
+	type ConnectionConfirmation,
+	consumeStepUpGrant,
+	isMcpChangeApprovalBinding,
+	mcpChangeApprovalTarget,
+} from "../step-up";
 import type { MerchantIdentity, MerchantStore } from "../store";
-import { type ConnectionGate, ConnectionLifecycle } from "./lifecycle";
+import {
+	type ConnectionGate,
+	ConnectionLifecycle,
+	type ConnectionReadGate,
+	type CredentialStateExpectation,
+} from "./lifecycle";
 import type { StripeOAuthPort } from "./oauth-port";
 import type { ConnectionInput, ConnectionValidationPort, EnvironmentBillingPort } from "./ports";
 import type { ConnectionKind, ConnectionRepository } from "./repository";
@@ -35,7 +45,7 @@ export class MerchantConnections {
 	private gate(
 		identity: MerchantIdentity,
 		scope: MerchantScope,
-		grant: string | null = null,
+		grant: ConnectionConfirmation = null,
 	): ConnectionGate {
 		return {
 			actor: { kind: "principal", principalId: identity.principalId },
@@ -55,8 +65,17 @@ export class MerchantConnections {
 				),
 		};
 	}
+	/** Gate for reads: resolves only the target instance, so writes are impossible through it. */
+	private readGate(
+		identity: Pick<MerchantIdentity, "principalId">,
+		scope: MerchantScope,
+	): ConnectionReadGate {
+		return {
+			instance: (sql) => this.scope(identity, scope, false, sql),
+		};
+	}
 	async scope(
-		identity: MerchantIdentity,
+		identity: Pick<MerchantIdentity, "principalId">,
 		scope: MerchantScope,
 		write = false,
 		sql = this.store.sql,
@@ -90,7 +109,7 @@ export class MerchantConnections {
 			throw new MerchantError("CONTEXT_UNAVAILABLE", "This environment is unavailable.", 404);
 		return instance;
 	}
-	async preparePromotion(identity: MerchantIdentity, scope: MerchantScope) {
+	async preparePromotion(identity: Pick<MerchantIdentity, "principalId">, scope: MerchantScope) {
 		if (scope.environment !== "production")
 			throw new MerchantError("INVALID_PROMOTION", "Select the production environment.");
 		const member = await this.store.membership(
@@ -107,8 +126,8 @@ export class MerchantConnections {
 			actor: identity.principalId,
 		});
 	}
-	async list(identity: MerchantIdentity, scope: MerchantScope) {
-		return this.lifecycle.list(this.gate(identity, scope));
+	async list(identity: Pick<MerchantIdentity, "principalId">, scope: MerchantScope) {
+		return this.lifecycle.list(this.readGate(identity, scope));
 	}
 	async draft(
 		identity: MerchantIdentity,
@@ -133,7 +152,7 @@ export class MerchantConnections {
 		kind: ConnectionKind,
 		id: string,
 		key: string,
-		grant: string | null,
+		grant: ConnectionConfirmation,
 	) {
 		return this.lifecycle.commit(this.gate(identity, scope, grant), kind, id, key);
 	}
@@ -143,12 +162,12 @@ export class MerchantConnections {
 		kind: ConnectionKind,
 		key: string,
 		revision: number,
-		grant: string | null,
+		grant: ConnectionConfirmation,
 	) {
 		return this.lifecycle.disable(this.gate(identity, scope, grant), kind, key, revision);
 	}
-	async readiness(identity: MerchantIdentity, scope: MerchantScope) {
-		return this.lifecycle.readiness(this.gate(identity, scope), this.billing);
+	async readiness(identity: Pick<MerchantIdentity, "principalId">, scope: MerchantScope) {
+		return this.lifecycle.readiness(this.readGate(identity, scope), this.billing);
 	}
 	/**
 	 * Replaces the instance's live credential of one kind, or issues the first read-only one. The
@@ -158,23 +177,31 @@ export class MerchantConnections {
 		identity: MerchantIdentity,
 		scope: MerchantScope,
 		key: string,
-		grant: string | null,
+		grant: ConnectionConfirmation,
 		access: CredentialAccess = "full",
+		expectation?: CredentialStateExpectation,
 	) {
-		return this.lifecycle.rotateCredential(this.gate(identity, scope, grant), key, access);
+		return this.lifecycle.rotateCredential(
+			this.gate(identity, scope, grant),
+			key,
+			access,
+			undefined,
+			expectation,
+		);
 	}
 	/** Whether the environment holds a live key of each kind, and since when. Never any key material. */
-	async credentialStatus(identity: MerchantIdentity, scope: MerchantScope) {
-		return this.lifecycle.credentialStatus(this.gate(identity, scope));
+	async credentialStatus(identity: Pick<MerchantIdentity, "principalId">, scope: MerchantScope) {
+		return this.lifecycle.credentialStatus(this.readGate(identity, scope));
 	}
 	/** Withdraws the read-only key without minting a replacement. */
 	async revokeCredential(
 		identity: MerchantIdentity,
 		scope: MerchantScope,
 		key: string,
-		grant: string | null,
+		grant: ConnectionConfirmation,
+		expectation?: CredentialStateExpectation,
 	) {
-		return this.lifecycle.revokeCredential(this.gate(identity, scope, grant), key);
+		return this.lifecycle.revokeCredential(this.gate(identity, scope, grant), key, expectation);
 	}
 	private async lock(
 		tx: MerchantSql,
@@ -197,8 +224,23 @@ export class MerchantConnections {
 		scope: MerchantScope,
 		action: string,
 		target: string,
-		grant: string | null,
+		grant: ConnectionConfirmation,
 	) {
+		if (typeof grant === "object" && grant !== null) {
+			if (!isMcpChangeApprovalBinding(grant))
+				throw new MerchantError("ACTION_REJECTED", "Invalid confirmation binding.");
+			if (scope.environment === "production")
+				await consumeStepUpGrant(
+					this.store,
+					tx,
+					identity,
+					scope,
+					action,
+					mcpChangeApprovalTarget(grant),
+					grant.token,
+				);
+			return;
+		}
 		if (scope.environment === "production")
 			await consumeStepUpGrant(this.store, tx, identity, scope, action, target, grant);
 	}

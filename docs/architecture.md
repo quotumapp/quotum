@@ -73,7 +73,8 @@ The policy is deny-by-default:
   authorization, immutable organization grants, proposal review and live access checks. Remote tools
   resolve explicit project/environment targets through the platform instance port; proposals retain
   an immutable instance target. Stdio uses a single-instance API key. Only browser decision
-  routes execute approved billing changes. The tools never import platform or database code.
+  routes, or the explicitly opted-in sandbox direct-execution path for an eligible prepared
+  proposal, execute approved changes. The tools never import platform or database code.
 - `migrations/`: ordered schema authority.
 - `tests/`: unit, integration, and end-to-end coverage mirroring the source layout.
 - `contracts/v1/`: generated OpenAPI contract, error inventory and provider capability declarations.

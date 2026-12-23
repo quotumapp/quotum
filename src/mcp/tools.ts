@@ -2,13 +2,26 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { BillingClient, UsageOperationKind } from "../sdk/index";
 import { billingProviders } from "../shared/provider-capabilities";
-import { type DiagnosticLog, describeError, omitKeys, runTool, type ToolResult } from "./results";
+import type { RecordMcpRead } from "./read-inventory";
+import {
+	boundedToolInputSchema,
+	type DiagnosticLog,
+	describeError,
+	omitKeys,
+	runTool,
+	safeRemoteLog,
+	sanitizeRemoteToolResult,
+	type ToolResult,
+} from "./results";
 
 import { type McpTarget, mcpTargetSchema } from "./target";
 
 export interface McpOrganizationTools {
 	listProjects(): Promise<unknown>;
-	client(target: McpTarget): Promise<BillingClient>;
+	client(
+		target: McpTarget,
+		options?: { includeEmail?: boolean; includeMetadata?: boolean },
+	): Promise<BillingClient>;
 }
 
 export type QuotumToolDependencies = { log: DiagnosticLog } & (
@@ -43,10 +56,25 @@ const page = {
 };
 const dateTime = z.string().min(1).describe("ISO 8601 date-time");
 
+function remoteRedactionOptions(input: unknown): {
+	includeEmail: boolean;
+	includeMetadata: boolean;
+} {
+	if (typeof input !== "object" || input === null)
+		return { includeEmail: false, includeMetadata: false };
+	const record = input as Record<string, unknown>;
+	return {
+		includeEmail: record.includeEmail === true,
+		includeMetadata: record.includeMetadata === true,
+	};
+}
+
 export function registerQuotumTools(
 	server: McpServer,
-	{ client, organization, log }: QuotumToolDependencies,
+	{ client, organization, log: rawLog }: QuotumToolDependencies,
+	recordRead?: RecordMcpRead,
 ) {
+	const log: DiagnosticLog = organization ? safeRemoteLog(rawLog) : rawLog;
 	function register<Shape extends z.ZodRawShape>(
 		name: string,
 		config: {
@@ -57,34 +85,59 @@ export function registerQuotumTools(
 		},
 		handler: (input: z.output<z.ZodObject<Shape>>, client: BillingClient) => Promise<ToolResult>,
 	) {
-		const inputSchema: z.ZodObject = organization
+		const baseSchema: z.ZodObject = organization
 			? config.inputSchema.extend(mcpTargetSchema.shape)
 			: config.inputSchema;
+		const inputSchema = organization ? boundedToolInputSchema(baseSchema) : baseSchema;
+		recordRead?.({
+			name,
+			title: config.title,
+			description: config.description,
+			inputSchema: baseSchema,
+		});
 		server.registerTool(name, { ...config, inputSchema }, async (input) => {
+			let redaction = { includeEmail: false, includeMetadata: false };
+			let result: ToolResult;
 			try {
+				const parsedInput = config.inputSchema.parse(input);
+				if (organization) redaction = remoteRedactionOptions(parsedInput);
 				const scopedClient = organization
-					? await organization.client(mcpTargetSchema.parse(input))
+					? await organization.client(mcpTargetSchema.parse(input), redaction)
 					: client;
-				return await handler(config.inputSchema.parse(input), scopedClient);
+				result = await handler(parsedInput, scopedClient);
 			} catch (error) {
-				return runTool(async () => {
+				result = await runTool(async () => {
 					throw error;
 				}, log);
 			}
+			return organization ? sanitizeRemoteToolResult(result, redaction) : result;
 		});
 	}
-	if (organization)
+	if (organization) {
+		const schema = z.object({});
+		const listProjects = {
+			title: "Organization projects and environments",
+			description:
+				"List this authorized organization's projects, their projectKey and available sandbox and production environments. Call this before choosing a target; newly created projects appear automatically.",
+		};
+		recordRead?.({
+			name: "list_projects",
+			...listProjects,
+			inputSchema: schema,
+		});
 		server.registerTool(
 			"list_projects",
 			{
-				title: "Organization projects and environments",
-				description:
-					"List this authorized organization's projects, their projectKey and available sandbox and production environments. Call this before choosing a target; newly created projects appear automatically.",
-				inputSchema: z.object({}),
+				...listProjects,
+				inputSchema: boundedToolInputSchema(schema),
 				annotations: readOnly,
 			},
-			() => runTool(() => organization.listProjects(), log),
+			async () => {
+				const result = await runTool(() => organization.listProjects(), log);
+				return sanitizeRemoteToolResult(result);
+			},
 		);
+	}
 	register(
 		"get_project_stats",
 		{

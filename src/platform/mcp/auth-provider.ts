@@ -11,12 +11,16 @@ import {
 	authorizationFingerprint,
 	MCP_GRANT_CLAIM,
 	MCP_ORGANIZATION_CLAIM,
-	MCP_SCOPES,
-	MCP_WRITE_SCOPE,
 	McpAuthorizations,
-	scopeList,
 } from "./authorization";
 import { containMcpCodeReplay } from "./code-replay";
+import { currentMcpConsentSelection, EMPTY_MCP_CONSENT_SELECTION } from "./consent-context";
+import {
+	MCP_READ_SCOPE,
+	mcpEnabledScopes,
+	scopeList,
+	validateMcpRequestedScopes,
+} from "./permissions";
 import { isMcpRedirectUri, withMcpRedirectPolicy } from "./redirect-policy";
 import { containMcpRefreshInvalidation } from "./refresh-invalidation";
 
@@ -30,7 +34,7 @@ export function createMcpAuthProvider(store: MerchantStore) {
 	const options: OAuthOptions<Scope[]> = {
 		loginPage: "/sign-in",
 		consentPage: "/oauth/consent",
-		scopes: config?.writesEnabled ? [...MCP_SCOPES, MCP_WRITE_SCOPE] : MCP_SCOPES,
+		scopes: mcpEnabledScopes(store.config),
 		grantTypes: ["authorization_code", "refresh_token"],
 		// `/mcp` rechecks the grant on every request, so this never delays a revocation; it only
 		// sets how often a client rotates its refresh token.
@@ -67,6 +71,7 @@ export function createMcpAuthProvider(store: MerchantStore) {
 								grant.client_id !== client.clientId ||
 								grant.userId !== user?.id ||
 								grant.organization_id !== referenceId ||
+								!scopes.includes(MCP_READ_SCOPE) ||
 								scopes.some((scope) => !grant.scopes.includes(scope))
 							)
 								throw invalid();
@@ -114,6 +119,8 @@ export function createMcpAuthProvider(store: MerchantStore) {
 							error: "invalid_request",
 							error_description: "Use the MCP resource and PKCE S256.",
 						});
+					if (typeof ctx.query?.scope === "string")
+						validateMcpRequestedScopes(scopeList(ctx.query.scope) ?? [], store.config);
 					// The provider re-enters this endpoint after login/consent with server-only
 					// authorizeSettings. Requiring login again there restarts the completed step.
 					if (!("authorizeSettings" in ctx)) ctx.query.prompt = "login consent";
@@ -125,8 +132,14 @@ export function createMcpAuthProvider(store: MerchantStore) {
 						binding.proof(session.session.id, ctx.body.oauth_query, tx),
 					);
 					// Refuse a consent the code would be refused for before the provider records it.
-					if (ctx.path === "/oauth2/consent" && ctx.body.accept === true)
-						await binding.consentScopes(session.session.id, scopeList(ctx.body.scope));
+					if (ctx.path === "/oauth2/consent" && ctx.body.accept === true) {
+						const decision = await binding.consentDecision(
+							session.session.id,
+							scopeList(ctx.body.scope),
+							currentMcpConsentSelection() ?? EMPTY_MCP_CONSENT_SELECTION,
+						);
+						ctx.body.scope = decision.scopes.join(" ");
+					}
 				}
 				if (ctx.path === "/oauth2/token") {
 					if (
@@ -172,6 +185,19 @@ export function createMcpAuthProvider(store: MerchantStore) {
 						// This runs before Better Auth's refresh-response replay grace path.
 						if (typeof ctx.body.client_id !== "string") throw invalid();
 						const grant = await binding.checkRefresh(ctx.body.refresh_token, ctx.body.client_id);
+						// Every refresh stays inside the intersection of the current refresh token's
+						// stored scopes and the validated live grant scopes: old grants, disabled
+						// deployment scopes and earlier attenuations can neither regain writes nor re-widen.
+						const requestedScopes =
+							typeof ctx.body.scope === "string" ? scopeList(ctx.body.scope) : null;
+						if (requestedScopes === null) {
+							if (!grant.scopes.includes(MCP_READ_SCOPE)) throw invalid("quotum.read is required.");
+							ctx.body.scope = grant.scopes.join(" ");
+						} else {
+							if (!requestedScopes.includes(MCP_READ_SCOPE))
+								throw invalid("quotum.read is required.");
+							if (requestedScopes.some((scope) => !grant.scopes.includes(scope))) throw invalid();
+						}
 						containMcpRefreshInvalidation(ctx, grant, () =>
 							binding.revoke(grant.id, grant.principal_id, "refresh_replay"),
 						);
@@ -233,6 +259,7 @@ export function createMcpAuthProvider(store: MerchantStore) {
 								value.sessionId,
 								new URLSearchParams(value.query).toString(),
 								verification.expiresAt,
+								currentMcpConsentSelection() ?? EMPTY_MCP_CONSENT_SELECTION,
 							);
 						} catch (error) {
 							if (error instanceof MerchantError) throw invalid(error.message);

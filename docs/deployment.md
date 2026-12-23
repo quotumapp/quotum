@@ -163,8 +163,10 @@ merchant platform. It is for operators who run Quotum for their own products and
 API, the provider webhooks and every worker, and nothing else.
 
 - `/api/*`, merchant sign-in, onboarding, teams, step-up confirmation and merchant email do not
-  exist; those paths answer like any other unknown path. Remote MCP needs merchant sign-in, so
-  `QUOTUM_MCP_ENABLED=true` is refused at startup. The stdio [MCP server](mcp.md) still works.
+  exist. Those paths answer like any other unknown path. Remote MCP needs merchant sign-in, so
+  `QUOTUM_MCP_ENABLED=true`, `QUOTUM_MCP_WRITES_ENABLED=true` and
+  `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED=true` are refused at startup. The stdio
+  [MCP server](mcp.md) still works.
 - `QUOTUM_AUTH_SECRET`, `MERCHANT_*` and `QUOTUM_EMAIL_*` become optional for the server, which
   ignores them when set, except that the retired names in the next section are still refused. The
   `quotum connections`, `quotum credentials` and `quotum environments` commands still need
@@ -492,44 +494,57 @@ the answer a repeat gets from `/v1`, without the secret; see
 
 Remote MCP is disabled by default. Set `QUOTUM_MCP_ENABLED=true` and
 `QUOTUM_MCP_PUBLIC_ORIGIN=https://api.example.com` to enable browser authorization and `/mcp`.
-Use an exact HTTPS API origin; keep `MERCHANT_ORIGIN` on the merchant UI origin. The origins may
-be different. The API validates Host and any Origin header against configured origins.
+Use an exact HTTPS API origin and keep `MERCHANT_ORIGIN` on the merchant UI origin. The origins may
+differ. The API validates Host and any Origin header against configured origins.
 
 The public API ingress must expose `/mcp`, `/oauth/token`, `/oauth/revoke`, `/oauth/jwks`,
 `/.well-known/oauth-authorization-server`, `/.well-known/oauth-protected-resource` and
 `/.well-known/oauth-protected-resource/mcp` without adding the merchant service token or cookies.
-The UI Worker owns `/oauth/authorize`, sign-in, organization selection and consent; it forwards
+The UI Worker owns `/oauth/authorize`, sign-in, organization selection and consent. It forwards
 only the exact browser `/api/auth/oauth2/authorize`, `/continue`, `/consent` and platform MCP routes
 in its allowlist. Keep arbitrary `/api/auth/*` routes inaccessible through the Worker.
 
-Upgrade order: prepare the matching baseline schema (see the
+| Variable | Purpose |
+| --- | --- |
+| `QUOTUM_MCP_ENABLED` | Enables browser authorization and `/mcp`. Default `false`. Requires `QUOTUM_CONSOLE_ENABLED=true` and `QUOTUM_MCP_PUBLIC_ORIGIN`. |
+| `QUOTUM_MCP_PUBLIC_ORIGIN` | Exact HTTPS API origin for OAuth metadata and `/mcp`, without a path or trailing slash. Tests may use loopback HTTP. |
+| `QUOTUM_MCP_WRITES_ENABLED` | Enables explicit billing change and management permission consent. Default `false`. Requires `QUOTUM_MCP_ENABLED=true`. |
+| `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` | Enables opt-in `quotum.sandbox.execute` consent for additive sandbox catalog publication and create-only sandbox entities. Default `false`. Requires `QUOTUM_MCP_WRITES_ENABLED=true`. |
+
+Remote permissions are role- and scope-capped per organization and granted only by explicit
+consent. Clients need `quotum.read`, and requests for writes and direct sandbox execution need the
+matching optional scopes. See [MCP server](mcp.md#propose-billing-changes) for the complete
+permission, consent and browser contract guide.
+
+Only opt-in authorized execution of additive sandbox catalog publication and create-only sandbox
+entities can proceed unattended. All other changes need same-user browser approval and applicable
+step-up. Read grants cannot execute billing operations or expose provider secrets, authorization
+material or credential values. Only `operations.write` unlocks `get_billing_configuration`.
+Browser secret workflows stay browser-only. Grants without saved permission selections stay
+read-only, including after refresh, and their pending approvals are refused. Reconnect before
+preparing new proposals.
+
+For a first deployment, prepare the matching schema (see the
 [schema policy](operations.md#schema-and-upgrade-policy)), deploy the API with MCP disabled, deploy
-the matching UI/BFF contract and routes, then set the two MCP variables. `004_merchant.sql` adds
-OAuth provider tables, signing keys, immutable grants, public coding-client registrations, and
-proof binding. Existing populated deployments need a reviewed data-preserving transition; a
-checksum mismatch must not be bypassed or handled by resetting production data. Disable the flag
-to stop the remote ingress and browser authorization if rolling the UI back. The stdio server
-retains its existing independent configuration.
+the matching UI/BFF contract and routes, then enable MCP. `004_merchant.sql` adds OAuth provider
+tables, signing keys, immutable grants, public coding-client registrations, proof binding, saved
+permission selections and sandbox execution consent. Browser-approved changes also rely on atomic
+billing receipts in `003_metering_and_pricing.sql`. Existing populated deployments require the
+reviewed data-preserving transition in
+[role-based remote MCP access](upgrade-transitions.md#role-based-remote-mcp-access) using a fresh
+database backup and restore. Do not bypass migration checksums or reset production data.
 
-Browser-approved billing changes additionally require `QUOTUM_MCP_WRITES_ENABLED=true` (default
-false). The baseline changes touch `003_metering_and_pricing.sql` (atomic billing receipts) and
-`004_merchant.sql` (grant scopes and proposals). Follow the same reviewed schema transition, deploy
-API with writes disabled, deploy UI/BFF review and decision routes, then enable writes once the
-console serves the review page (see [MCP server](mcp.md#propose-billing-changes)). Clients
-must reconnect requesting `quotum.billing.write`; existing grants remain read-only. Turn off only
-the writes flag to block proposals/approvals while retaining read access and outcome inspection.
+Use remote MCP only on a matching schema, upgraded merchant API and matching console build. Run
+smoke tests covering browser authorization, explicit consent, reads and change review before
+enabling `QUOTUM_MCP_WRITES_ENABLED`. Enable `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` separately only
+after smoke tests cover direct sandbox execution. Disable the flags to stop remote ingress or
+proposals while rolling the console back. Pending authorization flows from the older
+environment-scoped transition must restart from the client.
 
-The consent page can narrow a write request to read-only, and the authorization context reports
-`canPropose` per organization, so deploy the API before the UI that reads it. Sign-in proofs last five
-minutes. Pending authorization flows from the environment-scoped API must restart from the client
-after the organization cutover below.
-
-See [MCP server](mcp.md#connect-in-a-browser) for identity, scope, lifetimes and revocation behavior.
-
-The organization-scoped MCP cutover removes the grant's instance binding in `004_merchant.sql`.
-Follow [the restore and reconnect procedure](upgrade-transitions.md#organization-scoped-remote-mcp)
-with remote MCP disabled, then deploy the matching console and reconnect clients. Grants are never
-expanded from environment access without new consent. No new environment variables are required.
+The older [organization-scoped remote MCP](upgrade-transitions.md#organization-scoped-remote-mcp)
+cutover remains a separate transition, and grants are never expanded from environment access
+without new consent. See [MCP server](mcp.md#connect-in-a-browser) for identity, scope, lifetimes
+and revocation.
 
 ### Stripe Apps OAuth
 

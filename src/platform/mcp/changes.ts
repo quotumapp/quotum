@@ -3,14 +3,61 @@ import { previewExpiry } from "../../shared/preview-lifetime";
 import type {
 	BillingChangeInput,
 	BillingChangePreview,
+	BillingChangeResult,
 	BillingChangesPort,
 } from "../application/billing-changes";
-import type { MerchantCapability, MerchantScope } from "../contracts";
 import type { MerchantSql } from "../database";
-import { digest, MerchantError, requireCapability } from "../security";
-import { canonicalJson, consumeStepUpGrant, mutationTarget } from "../step-up";
+import { digest, MerchantError } from "../security";
+import {
+	canonicalJson,
+	consumeStepUpGrant,
+	mcpChangeApprovalTarget,
+	mutationTarget,
+} from "../step-up";
 import { lockValidSession, type MerchantIdentity, type MerchantStore } from "../store";
-import { MCP_WRITE_SCOPE, McpAuthorizations, type McpGrant, type McpTarget } from "./authorization";
+import { environmentUsable, type McpTarget } from "./authorization";
+import {
+	type ActionAuthority,
+	type ChangeScopeView,
+	changeScopeView,
+	McpChangeAccess,
+	type ResolvedActionTarget,
+	type ResolvedChange,
+	type ResolvedTarget,
+	type ValidatedGrant,
+} from "./change-access";
+import {
+	type ChangeDisclosure,
+	disclosureMatchesApproval,
+	parseApprovalDisclosure,
+} from "./change-disclosure";
+import type { McpActionPolicy, ResolvedActionDescriptor } from "./change-policy";
+
+export type { ChangeDisclosure, ChangeDisclosureKind } from "./change-disclosure";
+
+import {
+	assertChangeBinding,
+	type ChangeListRow,
+	type ChangeRow,
+	changeResultStatus,
+	changeScope,
+	changeTargetKey,
+	effectiveChangeStatus,
+	listChangeSummaries,
+	lockChangeRow,
+	lockProposal,
+	type McpChangeScope,
+	markChangeNeedsReview,
+	parseChangeScope,
+	readChange,
+	readChangeByRequestKey,
+	readChangeCoordinates,
+	sameChangeScope,
+	updateChangeResult,
+	withoutDisclosure,
+} from "./change-records";
+import type { McpManagement } from "./management";
+import { isDirectExecutionPermission } from "./permissions";
 import {
 	boundedChangeResult,
 	jsonBytes,
@@ -20,56 +67,329 @@ import {
 } from "./proposal-limits";
 import { reserveProposal } from "./proposal-quota";
 
-interface ChangeRow {
-	id: string;
-	organization_id: string;
-	storage_bytes: number | string;
-	authorization_id: string;
-	principal_id: string;
-	project_instance_id: string;
-	request_hash: string;
-	action: string;
-	parameters: string[];
-	body: unknown;
-	reason: string;
-	preview: BillingChangePreview;
-	capability: MerchantCapability;
-	step_up_action: string;
-	sensitive: boolean;
-	scope: MerchantScope;
-	status: string;
-	result: unknown;
-	created_at: Date;
-	expires_at: Date;
+type PreparedAccess = ResolvedActionTarget & { readonly entry: ResolvedActionDescriptor };
+
+const replacementRejected = () =>
+	new MerchantError("ACTION_REJECTED", "Only your pending proposal can be replaced.", 409);
+const proposalChanged = () => new MerchantError("ACTION_MISMATCH", "The proposal changed.", 409);
+const notEligibleDirectly = () =>
+	new MerchantError("ACTION_REJECTED", "This proposal is not eligible for direct execution.", 409);
+
+function isStepUpFailure(error: unknown): boolean {
+	return (
+		error instanceof MerchantError &&
+		(error.code === "STEP_UP_REQUIRED" ||
+			error.code === "STEP_UP_EXPIRED" ||
+			error.code === "STEP_UP_USED")
+	);
 }
+
+function proposalHash(
+	input: {
+		action: string;
+		parameters: string[];
+		body: unknown;
+		requestKey: string;
+		reason: string;
+		replacesChangeId?: string;
+	},
+	target: ResolvedActionTarget,
+): string {
+	const targetIdentity =
+		target.target === "merchant"
+			? {
+					kind: "merchant",
+					organizationSlug: target.scope.organizationSlug,
+					projectKey: target.scope.projectKey,
+					environment: target.scope.environment,
+					projectInstanceId: target.projectInstanceId,
+				}
+			: {
+					kind: "organization",
+					organizationSlug: target.scope.organizationSlug,
+				};
+	return digest(
+		canonicalJson({
+			action: input.action,
+			parameters: input.parameters,
+			body: input.body,
+			requestKey: input.requestKey,
+			reason: input.reason,
+			replacesChangeId: input.replacesChangeId ?? null,
+			target: targetIdentity,
+			projectInstanceId: target.projectInstanceId,
+		}),
+	);
+}
+
+type ChangeMode = "browser" | "direct" | "agent";
+
+interface ChangeView {
+	readonly id: string;
+	readonly action: string;
+	readonly parameters: string[];
+	readonly reason: string;
+	readonly scope: ChangeScopeView;
+	readonly requestHash: string;
+	readonly status: string;
+	readonly before: unknown;
+	readonly after: unknown;
+	readonly body?: unknown;
+	readonly result: unknown;
+	readonly expiresAt: string;
+	readonly createdAt: string;
+	readonly approvalUrl: string;
+	readonly stepUp: { readonly action: string; readonly target: string } | null;
+	readonly directEligible: boolean;
+	readonly disclosure?: ChangeDisclosure;
+}
+
+function withRow(resolved: ResolvedActionTarget, row: ChangeRow): ResolvedChange {
+	return resolved.target === "merchant" ? { ...resolved, row } : { ...resolved, row };
+}
+
 export class McpChanges {
+	private readonly access: McpChangeAccess;
+
 	constructor(
 		readonly store: MerchantStore,
 		readonly port: BillingChangesPort,
-	) {}
-	private requireGrant(grant: Pick<McpGrant, "scopes">, write: boolean) {
-		if (!grant.scopes.includes(MCP_WRITE_SCOPE))
-			throw new MerchantError("FORBIDDEN", "Reconnect with billing write consent.", 403);
-		if (write && !this.store.config.mcp?.writesEnabled)
-			throw new MerchantError("MCP_WRITES_DISABLED", "MCP writes are disabled.", 403);
+		tokenScopes?: readonly string[],
+		readonly management?: McpManagement,
+	) {
+		this.access = new McpChangeAccess(
+			store,
+			port.actions,
+			tokenScopes === undefined ? undefined : [...tokenScopes],
+			management?.actions,
+		);
 	}
-	private async access(authorizationId: string, target: McpTarget, write = true) {
-		const access = await new McpAuthorizations(this.store).target(authorizationId, target);
-		this.requireGrant(access.grant, write);
-		return access;
+
+	private ensureManagement(): McpManagement {
+		if (!this.management)
+			throw new MerchantError("ACTION_REJECTED", "Unsupported change action.", 409);
+		return this.management;
 	}
-	private async rowAccess(row: ChangeRow, write = false) {
-		const access = await this.access(row.authorization_id, row.scope, write);
-		if (
-			access.context.projectInstanceId !== row.project_instance_id ||
-			access.scope.organizationSlug !== row.scope.organizationSlug
-		)
+
+	private safeResult(
+		result: { status: number; body: unknown },
+		changeId: string,
+	): { status: number; body: unknown } {
+		// Destructure explicitly: adapter results may carry a transient top-level disclosure.
+		const { status, body } = result;
+		return boundedChangeResult(withoutDisclosure({ status, body }), changeId);
+	}
+
+	private withAction<T extends ResolvedTarget>(
+		target: T,
+		entry: ResolvedActionDescriptor,
+		policy: McpActionPolicy,
+	): T & { action: ActionAuthority } {
+		return { ...target, action: this.access.authorityFor(entry, policy) };
+	}
+
+	private async initialTarget(
+		authorizationId: string,
+		target: McpTarget | undefined,
+		action: string,
+		body: unknown,
+	): Promise<PreparedAccess> {
+		const grant = await this.access.authorizeGrant(authorizationId);
+		const entry = this.access.requireEntry(action, 400);
+		if (this.access.entryTarget(entry) === "organization") {
+			if (target !== undefined)
+				throw new MerchantError(
+					"ACTION_REJECTED",
+					"This management change requires an organization target.",
+					400,
+				);
+			const resolved = await this.access.organizationTarget(authorizationId, grant);
+			const policy = this.access.policyFor(entry, undefined, body, 400);
+			this.access.requirePolicyAuthority(resolved.grant, resolved.member.role, policy);
+			return { ...this.withAction(resolved, entry, policy), entry };
+		}
+		if (target === undefined)
 			throw new MerchantError(
-				"CONTEXT_UNAVAILABLE",
-				"The proposal environment is unavailable.",
-				403,
+				"INVALID_REQUEST",
+				"An environment target is required for this action.",
+				400,
 			);
-		return access;
+		const resolved = await this.access.environmentTarget(authorizationId, target, grant);
+		const policy = this.access.policyFor(entry, resolved.scope.environment, body, 400);
+		this.access.requirePolicyAuthority(resolved.grant, resolved.member.role, policy);
+		return { ...this.withAction(resolved, entry, policy), entry };
+	}
+
+	private async lockTarget(
+		tx: MerchantSql,
+		authorizationId: string,
+		initial: ResolvedActionTarget,
+		target: McpTarget | undefined,
+		entry: ResolvedActionDescriptor,
+		body: unknown,
+	): Promise<PreparedAccess> {
+		if (initial.target === "organization") {
+			if (target !== undefined)
+				throw new MerchantError(
+					"ACTION_REJECTED",
+					"This management change requires an organization target.",
+					400,
+				);
+			const resolved = await this.access.lockedOrganizationTarget(tx, {
+				authorizationId,
+				principalId: initial.grant.principal_id,
+				organizationSlug: initial.scope.organizationSlug,
+			});
+			const policy = this.access.policyFor(entry, undefined, body, 400);
+			this.access.requirePolicyAuthority(resolved.grant, resolved.member.role, policy);
+			return { ...this.withAction(resolved, entry, policy), entry };
+		}
+		if (target === undefined)
+			throw new MerchantError(
+				"INVALID_REQUEST",
+				"An environment target is required for this action.",
+				400,
+			);
+		const resolved = await this.access.lockedTarget(tx, {
+			authorizationId,
+			principalId: initial.grant.principal_id,
+			organizationSlug: initial.scope.organizationSlug,
+			target,
+			expectedInstanceId: initial.projectInstanceId,
+		});
+		const policy = this.access.policyFor(entry, resolved.scope.environment, body, 400);
+		this.access.requirePolicyAuthority(resolved.grant, resolved.member.role, policy);
+		return { ...this.withAction(resolved, entry, policy), entry };
+	}
+
+	private view(
+		row: ChangeRow,
+		action: ActionAuthority,
+		options: { body?: boolean; directEligible: boolean },
+	): ChangeView {
+		const scope = changeScope(row);
+		const status = effectiveChangeStatus(row, this.store.now());
+		return {
+			id: row.id,
+			action: row.action,
+			parameters: row.parameters,
+			reason: row.reason,
+			scope: changeScopeView(scope),
+			requestHash: row.request_hash,
+			status,
+			before: row.preview.before,
+			after: row.preview.after,
+			...(options.body ? { body: row.body } : {}),
+			result: withoutDisclosure(row.result),
+			expiresAt: row.expires_at.toISOString(),
+			createdAt: row.created_at.toISOString(),
+			approvalUrl: `${this.store.config.origin}/mcp/changes/${row.id}`,
+			stepUp:
+				action.sensitive && action.stepUpAction !== null
+					? {
+							action: action.stepUpAction,
+							target: mutationTarget("POST", `/api/platform/mcp/changes/${row.id}/approve`, {
+								requestHash: row.request_hash,
+							}),
+						}
+					: null,
+			directEligible: options.directEligible,
+		};
+	}
+
+	private viewResolved(
+		resolved: ResolvedChange,
+		options: { body?: boolean; directEligible?: boolean } = {},
+	) {
+		const directEligible =
+			options.directEligible ??
+			this.access.isDirectEligible(
+				resolved.row,
+				resolved.grant,
+				resolved.member,
+				resolved.action.policy,
+				resolved.scope,
+			);
+		return this.view(resolved.row, resolved.action, {
+			...(options.body === undefined ? {} : { body: options.body }),
+			directEligible,
+		});
+	}
+
+	private nextSteps(status: string, sensitive: boolean, directEligible: boolean): string[] {
+		switch (status) {
+			case "pending":
+				return [
+					"Share approvalUrl with the user to review and approve or reject this proposal in Quotum.",
+					...(sensitive ? ["Approval requires step-up authentication."] : []),
+					...(directEligible
+						? ["This proposal is eligible for direct sandbox execution with execute_quotum_change."]
+						: []),
+					"Or withdraw it with cancel_quotum_change.",
+				];
+			case "applying":
+				return ["The change is applying. Read get_quotum_change for its result."];
+			case "needs_review":
+				return [
+					"The outcome needs review. Inspect the affected resource before preparing another change.",
+				];
+			case "completed":
+				return ["The change completed. Read get_quotum_change for the recorded result."];
+			case "stale":
+				return ["The reviewed state changed before apply. Prepare a new proposal if still needed."];
+			case "failed":
+				return [
+					"The change failed. Read get_quotum_change for details, then prepare a new proposal if needed.",
+				];
+			case "rejected":
+			case "cancelled":
+			case "expired":
+				return ["This proposal was not applied. Prepare a new proposal if still needed."];
+			default:
+				return [];
+		}
+	}
+
+	/** List entries stay bounded; full previews and results are only returned by `get`. */
+	private summary(
+		row: ChangeListRow,
+		scope: McpChangeScope,
+		action: ActionAuthority,
+		directEligible: boolean,
+	) {
+		const status = effectiveChangeStatus(row, this.store.now());
+		const stepUpAction = action.stepUpAction;
+		return {
+			id: row.id,
+			action: row.action,
+			parameters: row.parameters,
+			reason: row.reason,
+			scope: changeScopeView(scope),
+			requestHash: row.request_hash,
+			status,
+			expiresAt: row.expires_at.toISOString(),
+			createdAt: row.created_at.toISOString(),
+			...(status === "pending"
+				? { approvalUrl: `${this.store.config.origin}/mcp/changes/${row.id}` }
+				: {}),
+			stepUp:
+				status === "pending" && action.sensitive && stepUpAction !== null
+					? {
+							action: stepUpAction,
+							target: mutationTarget("POST", `/api/platform/mcp/changes/${row.id}/approve`, {
+								requestHash: row.request_hash,
+							}),
+						}
+					: null,
+			directEligible,
+			nextSteps: this.nextSteps(status, action.sensitive, directEligible),
+		};
+	}
+
+	private async row(id: string, tx: MerchantSql = this.store.sql) {
+		const row = await readChange(tx, id);
+		if (!row) throw new MerchantError("NOT_FOUND", "Change not found.", 404);
+		return row;
 	}
 
 	async inspect(
@@ -77,139 +397,238 @@ export class McpChanges {
 		target: McpTarget,
 		input: { resource: string; parameters: string[]; query: Record<string, string> },
 	) {
-		const access = await this.access(authorizationId, target, false);
-		requireCapability(access.member.role, "billing.read");
+		const grant = await this.access.authorizeGrant(authorizationId);
+		const access = await this.access.environmentTarget(authorizationId, target, grant);
+		this.access.requirePermission(grant, access.member.role, "operations.write");
 		return this.port.inspect(access.context, input);
 	}
-	async capabilities(authorizationId: string, target: McpTarget) {
-		const access = await this.access(authorizationId, target, false);
-		return this.port.actions.map((action) => {
-			const capability =
-				action.action === "catalog.publish" && access.scope.environment === "production"
-					? "catalog.publish.production"
-					: action.capability;
-			let available = this.store.config.mcp?.writesEnabled === true;
+
+	async capabilities(authorizationId: string, target?: McpTarget) {
+		const grant = await this.access.authorizeGrant(authorizationId);
+		const resolved =
+			target === undefined
+				? undefined
+				: await this.access.environmentTarget(authorizationId, target, grant);
+		this.access.requireRegistryConsent(grant, this.management !== undefined);
+		const actions: {
+			action: string;
+			capability: string;
+			permission: McpActionPolicy["permission"];
+			scope: McpActionPolicy["permissionScope"];
+			target: McpActionPolicy["target"];
+			stepUpAction: string | null;
+			alwaysSensitive: boolean;
+			nativeStepUp: boolean;
+			available: boolean;
+			approvalRequired: true;
+		}[] = [];
+		for (const entry of this.access.entries()) {
+			const targetKind = this.access.entryTarget(entry);
+			if (targetKind === "environment" && resolved === undefined) continue;
+			let policy: McpActionPolicy;
 			try {
-				requireCapability(access.member.role, capability);
+				policy = this.access.policyFor(
+					entry,
+					targetKind === "environment" ? resolved?.scope.environment : undefined,
+					undefined,
+					400,
+				);
 			} catch {
-				available = false;
+				continue;
 			}
-			return {
-				...action,
-				capability,
-				available,
+			actions.push({
+				action: policy.action,
+				capability: policy.capability,
+				permission: policy.permission,
+				scope: policy.permissionScope,
+				target: policy.target,
+				stepUpAction: policy.stepUpAction,
+				alwaysSensitive: policy.alwaysSensitive,
+				nativeStepUp: policy.nativeStepUp,
+				available: this.access.allowsPolicy(grant, grant.member.role, policy),
 				approvalRequired: true,
-			};
-		});
+			});
+		}
+		return actions;
 	}
-	/**
-	 * Row locks in the one order every writer of these rows uses: session, organization, membership,
-	 * authorization, then the change. Member administration locks organization and membership and,
-	 * through its revoke trigger, the authorization; credential resets lock sessions before grants.
-	 * Any other order deadlocks with those paths or with a concurrent proposal, replacement,
-	 * cancellation or approval on the same grant. These are blind locks: the checks that follow keep
-	 * their error precedence.
-	 */
-	private async lockProposal(
+
+	private async replayExisting(row: ChangeRow, hash: string, target?: ResolvedActionTarget) {
+		if (row.request_hash !== hash)
+			throw new MerchantError(
+				"IDEMPOTENCY_CONFLICT",
+				"Use a new request key when a proposal changes.",
+				409,
+			);
+		const scope = parseChangeScope(row.scope);
+		if (!scope || (target !== undefined && !sameChangeScope(scope, target.scope)))
+			throw new MerchantError(
+				"IDEMPOTENCY_CONFLICT",
+				"Use a new request key when a proposal changes.",
+				409,
+			);
+		const resolved = await this.access.row(row);
+		return this.viewResolved(resolved);
+	}
+
+	private async precheckReplacement(
+		changeId: string,
+		authorizationId: string,
+		access: ResolvedActionTarget,
+	): Promise<void> {
+		const old = await readChange(this.store.sql, changeId);
+		if (
+			!old ||
+			old.authorization_id !== authorizationId ||
+			old.principal_id !== access.grant.principal_id ||
+			old.project_instance_id !== access.projectInstanceId ||
+			old.status !== "pending" ||
+			old.expires_at <= this.store.now()
+		)
+			throw replacementRejected();
+		const scope = parseChangeScope(old.scope);
+		if (!scope || !sameChangeScope(scope, access.scope)) throw replacementRejected();
+		await this.access.row(old);
+	}
+
+	private async lockReplacement(
 		tx: MerchantSql,
 		input: {
-			sessionId?: string;
+			changeId: string;
+			authorizationId: string;
 			principalId: string;
 			organizationSlug: string;
-			authorizationId: string;
-			changeId?: string;
+			projectInstanceId: string | null;
+			scope: McpChangeScope;
+			grant: ValidatedGrant;
 		},
-	) {
-		if (input.sessionId !== undefined)
-			await tx`SELECT id FROM platform_merchant_sessions WHERE id=${input.sessionId} FOR UPDATE`;
-		await tx`SELECT id FROM platform_organizations WHERE slug=${input.organizationSlug} FOR UPDATE`;
-		await tx`SELECT m.id FROM platform_memberships m JOIN platform_organizations o ON o.id=m.organization_id WHERE m.principal_id=${input.principalId} AND o.slug=${input.organizationSlug} FOR UPDATE OF m`;
-		await tx`SELECT id FROM platform_mcp_authorizations WHERE id=${input.authorizationId} FOR UPDATE`;
-		if (input.changeId !== undefined)
-			await tx`SELECT id FROM platform_mcp_changes WHERE id=${input.changeId} FOR UPDATE`;
+	): Promise<ResolvedChange> {
+		const row = await lockChangeRow(tx, input.changeId);
+		if (
+			!row ||
+			row.authorization_id !== input.authorizationId ||
+			row.principal_id !== input.principalId ||
+			row.project_instance_id !== input.projectInstanceId ||
+			row.status !== "pending" ||
+			row.expires_at <= this.store.now()
+		)
+			throw replacementRejected();
+		const scope = parseChangeScope(row.scope);
+		if (!scope || !sameChangeScope(scope, input.scope)) throw replacementRejected();
+		return await this.access.lockedRow(
+			tx,
+			{
+				authorizationId: input.authorizationId,
+				changeId: input.changeId,
+				principalId: input.principalId,
+				organizationSlug: input.organizationSlug,
+			},
+			{ row, grant: input.grant },
+		);
 	}
+
 	async prepare(
 		authorizationId: string,
-		target: McpTarget,
+		target: McpTarget | undefined,
 		input: BillingChangeInput & { requestKey: string; reason: string; replacesChangeId?: string },
 	) {
+		const requested = {
+			action: input.action,
+			parameters: input.parameters,
+			body: input.body,
+			requestKey: input.requestKey,
+			reason: input.reason,
+			...(input.replacesChangeId === undefined ? {} : { replacesChangeId: input.replacesChangeId }),
+		};
 		// Text Postgres cannot store would fail the insert below as a 503, so the proposal is
-		// refused up front whatever caller built it.
-		if (hasUnstorableText(input))
+		// refused up front whatever caller built it. Extra caller fields are never read or stored.
+		if (hasUnstorableText(requested))
 			throw new MerchantError(
 				"INVALID_REQUEST",
 				"Proposal text cannot contain NUL or unpaired surrogate characters.",
 			);
-		const access = await this.access(authorizationId, target);
-		const action = this.port.actions.find((a) => a.action === input.action);
-		if (!action) throw new MerchantError("ACTION_REJECTED", "Unsupported billing change.");
-		const capability =
-			action.action === "catalog.publish" && access.scope.environment === "production"
-				? "catalog.publish.production"
-				: action.capability;
-		requireCapability(access.member.role, capability);
-		const hash = digest(
-			canonicalJson({
-				...input,
-				projectInstanceId: access.context.projectInstanceId,
-				replacesChangeId: input.replacesChangeId ?? null,
-			}),
+		const initial = await this.initialTarget(
+			authorizationId,
+			target,
+			requested.action,
+			requested.body,
 		);
-		const [existing] = await this.store.sql<
-			ChangeRow[]
-		>`SELECT * FROM platform_mcp_changes WHERE authorization_id=${authorizationId} AND request_key=${input.requestKey}`;
-		if (existing) {
-			if (existing.request_hash !== hash)
-				throw new MerchantError(
-					"IDEMPOTENCY_CONFLICT",
-					"Use a new request key when a proposal changes.",
-					409,
-				);
-			return this.view(existing);
-		}
+		const hash = proposalHash(requested, initial);
+		const existing = await readChangeByRequestKey(
+			this.store.sql,
+			authorizationId,
+			requested.requestKey,
+		);
+		if (existing) return this.replayExisting(existing, hash, initial);
+		if (requested.replacesChangeId)
+			await this.precheckReplacement(requested.replacesChangeId, authorizationId, initial);
 		const ttlSeconds = proposalTtlSeconds(this.store.config.mcp?.proposalTtlSeconds);
 		const limits = proposalLimits(this.store.config.mcp?.proposalLimits);
-		const admission = await this.store.sql.begin(async (tx) => {
-			await this.lockProposal(tx, {
-				principalId: access.grant.principal_id,
-				organizationSlug: access.scope.organizationSlug,
+		type Admission = { resolved: ResolvedChange } | { ticket: string };
+		const admission = await this.store.sql.begin<Admission>(async (tx) => {
+			await lockProposal(tx, {
+				principalId: initial.grant.principal_id,
+				organizationSlug: initial.scope.organizationSlug,
 				authorizationId,
 			});
-			const [grant] =
-				await tx`SELECT id FROM platform_mcp_authorizations WHERE id=${authorizationId} AND revoked_at IS NULL AND expires_at>clock_timestamp()`;
-			if (!grant) throw new MerchantError("MCP_AUTHORIZATION_REVOKED", "Reconnect Quotum.", 401);
-			const member = await this.store.membership(
+			const locked = await this.lockTarget(
 				tx,
-				access.grant.principal_id,
-				access.scope.organizationSlug,
-				true,
+				authorizationId,
+				initial,
+				target,
+				initial.entry,
+				requested.body,
 			);
-			requireCapability(member.role, capability);
-			const [replayed] = await tx<
-				ChangeRow[]
-			>`SELECT * FROM platform_mcp_changes WHERE authorization_id=${authorizationId} AND request_key=${input.requestKey}`;
+			const replayed = await readChangeByRequestKey(tx, authorizationId, requested.requestKey);
 			if (replayed) {
 				if (replayed.request_hash !== hash)
 					throw new MerchantError("IDEMPOTENCY_CONFLICT", "Use a new request key.", 409);
-				return { row: replayed, ticket: null };
+				const resolved = await this.access.lockedRow(
+					tx,
+					{
+						authorizationId,
+						changeId: replayed.id,
+						principalId: locked.grant.principal_id,
+						organizationSlug: locked.scope.organizationSlug,
+					},
+					{ row: replayed, grant: locked.grant },
+				);
+				return { resolved };
 			}
 			return {
-				row: null,
 				ticket: await reserveProposal(tx, {
-					organizationId: access.grant.organization_id,
+					organizationId: locked.grant.organization_id,
 					authorizationId,
-					requestKey: input.requestKey,
+					requestKey: requested.requestKey,
 					hash,
 					limits,
 				}),
 			};
 		});
-		if (admission.row) return this.view(admission.row);
+		if ("resolved" in admission) return this.viewResolved(admission.resolved);
 		const ticket = admission.ticket;
 		try {
-			const preview = await this.port.prepare(access.context, input, { ttlSeconds });
+			const preview = await this.preparePreview(initial, requested, ttlSeconds);
 			if (
-				jsonBytes({ input, preview, scope: access.scope }) + MCP_RESULT_BYTES >
+				!preview ||
+				typeof preview !== "object" ||
+				!preview.input ||
+				typeof preview.input !== "object" ||
+				preview.input === null ||
+				preview.input.action !== requested.action
+			)
+				throw new MerchantError(
+					"ACTION_REJECTED",
+					"The preview does not match the requested change.",
+					400,
+				);
+			assertChangeBinding({
+				action: requested.action,
+				parameters: preview.input.parameters,
+				body: preview.input.body,
+				preview,
+			});
+			if (
+				jsonBytes({ input: requested, preview, scope: initial.scope }) + MCP_RESULT_BYTES >
 				limits.maxProposalBytes
 			)
 				throw new MerchantError(
@@ -217,49 +636,66 @@ export class McpChanges {
 					"The complete proposal snapshot exceeds its size limit.",
 					413,
 				);
-			const expiry = new Date(
-				Math.min(
-					previewExpiry(ttlSeconds, this.store.now().getTime()).getTime(),
-					preview.expiresAt ? new Date(preview.expiresAt).getTime() : Infinity,
-				),
-			);
+			const now = this.store.now();
+			let deadline = previewExpiry(ttlSeconds, now.getTime()).getTime();
+			if (preview.expiresAt !== undefined) {
+				const candidate = new Date(preview.expiresAt).getTime();
+				if (!Number.isFinite(candidate))
+					throw new MerchantError("ACTION_REJECTED", "The preview expiry is invalid.", 400);
+				deadline = Math.min(deadline, candidate);
+			}
+			const expiry = new Date(deadline);
 			return await this.store.sql.begin(async (tx) => {
-				await this.lockProposal(tx, {
-					principalId: access.grant.principal_id,
-					organizationSlug: access.scope.organizationSlug,
+				await lockProposal(tx, {
+					principalId: initial.grant.principal_id,
+					organizationSlug: initial.scope.organizationSlug,
 					authorizationId,
-					changeId: input.replacesChangeId,
+					changeId: requested.replacesChangeId,
 				});
-				const grants =
-					await tx`SELECT id FROM platform_mcp_authorizations WHERE id=${authorizationId} AND revoked_at IS NULL AND expires_at>${this.store.now()} FOR UPDATE`;
-				if (!grants.length)
-					throw new MerchantError("MCP_AUTHORIZATION_REVOKED", "Reconnect Quotum.", 401);
-				const member = await this.store.membership(
+				const locked = await this.lockTarget(
 					tx,
-					access.grant.principal_id,
-					access.scope.organizationSlug,
-					true,
+					authorizationId,
+					initial,
+					target,
+					initial.entry,
+					preview.input.body,
 				);
-				requireCapability(member.role, capability);
-				const [replayed] = await tx<
-					ChangeRow[]
-				>`SELECT * FROM platform_mcp_changes WHERE authorization_id=${authorizationId} AND request_key=${input.requestKey}`;
+				const replayed = await readChangeByRequestKey(tx, authorizationId, requested.requestKey);
 				if (replayed) {
 					if (replayed.request_hash !== hash)
 						throw new MerchantError("IDEMPOTENCY_CONFLICT", "Use a new request key.", 409);
-					return this.view(replayed);
+					const resolved = await this.access.lockedRow(
+						tx,
+						{
+							authorizationId,
+							changeId: replayed.id,
+							principalId: locked.grant.principal_id,
+							organizationSlug: locked.scope.organizationSlug,
+						},
+						{ row: replayed, grant: locked.grant },
+					);
+					return this.viewResolved(resolved);
 				}
 				const [held] =
-					await tx`SELECT id FROM platform_mcp_proposal_admissions WHERE id=${ticket} AND organization_id=${access.grant.organization_id} AND expires_at>clock_timestamp() FOR UPDATE`;
+					await tx`SELECT id FROM platform_mcp_proposal_admissions WHERE id=${ticket} AND organization_id=${locked.grant.organization_id} AND expires_at>clock_timestamp() FOR UPDATE`;
 				if (!held)
 					throw new MerchantError(
 						"OPERATION_IN_PROGRESS",
 						"Preparation admission expired; retry with the same request key.",
 						409,
 					);
-				if (input.replacesChangeId) {
+				if (requested.replacesChangeId) {
+					await this.lockReplacement(tx, {
+						changeId: requested.replacesChangeId,
+						authorizationId,
+						principalId: locked.grant.principal_id,
+						organizationSlug: locked.scope.organizationSlug,
+						projectInstanceId: locked.projectInstanceId,
+						scope: locked.scope,
+						grant: locked.grant,
+					});
 					const changed =
-						await tx`UPDATE platform_mcp_changes SET status='cancelled' WHERE id=${input.replacesChangeId} AND authorization_id=${authorizationId} AND project_instance_id=${access.context.projectInstanceId} AND status='pending' RETURNING id`;
+						await tx`UPDATE platform_mcp_changes SET status='cancelled' WHERE id=${requested.replacesChangeId} AND authorization_id=${authorizationId} AND project_instance_id IS NOT DISTINCT FROM ${locked.projectInstanceId} AND status='pending' RETURNING id`;
 					if (!changed.length)
 						throw new MerchantError(
 							"ACTION_REJECTED",
@@ -267,12 +703,30 @@ export class McpChanges {
 							409,
 						);
 				}
-				await tx`INSERT INTO platform_mcp_changes(authorization_id,principal_id,project_instance_id,request_key,request_hash,action,parameters,body,reason,preview,capability,step_up_action,sensitive,scope,expires_at) VALUES(${authorizationId},${access.grant.principal_id},${access.context.projectInstanceId},${input.requestKey},${hash},${input.action},${JSON.stringify(preview.input.parameters)}::text::jsonb,${JSON.stringify(preview.input.body)}::text::jsonb,${input.reason},${JSON.stringify(preview)}::text::jsonb,${capability},${action.stepUpAction},${access.scope.environment === "production" || action.alwaysSensitive},${JSON.stringify(access.scope)}::text::jsonb,${expiry}) ON CONFLICT(authorization_id,request_key) DO NOTHING`;
-				const [row] = await tx<
-					ChangeRow[]
-				>`SELECT * FROM platform_mcp_changes WHERE authorization_id=${authorizationId} AND request_key=${input.requestKey}`;
-				if (!row || row.request_hash !== hash)
+				const directEligible =
+					this.access.verifiedBearerDirectEligible(
+						locked.grant,
+						locked.member,
+						locked.action.policy,
+						locked.scope,
+					) && this.port.canExecuteDirectly?.(preview) === true;
+				await tx`INSERT INTO platform_mcp_changes(authorization_id,principal_id,project_instance_id,request_key,request_hash,action,parameters,body,reason,preview,capability,step_up_action,sensitive,scope,direct_eligible,expires_at) VALUES(${authorizationId},${locked.grant.principal_id},${locked.projectInstanceId},${requested.requestKey},${hash},${requested.action},${JSON.stringify(preview.input.parameters)}::text::jsonb,${JSON.stringify(preview.input.body)}::text::jsonb,${requested.reason},${JSON.stringify(preview)}::text::jsonb,${locked.action.capability},${locked.action.stepUpAction},${locked.action.sensitive},${JSON.stringify(locked.scope)}::text::jsonb,${directEligible},${expiry}) ON CONFLICT(authorization_id,request_key) DO NOTHING`;
+				const row = await readChangeByRequestKey(tx, authorizationId, requested.requestKey);
+				if (
+					!row ||
+					row.request_hash !== hash ||
+					row.project_instance_id !== locked.projectInstanceId ||
+					row.direct_eligible !== directEligible
+				)
 					throw new MerchantError("IDEMPOTENCY_CONFLICT", "Use a new request key.", 409);
+				const storedScope = parseChangeScope(row.scope);
+				if (!storedScope || !sameChangeScope(storedScope, locked.scope))
+					throw new MerchantError(
+						"ACTION_REJECTED",
+						"The proposal does not match its recorded change.",
+						409,
+					);
+				assertChangeBinding(row);
 				if (Number(row.storage_bytes) > limits.maxProposalBytes)
 					throw new MerchantError(
 						"MCP_PROPOSAL_TOO_LARGE",
@@ -282,229 +736,691 @@ export class McpChanges {
 				await tx`DELETE FROM platform_mcp_proposal_admissions WHERE id=${ticket}`;
 				const [total] = await tx<
 					{ bytes: string }[]
-				>`SELECT (COALESCE((SELECT sum(storage_bytes) FROM platform_mcp_changes WHERE organization_id=${access.grant.organization_id}),0)+COALESCE((SELECT sum(reserved_bytes) FROM platform_mcp_proposal_admissions WHERE organization_id=${access.grant.organization_id}),0))::text AS bytes`;
+				>`SELECT (COALESCE((SELECT sum(storage_bytes) FROM platform_mcp_changes WHERE organization_id=${locked.grant.organization_id}),0)+COALESCE((SELECT sum(reserved_bytes) FROM platform_mcp_proposal_admissions WHERE organization_id=${locked.grant.organization_id}),0))::text AS bytes`;
 				if (Number(total?.bytes ?? 0) > limits.maxRetainedBytes)
 					throw new MerchantError("MCP_QUOTA_EXCEEDED", "Retained proposal quota exceeded.", 429);
 				await this.store.audit(
 					tx,
-					access.grant.principal_id,
-					access.grant.organization_id,
+					locked.grant.principal_id,
+					locked.grant.organization_id,
 					"mcp.change_prepared",
 					row.id,
-					{ action: input.action },
+					{ action: requested.action },
 				);
-				return this.view(row);
+				const resolved = withRow(locked, row);
+				return this.viewResolved(resolved);
 			});
 		} finally {
 			await this.store.sql`DELETE FROM platform_mcp_proposal_admissions WHERE id=${ticket}`;
 		}
 	}
-	/**
-	 * The change as a client sees it. `body`, the validated request the app proposed, is for the
-	 * approval page only: the page shows what approving applies, while a tool result stays small (a
-	 * catalog's `before` is already the whole published catalog) and the agent that wrote the request
-	 * has it already.
-	 */
-	private view(row: ChangeRow, options: { body?: boolean } = {}) {
-		return {
-			id: row.id,
-			action: row.action,
-			parameters: row.parameters,
-			reason: row.reason,
-			scope: row.scope,
-			requestHash: row.request_hash,
-			status:
-				row.status === "pending" && row.expires_at <= this.store.now() ? "expired" : row.status,
-			before: row.preview.before,
-			after: row.preview.after,
-			...(options.body ? { body: row.body } : {}),
-			result: row.result,
-			expiresAt: row.expires_at.toISOString(),
-			createdAt: row.created_at.toISOString(),
-			approvalUrl: `${this.store.config.origin}/mcp/changes/${row.id}`,
-			stepUp: row.sensitive
-				? {
-						action: row.step_up_action,
-						target: mutationTarget("POST", `/api/platform/mcp/changes/${row.id}/approve`, {
-							requestHash: row.request_hash,
-						}),
-					}
-				: null,
-		};
+
+	private async preparePreview(
+		initial: ResolvedActionTarget & { readonly entry: ResolvedActionDescriptor },
+		input: BillingChangeInput & { requestKey: string; reason: string; replacesChangeId?: string },
+		ttlSeconds: number,
+	): Promise<BillingChangePreview> {
+		if (initial.entry.registry === "billing")
+			return await this.port.prepare(this.access.billingContext(initial), input, { ttlSeconds });
+		return await this.ensureManagement().prepare(initial.managementContext, input);
 	}
-	private async row(id: string, tx: MerchantSql = this.store.sql) {
-		const [row] = await tx<ChangeRow[]>`SELECT * FROM platform_mcp_changes WHERE id=${id}`;
-		if (!row) throw new MerchantError("NOT_FOUND", "Change not found.", 404);
-		return row;
-	}
+
 	async get(authorizationId: string, id: string) {
-		const grant = await new McpAuthorizations(this.store).byId(authorizationId);
-		this.requireGrant(grant, false);
+		const grant = await this.access.authorizeGrant(authorizationId);
 		const row = await this.row(id);
 		if (row.authorization_id !== authorizationId)
 			throw new MerchantError("NOT_FOUND", "Change not found.", 404);
-		await this.rowAccess(row);
-		return this.view(await this.recover(row));
+		let resolved = await this.access.row(row, { grant });
+		if (resolved.row.status === "applying" || resolved.row.status === "needs_review")
+			resolved = await this.recover(resolved, "agent");
+		return this.viewResolved(resolved);
 	}
+
 	async list(authorizationId: string) {
-		this.requireGrant(await new McpAuthorizations(this.store).byId(authorizationId), false);
-		const rows = await this.store.sql<
-			ChangeRow[]
-		>`SELECT * FROM platform_mcp_changes WHERE authorization_id=${authorizationId} ORDER BY created_at DESC,id DESC LIMIT 25`;
-		return rows.map((row) => this.view(row));
+		const grant = await this.access.authorizeGrant(authorizationId);
+		this.access.requireRegistryConsent(grant, this.management !== undefined);
+		const projects = await this.store.sql.instances.forPrincipal(grant.principal_id);
+		const liveInstances = new Map<string, string>();
+		for (const project of projects) {
+			if (project.organizationSlug !== grant.organizationSlug) continue;
+			for (const instance of project.instances) {
+				if (!environmentUsable(instance)) continue;
+				if (instance.environment !== "sandbox" && instance.environment !== "production") continue;
+				liveInstances.set(
+					changeTargetKey(grant.organizationSlug, project.key, instance.environment),
+					instance.id,
+				);
+			}
+		}
+		const allowed = this.access.listTuples(grant, projects);
+		const rows = await listChangeSummaries(this.store.sql, {
+			authorizationId,
+			principalId: grant.principal_id,
+			allowed,
+		});
+		const changes: ReturnType<McpChanges["summary"]>[] = [];
+		for (const row of rows) {
+			const resolved = this.access.listRow(row, grant, liveInstances);
+			if (!resolved) continue;
+			changes.push(this.summary(row, resolved.scope, resolved.action, resolved.directEligible));
+		}
+		return changes;
 	}
+
 	async cancel(authorizationId: string, id: string) {
-		await this.get(authorizationId, id);
-		const access = await this.rowAccess(await this.row(id));
-		await this.store.sql.begin(async (tx) => {
-			await this.lockProposal(tx, {
-				principalId: access.grant.principal_id,
-				organizationSlug: access.scope.organizationSlug,
+		const coordinates = await readChangeCoordinates(this.store.sql, id);
+		if (!coordinates || coordinates.authorization_id !== authorizationId) {
+			await this.access.authorizeGrant(authorizationId);
+			throw new MerchantError("NOT_FOUND", "Change not found.", 404);
+		}
+		const scope = parseChangeScope(coordinates.scope);
+		if (!scope)
+			throw new MerchantError(
+				"CONTEXT_UNAVAILABLE",
+				"The proposal environment is unavailable.",
+				403,
+			);
+		const outcome = await this.store.sql.begin<ResolvedChange | null>(async (tx) => {
+			await lockProposal(tx, {
+				principalId: coordinates.principal_id,
+				organizationSlug: scope.organizationSlug,
 				authorizationId,
 				changeId: id,
 			});
-			const rows =
-				await tx`UPDATE platform_mcp_changes SET status='cancelled' WHERE id=${id} AND authorization_id=${authorizationId} AND status='pending' RETURNING id`;
-			if (rows.length)
-				await this.store.audit(
-					tx,
-					access.grant.principal_id,
-					access.grant.organization_id,
-					"mcp.change_cancelled",
-					id,
-				);
+			const locked = await this.access.lockedRow(tx, {
+				authorizationId,
+				changeId: id,
+				principalId: coordinates.principal_id,
+				organizationSlug: scope.organizationSlug,
+			});
+			if (locked.row.status !== "pending") return null;
+			const [row] = await tx<
+				ChangeRow[]
+			>`UPDATE platform_mcp_changes SET status='cancelled' WHERE id=${locked.row.id} AND authorization_id=${authorizationId} AND request_hash=${locked.row.request_hash} AND status='pending' RETURNING *`;
+			if (!row) return null;
+			await this.store.audit(
+				tx,
+				locked.grant.principal_id,
+				locked.grant.organization_id,
+				"mcp.change_cancelled",
+				row.id,
+			);
+			return withRow(locked, row);
 		});
-		return this.get(authorizationId, id);
+		if (!outcome) return this.get(authorizationId, id);
+		return this.viewResolved(outcome);
 	}
+
 	async browserGet(identity: MerchantIdentity, id: string) {
+		await this.requireCurrentSession(identity);
 		const row = await this.row(id);
 		if (row.principal_id !== identity.principalId)
 			throw new MerchantError("NOT_FOUND", "Change not found.", 404);
-		const access = await this.rowAccess(row);
-		requireCapability(access.member.role, row.capability);
-		return this.view(await this.recover(row), { body: true });
+		let resolved = await this.access.row(row, {
+			browserPrincipalId: identity.principalId,
+		});
+		if (resolved.row.status === "applying" || resolved.row.status === "needs_review")
+			resolved = await this.recover(resolved, "browser");
+		return this.viewResolved(resolved, { body: true });
 	}
-	private async recover(row: ChangeRow): Promise<ChangeRow> {
-		if (row.status !== "applying" && row.status !== "needs_review") return row;
-		const recovered = await this.port.recover(
-			{ projectInstanceId: row.project_instance_id, actor: `merchant:${row.principal_id}` },
-			`mcp:${row.id}`,
-		);
+
+	private async persistResult(
+		resolved: ResolvedChange,
+		result: { status: number; body: unknown },
+		options: { markApplied: boolean; sessionId?: string; mode: ChangeMode },
+	): Promise<ChangeRow | undefined> {
+		const status = changeResultStatus(result);
+		return await this.store.sql.begin(async (tx) => {
+			await lockProposal(tx, {
+				...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+				principalId: resolved.grant.principal_id,
+				organizationSlug: resolved.scope.organizationSlug,
+				authorizationId: resolved.row.authorization_id,
+				changeId: resolved.row.id,
+			});
+			const updated = await updateChangeResult(tx, {
+				changeId: resolved.row.id,
+				requestHash: resolved.row.request_hash,
+				status,
+				result,
+				markApplied: options.markApplied,
+			});
+			if (updated)
+				await this.store.audit(
+					tx,
+					updated.principal_id,
+					updated.organization_id,
+					"mcp.change_result",
+					updated.id,
+					{ action: updated.action, status: updated.status, mode: options.mode },
+				);
+			return updated;
+		});
+	}
+
+	private async markUncertain(
+		resolved: ResolvedChange,
+		mode: ChangeMode,
+		sessionId?: string,
+	): Promise<void> {
+		await this.store.sql.begin(async (tx) => {
+			await lockProposal(tx, {
+				...(sessionId === undefined ? {} : { sessionId }),
+				principalId: resolved.grant.principal_id,
+				organizationSlug: resolved.scope.organizationSlug,
+				authorizationId: resolved.row.authorization_id,
+				changeId: resolved.row.id,
+			});
+			const updated = await markChangeNeedsReview(tx, {
+				changeId: resolved.row.id,
+				requestHash: resolved.row.request_hash,
+			});
+			if (updated)
+				await this.store.audit(
+					tx,
+					updated.principal_id,
+					updated.organization_id,
+					"mcp.change_result",
+					updated.id,
+					{ action: updated.action, status: "needs_review", mode },
+				);
+		});
+	}
+
+	private async markApplyingExpired(resolved: ResolvedChange): Promise<void> {
+		await this.store.sql.begin(async (tx) => {
+			await lockProposal(tx, {
+				principalId: resolved.grant.principal_id,
+				organizationSlug: resolved.scope.organizationSlug,
+				authorizationId: resolved.row.authorization_id,
+				changeId: resolved.row.id,
+			});
+			const locked = await this.access.lockedRow(tx, {
+				authorizationId: resolved.row.authorization_id,
+				changeId: resolved.row.id,
+				principalId: resolved.grant.principal_id,
+				organizationSlug: resolved.scope.organizationSlug,
+			});
+			if (locked.row.status === "applying" && locked.row.expires_at <= this.store.now())
+				await tx`UPDATE platform_mcp_changes SET status='needs_review' WHERE id=${locked.row.id} AND request_hash=${locked.row.request_hash} AND status='applying'`;
+		});
+	}
+
+	private async recover(resolved: ResolvedChange, mode: ChangeMode): Promise<ResolvedChange> {
+		const row = resolved.row;
+		if (row.status !== "applying" && row.status !== "needs_review") return resolved;
+		let recovered: { status: number; body: unknown } | null;
+		if (resolved.action.registry === "billing") {
+			const result = await this.port.recover(this.access.billingContext(resolved), `mcp:${row.id}`);
+			if (result === null) recovered = null;
+			else {
+				const { status, body } = result;
+				recovered = { status, body };
+			}
+		} else {
+			const result = await this.ensureManagement().recover(
+				resolved.managementContext,
+				row.preview,
+				`mcp:${row.id}`,
+			);
+			if (result === null) recovered = null;
+			else {
+				const { status, body } = result;
+				recovered = { status, body };
+			}
+		}
 		if (recovered) {
-			const result = boundedChangeResult(recovered, row.id);
-			await this.store
-				.sql`UPDATE platform_mcp_changes SET status=${result.status < 400 ? "completed" : "failed"},result=${JSON.stringify(result)}::text::jsonb WHERE id=${row.id} AND status IN ('applying','needs_review')`;
-			return this.row(row.id);
+			const result = this.safeResult(recovered, row.id);
+			const updated = await this.persistResult(resolved, result, {
+				markApplied: false,
+				mode,
+			});
+			const fresh = updated ?? (await this.row(row.id));
+			return await this.access.row(fresh);
 		}
 		if (row.status === "applying" && row.expires_at <= this.store.now()) {
-			await this.store
-				.sql`UPDATE platform_mcp_changes SET status='needs_review' WHERE id=${row.id} AND status='applying'`;
-			return this.row(row.id);
+			await this.markApplyingExpired(resolved);
+			return await this.access.row(await this.row(row.id));
 		}
-		return row;
+		return await this.access.row(row);
 	}
+
+	private async requireActiveSession(tx: MerchantSql, identity: MerchantIdentity) {
+		if (!(await lockValidSession(tx, identity, this.store.now())))
+			throw new MerchantError("UNAUTHORIZED", "Sign in again.", 401);
+	}
+
+	private async requireCurrentSession(identity: MerchantIdentity) {
+		const valid = await this.store.sql.begin((tx) =>
+			lockValidSession(tx, identity, this.store.now()),
+		);
+		if (!valid) throw new MerchantError("UNAUTHORIZED", "Sign in again.", 401);
+	}
+
+	private async requireNativeStepUp(
+		tx: MerchantSql,
+		identity: MerchantIdentity,
+		locked: ResolvedChange,
+		token: string | null,
+	): Promise<void> {
+		if (!token)
+			throw new MerchantError(
+				"STEP_UP_REQUIRED",
+				"Confirm your identity before performing this action.",
+				403,
+			);
+		if (locked.target !== "merchant" || locked.action.stepUpAction === null)
+			throw new MerchantError("ACTION_REJECTED", "This action requires confirmation.", 409);
+		const rows = await tx`
+			SELECT id FROM platform_step_up_grants
+			WHERE token_hash=${this.store.hash(token)}
+				AND session_id=${identity.sessionId}
+				AND scope=${JSON.stringify(locked.scope)}::text::jsonb
+				AND action=${locked.action.stepUpAction}
+				AND target=${mcpChangeApprovalTarget({
+					changeId: locked.row.id,
+					requestHash: locked.row.request_hash,
+				})}
+				AND verified_at IS NOT NULL AND consumed_at IS NULL AND expires_at>${this.store.now()}`;
+		if (!rows.length)
+			throw new MerchantError(
+				"STEP_UP_EXPIRED",
+				"This confirmation expired or does not match the action. Review it and confirm again.",
+				409,
+			);
+	}
+
+	/**
+	 * Bind one transient disclosure to the exact claimed row, persisted result and fresh browser
+	 * view. Unsupported disclosures and ordinary approvals return before any JSON serialization.
+	 */
+	private confirmedDisclosure(input: {
+		readonly locked: ResolvedChange;
+		readonly raw: unknown;
+		readonly result: { readonly status: number; readonly body: unknown };
+		readonly persisted: ChangeRow | undefined;
+		readonly view: ChangeView;
+	}): ChangeDisclosure | undefined {
+		const { locked, raw, result, persisted, view } = input;
+		const disclosure = parseApprovalDisclosure(raw);
+		if (disclosure === undefined || persisted === undefined) return undefined;
+		const row = locked.row;
+		if (
+			persisted.id !== row.id ||
+			persisted.authorization_id !== row.authorization_id ||
+			persisted.principal_id !== row.principal_id ||
+			persisted.project_instance_id !== row.project_instance_id ||
+			persisted.request_hash !== row.request_hash ||
+			persisted.action !== row.action ||
+			persisted.status !== "completed" ||
+			view.id !== row.id ||
+			view.action !== row.action ||
+			view.requestHash !== row.request_hash ||
+			view.status !== "completed"
+		)
+			return undefined;
+		const target = changeScope(row);
+		const persistedTarget = parseChangeScope(persisted.scope);
+		const viewTarget = parseChangeScope(view.scope);
+		if (
+			persistedTarget === null ||
+			viewTarget === null ||
+			!sameChangeScope(target, persistedTarget) ||
+			!sameChangeScope(target, viewTarget)
+		)
+			return undefined;
+		if (
+			!disclosureMatchesApproval({
+				registry: locked.action.registry,
+				action: row.action,
+				previewBody: row.preview.input.body,
+				result,
+				disclosure,
+			})
+		)
+			return undefined;
+		const canonicalResult = canonicalJson(result);
+		if (
+			canonicalJson([persisted.body, persisted.preview]) !==
+				canonicalJson([row.body, row.preview]) ||
+			canonicalJson(persisted.result) !== canonicalResult ||
+			canonicalJson(view.result) !== canonicalResult
+		)
+			return undefined;
+		return disclosure;
+	}
+
+	private async restorePendingAfterStepUp(
+		resolved: ResolvedChange,
+		identity: MerchantIdentity,
+	): Promise<void> {
+		await this.store.sql.begin(async (tx) => {
+			await lockProposal(tx, {
+				sessionId: identity.sessionId,
+				principalId: resolved.grant.principal_id,
+				organizationSlug: resolved.scope.organizationSlug,
+				authorizationId: resolved.row.authorization_id,
+				changeId: resolved.row.id,
+			});
+			await tx`UPDATE platform_mcp_changes SET status='pending' WHERE id=${resolved.row.id} AND authorization_id=${resolved.row.authorization_id} AND request_hash=${resolved.row.request_hash} AND status='applying' RETURNING id`;
+		});
+	}
+
 	async decide(
 		identity: MerchantIdentity,
 		id: string,
 		approve: boolean,
 		stepUpToken: string | null,
+		expectedHash?: string,
 	) {
-		await this.browserGet(identity, id);
-		const saved = await this.row(id);
-		const access = await this.rowAccess(saved, approve);
-		const claimed = await this.store.sql.begin(async (tx) => {
-			await this.lockProposal(tx, {
+		const coordinates = await readChangeCoordinates(this.store.sql, id);
+		if (!coordinates || coordinates.principal_id !== identity.principalId)
+			throw new MerchantError("NOT_FOUND", "Change not found.", 404);
+		const scope = parseChangeScope(coordinates.scope);
+		if (!scope)
+			throw new MerchantError(
+				"CONTEXT_UNAVAILABLE",
+				"The proposal environment is unavailable.",
+				403,
+			);
+		const claim = await this.store.sql.begin<
+			| {
+					claimed: false;
+					outcome?: ResolvedChange;
+			  }
+			| {
+					claimed: true;
+					locked: ResolvedChange;
+			  }
+		>(async (tx) => {
+			await lockProposal(tx, {
 				sessionId: identity.sessionId,
 				principalId: identity.principalId,
-				organizationSlug: saved.scope.organizationSlug,
-				authorizationId: saved.authorization_id,
+				organizationSlug: scope.organizationSlug,
+				authorizationId: coordinates.authorization_id,
 				changeId: id,
 			});
-			const [row] = await tx<
-				ChangeRow[]
-			>`SELECT * FROM platform_mcp_changes WHERE id=${id} FOR UPDATE`;
-			if (!row || row.principal_id !== identity.principalId)
-				throw new MerchantError("NOT_FOUND", "Change not found.", 404);
-			if (row.status !== "pending") return false;
-			if (row.expires_at <= this.store.now()) {
-				await tx`UPDATE platform_mcp_changes SET status='expired' WHERE id=${id}`;
-				return false;
+			const locked = await this.access.lockedRow(tx, {
+				authorizationId: coordinates.authorization_id,
+				changeId: id,
+				principalId: identity.principalId,
+				organizationSlug: scope.organizationSlug,
+				browserPrincipalId: identity.principalId,
+			});
+			if (expectedHash !== undefined && locked.row.request_hash !== expectedHash)
+				throw proposalChanged();
+			if (locked.row.status !== "pending") return { claimed: false as const };
+			if (locked.row.expires_at <= this.store.now()) {
+				const [expired] = await tx<
+					ChangeRow[]
+				>`UPDATE platform_mcp_changes SET status='expired' WHERE id=${id} AND request_hash=${locked.row.request_hash} AND status='pending' RETURNING *`;
+				return expired
+					? {
+							claimed: false as const,
+							outcome: withRow(locked, expired),
+						}
+					: { claimed: false as const };
 			}
-			if (!(await lockValidSession(tx, identity, this.store.now())))
-				throw new MerchantError("UNAUTHORIZED", "Sign in again.", 401);
-			const member = await this.store.membership(
-				tx,
-				identity.principalId,
-				row.scope.organizationSlug,
-				true,
-			);
-			requireCapability(member.role, row.capability);
-			const grants =
-				await tx`SELECT id FROM platform_mcp_authorizations WHERE id=${row.authorization_id} AND revoked_at IS NULL AND expires_at>${this.store.now()} FOR UPDATE`;
-			if (!grants.length)
-				throw new MerchantError("MCP_AUTHORIZATION_REVOKED", "Reconnect Quotum.", 401);
-			if (approve && row.sensitive)
-				await consumeStepUpGrant(
-					this.store,
-					tx,
-					identity,
-					row.scope,
-					row.step_up_action,
-					mutationTarget("POST", `/api/platform/mcp/changes/${id}/approve`, {
-						requestHash: row.request_hash,
-					}),
-					stepUpToken,
-				);
-			await tx`UPDATE platform_mcp_changes SET status=${approve ? "applying" : "rejected"} WHERE id=${id}`;
-			await this.store.audit(
-				tx,
-				identity.principalId,
-				member.organization_id,
-				approve ? "mcp.change_approved" : "mcp.change_rejected",
-				id,
-				{ action: row.action },
-			);
-			return approve;
-		});
-		if (!claimed) return this.browserGet(identity, id);
-		try {
-			const result = boundedChangeResult(
-				await this.port.apply(access.context, saved.preview, `mcp:${id}`),
-				id,
-			);
-			const status =
-				result.status < 400
-					? "completed"
-					: result.status === 409
-						? "stale"
-						: result.status >= 500
-							? "needs_review"
-							: "failed";
-			await this.store.sql.begin(async (tx) => {
-				// The audit event needs the organization row. Updating the change first would hold
-				// it while waiting for a concurrent approval that locked the organization and waits
-				// for the change.
-				await this.lockProposal(tx, {
-					sessionId: identity.sessionId,
-					principalId: identity.principalId,
-					organizationSlug: saved.scope.organizationSlug,
-					authorizationId: saved.authorization_id,
-					changeId: id,
-				});
-				await tx`UPDATE platform_mcp_changes SET status=${status},result=${JSON.stringify(result)}::text::jsonb,applied_at=now() WHERE id=${id}`;
+			await this.requireActiveSession(tx, identity);
+			if (approve) {
+				if (locked.action.sensitive && locked.action.stepUpAction === null)
+					throw new MerchantError("ACTION_REJECTED", "This action requires confirmation.", 409);
+				const started = await tx<{ id: string }[]>`
+					UPDATE platform_mcp_changes SET status='applying'
+					WHERE id=${id} AND authorization_id=${coordinates.authorization_id}
+						AND principal_id=${identity.principalId}
+						AND request_hash=${locked.row.request_hash} AND status='pending'
+					RETURNING id`;
+				if (!started.length) return { claimed: false as const };
+				if (locked.action.sensitive) {
+					if (locked.action.nativeStepUp) {
+						await this.requireNativeStepUp(tx, identity, locked, stepUpToken);
+					} else {
+						if (locked.target !== "merchant" || locked.action.stepUpAction === null)
+							throw new MerchantError("ACTION_REJECTED", "This action requires confirmation.", 409);
+						await consumeStepUpGrant(
+							this.store,
+							tx,
+							identity,
+							locked.scope,
+							locked.action.stepUpAction,
+							mcpChangeApprovalTarget({
+								changeId: id,
+								requestHash: locked.row.request_hash,
+							}),
+							stepUpToken,
+						);
+					}
+				}
 				await this.store.audit(
 					tx,
 					identity.principalId,
-					access.grant.organization_id,
-					"mcp.change_result",
+					locked.grant.organization_id,
+					"mcp.change_approved",
 					id,
-					{ action: saved.action, status },
+					{ action: locked.row.action, mode: "browser" },
 				);
-			});
-		} catch {
-			await this.store
-				.sql`UPDATE platform_mcp_changes SET status='needs_review' WHERE id=${id} AND status='applying'`;
+				return { claimed: true as const, locked };
+			}
+			const [rejected] = await tx<
+				ChangeRow[]
+			>`UPDATE platform_mcp_changes SET status='rejected' WHERE id=${id} AND authorization_id=${coordinates.authorization_id} AND principal_id=${identity.principalId} AND request_hash=${locked.row.request_hash} AND status='pending' RETURNING *`;
+			if (!rejected) return { claimed: false as const };
+			await this.store.audit(
+				tx,
+				identity.principalId,
+				locked.grant.organization_id,
+				"mcp.change_rejected",
+				id,
+				{ action: locked.row.action },
+			);
+			return {
+				claimed: false as const,
+				outcome: withRow(locked, rejected),
+			};
+		});
+		if (!claim.claimed) {
+			if (claim.outcome) return this.viewResolved(claim.outcome, { body: true });
+			return this.browserGet(identity, id);
 		}
-		return this.browserGet(identity, id);
+		const locked = claim.locked;
+		const approval = {
+			changeId: id,
+			requestHash: locked.row.request_hash,
+			token: stepUpToken,
+		};
+		let applied: { status: number; body: unknown };
+		let rawDisclosure: unknown;
+		try {
+			if (locked.action.registry === "management") {
+				const result = await this.ensureManagement().apply(
+					locked.managementContext,
+					locked.row.preview,
+					`mcp:${id}`,
+					identity,
+					approval,
+				);
+				rawDisclosure = result.disclosure;
+				const { status, body } = result;
+				applied = { status, body };
+			} else {
+				const result = await this.port.apply(
+					this.access.billingContext(locked),
+					locked.row.preview,
+					`mcp:${id}`,
+				);
+				rawDisclosure = result.disclosure;
+				const { status, body } = result;
+				applied = { status, body };
+			}
+		} catch (error) {
+			if (isStepUpFailure(error)) {
+				await this.restorePendingAfterStepUp(locked, identity);
+				throw error;
+			}
+			await this.markUncertain(locked, "browser", identity.sessionId);
+			throw error;
+		}
+		const result = this.safeResult(applied, id);
+		const persisted = await this.persistResult(locked, result, {
+			markApplied: true,
+			sessionId: identity.sessionId,
+			mode: "browser",
+		});
+		await this.requireCurrentSession(identity);
+		const view = await this.browserGet(identity, id);
+		const disclosure =
+			rawDisclosure === undefined
+				? undefined
+				: this.confirmedDisclosure({
+						locked,
+						raw: rawDisclosure,
+						result,
+						persisted,
+						view,
+					});
+		return disclosure === undefined ? view : { ...view, disclosure };
+	}
+
+	private requireDirectAuthority(resolved: ResolvedChange): void {
+		if (!this.access.hasVerifiedTokenScopes())
+			throw new MerchantError(
+				"FORBIDDEN",
+				"Direct sandbox execution requires a verified bearer scope.",
+				403,
+			);
+		const mcp = this.store.config.mcp;
+		if (mcp?.writesEnabled !== true)
+			throw new MerchantError("MCP_WRITES_DISABLED", "MCP writes are disabled.", 403);
+		if (mcp.sandboxExecutionEnabled !== true)
+			throw new MerchantError("FORBIDDEN", "MCP sandbox execution is disabled.", 403);
+		if (
+			resolved.target !== "merchant" ||
+			resolved.scope.environment !== "sandbox" ||
+			resolved.action.registry !== "billing" ||
+			resolved.action.target !== "environment" ||
+			!isDirectExecutionPermission(resolved.action.permission)
+		)
+			throw notEligibleDirectly();
+		if (
+			!this.access.verifiedBearerDirectEligible(
+				resolved.grant,
+				resolved.member,
+				resolved.action.policy,
+				resolved.scope,
+			)
+		)
+			throw new MerchantError(
+				"FORBIDDEN",
+				"This connection is not authorized for direct sandbox execution.",
+				403,
+			);
+		if (resolved.row.direct_eligible !== true) throw notEligibleDirectly();
+	}
+
+	async execute(authorizationId: string, id: string, requestHash: string) {
+		if (!this.access.hasVerifiedTokenScopes())
+			throw new MerchantError(
+				"FORBIDDEN",
+				"Direct sandbox execution requires a verified bearer scope.",
+				403,
+			);
+		if (typeof requestHash !== "string" || !/^[a-f0-9]{64}$/.test(requestHash))
+			throw new MerchantError("INVALID_REQUEST", "A full proposal request hash is required.", 400);
+		const coordinates = await readChangeCoordinates(this.store.sql, id);
+		if (!coordinates || coordinates.authorization_id !== authorizationId)
+			throw new MerchantError("NOT_FOUND", "Change not found.", 404);
+		const scope = parseChangeScope(coordinates.scope);
+		if (!scope)
+			throw new MerchantError(
+				"CONTEXT_UNAVAILABLE",
+				"The proposal environment is unavailable.",
+				403,
+			);
+		const grant = await this.access.authorizeGrant(authorizationId);
+		const mcp = this.store.config.mcp;
+		if (mcp?.writesEnabled !== true)
+			throw new MerchantError("MCP_WRITES_DISABLED", "MCP writes are disabled.", 403);
+		if (mcp.sandboxExecutionEnabled !== true)
+			throw new MerchantError("FORBIDDEN", "MCP sandbox execution is disabled.", 403);
+		const claim = await this.store.sql.begin<
+			{ claimed: false; resolved: ResolvedChange } | { claimed: true; resolved: ResolvedChange }
+		>(async (tx) => {
+			await lockProposal(tx, {
+				principalId: grant.principal_id,
+				organizationSlug: scope.organizationSlug,
+				authorizationId,
+				changeId: id,
+			});
+			const resolved = await this.access.lockedRow(tx, {
+				authorizationId,
+				changeId: id,
+				principalId: grant.principal_id,
+				organizationSlug: scope.organizationSlug,
+			});
+			if (resolved.row.request_hash !== requestHash) throw proposalChanged();
+			this.requireDirectAuthority(resolved);
+			if (resolved.row.status !== "pending") return { claimed: false as const, resolved };
+			if (resolved.row.expires_at <= this.store.now()) {
+				const [expired] = await tx<
+					ChangeRow[]
+				>`UPDATE platform_mcp_changes SET status='expired' WHERE id=${id} AND authorization_id=${authorizationId} AND request_hash=${requestHash} AND status='pending' RETURNING *`;
+				if (!expired) return { claimed: false as const, resolved };
+				return {
+					claimed: false as const,
+					resolved: withRow(resolved, expired),
+				};
+			}
+			if (this.port.canExecuteDirectly?.(resolved.row.preview) !== true)
+				throw notEligibleDirectly();
+			const started = await tx<{ id: string }[]>`
+				UPDATE platform_mcp_changes SET status='applying'
+				WHERE id=${id} AND authorization_id=${authorizationId}
+					AND principal_id=${grant.principal_id}
+					AND request_hash=${requestHash} AND status='pending'
+				RETURNING id`;
+			if (!started.length) return { claimed: false as const, resolved };
+			await this.store.audit(
+				tx,
+				resolved.grant.principal_id,
+				resolved.grant.organization_id,
+				"mcp.change_direct_executed",
+				id,
+				{ action: resolved.row.action, mode: "direct" },
+			);
+			return { claimed: true as const, resolved };
+		});
+		if (!claim.claimed) {
+			let resolved = claim.resolved;
+			if (resolved.row.status === "applying" || resolved.row.status === "needs_review")
+				resolved = await this.recover(resolved, "direct");
+			this.requireDirectAuthority(resolved);
+			return this.viewResolved(resolved);
+		}
+		const locked = claim.resolved;
+		let applied: BillingChangeResult;
+		try {
+			applied = await this.port.apply(
+				{
+					...this.access.billingContext(locked),
+					environment: "sandbox",
+				},
+				locked.row.preview,
+				`mcp:${id}`,
+				{ direct: true },
+			);
+		} catch (error) {
+			await this.markUncertain(locked, "direct");
+			throw error;
+		}
+		const result = this.safeResult({ status: applied.status, body: applied.body }, id);
+		const updated = await this.persistResult(locked, result, {
+			markApplied: true,
+			mode: "direct",
+		});
+		const fresh = updated ?? (await this.row(id));
+		const resolved = await this.access.row(fresh);
+		this.requireDirectAuthority(resolved);
+		return this.viewResolved(resolved);
 	}
 }

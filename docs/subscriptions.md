@@ -35,10 +35,27 @@ earlier one again, read `GET .../providers/stripe/checkout-sessions/:sessionId`,
 `{sessionId,status,paymentStatus,customerEmail,productKey,clientSecret}`. Its `clientSecret` is
 Stripe's current secret only while the session is `open` and embedded, and `null` for a hosted,
 complete or expired session; `POST .../expire` answers the same shape with `clientSecret: null`.
-Only a full project credential reaches these `/v1` routes: no read-only credential, MCP tool,
-merchant console operation or change proposal can read a client secret. The merchant console and MCP change proposals store what they answer,
-so they refuse an embedded intent with `400 INVALID_REQUEST`, at preview and at execution alike.
-Paddle answers `400 PADDLE_OPERATION_UNSUPPORTED`.
+Only a full project credential reaches these `/v1` routes. No read-only credential, MCP tool,
+merchant console operation or change proposal can read a client secret. The direct `/v1` pair
+still accepts embedded Checkout and refunds for a trusted backend holding the full project
+credential.
+
+MCP change proposals store only a sanitized commercial result, without hosted checkout or
+payment setup URLs or secret fields. They reject `uiMode: "embedded"`, refunds and caller-chosen
+`successUrl` or `cancelUrl` fields in the proposal schema with `400 INVALID_REQUEST` during
+proposal validation, before any commercial preview is requested. The connection's configured
+customer-application URLs apply instead of caller-chosen return URLs. If an older stored intent
+reaches a merchant preview or execution, the commercial path refuses embedded Checkout or a
+refund with `400 INVALID_REQUEST` before provider work. Paddle answers
+`400 PADDLE_OPERATION_UNSUPPORTED` for embedded Checkout.
+
+For MCP proposals, a fresh hosted Checkout execution or newly created payment setup returns its
+provider HTTPS link once as a browser-only `hostedUrl` disclosure in the fresh browser approval
+response. That disclosure is never stored in the proposal result, proposal reads, recovery or
+audit records. A duplicate checkout replay (`duplicate: true`) and a reused payment setup
+(`reused: true`) do not re-disclose or replay the link. To reopen an existing open payment setup
+deliberately, use the browser-only operations page or read the payment setup session with a full
+project credential. MCP tool results never carry the link, session values or secrets.
 
 ## Licensed quantities
 

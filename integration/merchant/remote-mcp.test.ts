@@ -1,8 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
 import { createRemoteMcpApp } from "../../src/composition/remote-mcp";
+import { merchantMcpReadDescriptors } from "../../src/mcp/merchant-reads";
 import type { MerchantScope, OnboardingDraftView } from "../../src/platform/contracts";
 import { MCP_GRANT_CLAIM, McpAuthorizations } from "../../src/platform/mcp/authorization";
+import { MCP_BILLING_PERMISSIONS } from "../../src/platform/mcp/permissions";
 import { resetSecondFactor } from "../../src/platform/operator-second-factor";
 import { PlatformRetentionSweep } from "../../src/platform/retention";
 import { CSRF_COOKIE } from "../../src/platform/security";
@@ -20,7 +22,9 @@ import {
 
 const origin = "https://api.example.test";
 const resource = `${origin}/mcp`;
-const f = merchantFixture({ mcp: { origin, writesEnabled: true } });
+const f = merchantFixture({
+	mcp: { origin, writesEnabled: true, sandboxExecutionEnabled: true },
+});
 const remote = createRemoteMcpApp({ auth: f.auth, store: f.store, port: f.billingPort });
 beforeEach(() => f.reset());
 afterAll(() => f.sql.close());
@@ -93,15 +97,21 @@ async function createBillingAccount(environment: "sandbox" | "production" = "san
 	).toHaveLength(1);
 }
 
-async function signIn(browser: OAuthBrowser, write = false) {
+async function signIn(browser: OAuthBrowser, write = false, extraScopes: readonly string[] = []) {
 	// Exercise fresh authentication without waiting for the existing per-user OTP cooldown.
 	await f.sql`DELETE FROM platform_rate_limits`;
 	const verifier = randomBytes(32).toString("base64url");
+	const scopes = [
+		"quotum.read",
+		"offline_access",
+		...(write ? ["quotum.billing.write"] : []),
+		...extraScopes,
+	];
 	const query = new URLSearchParams({
 		response_type: "code",
 		client_id: clientId,
 		redirect_uri: redirect,
-		scope: write ? "quotum.read offline_access quotum.billing.write" : "quotum.read offline_access",
+		scope: scopes.join(" "),
 		state: crypto.randomUUID(),
 		code_challenge: createHash("sha256").update(verifier).digest("base64url"),
 		code_challenge_method: "S256",
@@ -124,14 +134,22 @@ async function signIn(browser: OAuthBrowser, write = false) {
 	return { verifier, query: selection.search.slice(1), state: query.get("state") };
 }
 
+interface ConsentOptions {
+	permissions?: readonly string[];
+	sandboxExecution?: boolean;
+	omitNewFields?: boolean;
+	extraScopes?: readonly string[];
+}
+
 async function authorize(
 	browser: OAuthBrowser,
 	scope: MerchantScope = merchantTestScope,
 	beforeConsent?: () => Promise<void>,
 	write = false,
 	consentScope?: string,
+	options: ConsentOptions = {},
 ) {
-	const pending = await signIn(browser, write);
+	const pending = await signIn(browser, write, options.extraScopes);
 	const context = await browser.json<{ principal: { email: string }; organizations: unknown[] }>(
 		"/api/platform/oauth/context",
 		{ oauth_query: pending.query },
@@ -149,10 +167,26 @@ async function authorize(
 	const consent = new URL(continued.redirect_uri ?? continued.url, testConfig.origin);
 	expect(consent.pathname).toBe("/oauth/consent");
 	await beforeConsent?.();
+	const includesWrite =
+		consentScope === undefined || consentScope.split(" ").includes("quotum.billing.write");
+	const permissions =
+		options.permissions !== undefined
+			? [...options.permissions]
+			: write && includesWrite
+				? [...MCP_BILLING_PERMISSIONS]
+				: [];
 	const accepted = await browser.native("/api/auth/oauth2/consent", {
 		oauth_query: consent.search.slice(1),
 		accept: true,
 		...(consentScope === undefined ? {} : { scope: consentScope }),
+		...(options.omitNewFields
+			? {}
+			: {
+					...(write || options.permissions !== undefined ? { permissions } : {}),
+					...(options.sandboxExecution === undefined
+						? {}
+						: { sandboxExecution: options.sandboxExecution }),
+				}),
 	});
 	const callback = new URL(accepted.redirect_uri ?? accepted.url);
 	expect(callback.origin + callback.pathname).toBe(redirect);
@@ -181,8 +215,9 @@ async function redeem(
 	scope: MerchantScope = merchantTestScope,
 	write = false,
 	consentScope?: string,
+	options: ConsentOptions = {},
 ) {
-	const code = await authorize(browser, scope, undefined, write, consentScope);
+	const code = await authorize(browser, scope, undefined, write, consentScope, options);
 	const response = await token({
 		grant_type: "authorization_code",
 		code: code.code,
@@ -234,6 +269,104 @@ function rpc(
 			}),
 		}),
 	);
+}
+
+const changeToolNames = [
+	"get_mcp_capabilities",
+	"get_billing_configuration",
+	"prepare_billing_change",
+	"get_billing_change",
+	"list_billing_changes",
+	"cancel_billing_change",
+] as const;
+
+const readOnlyRemoteToolNames = [
+	"list_projects",
+	"get_project_stats",
+	"find_customer",
+	"get_customer_overview",
+	"get_controls",
+	"get_balance",
+	"check_usage",
+	"get_usage_operation",
+	"list_usage_events",
+	"list_invoices",
+	"get_invoice",
+	"list_projection_jobs",
+	"list_store_events",
+	"get_store_event",
+	"get_catalog",
+	"get_stripe_catalog",
+	"get_provider_capabilities",
+	"get_available_actions",
+	"find_api_operations",
+	"get_api_operation",
+	...merchantMcpReadDescriptors.map((descriptor) => descriptor.tool),
+];
+
+function expectedReadOnlyToolNames(options: { catalogAuthor?: boolean } = {}): string[] {
+	return [
+		...readOnlyRemoteToolNames,
+		"list_quotum_actions",
+		"get_quotum_action",
+		"compare_catalogs",
+		"get_quotum_browser_link",
+		...(options.catalogAuthor === false ? [] : ["validate_catalog"]),
+	].sort();
+}
+
+interface RemoteTool {
+	name: string;
+	inputSchema: Record<string, unknown>;
+}
+
+async function toolList(accessToken: string): Promise<RemoteTool[]> {
+	const reply = await (await rpc(accessToken)).json();
+	return reply.result.tools as RemoteTool[];
+}
+
+async function callRemoteTool(
+	accessToken: string,
+	name: string,
+	args: Record<string, unknown> = {},
+) {
+	const response = await rpc(accessToken, "tools/call", { name, arguments: args });
+	expect(response.status).toBe(200);
+	const payload = (await response.json()) as {
+		result?: { isError?: boolean; content: Array<{ text?: string }> };
+		error?: unknown;
+	};
+	if (payload.result) return payload.result;
+	return {
+		isError: true,
+		content: [{ text: JSON.stringify(payload.error ?? {}) }],
+	};
+}
+
+function actionNamesFromInputSchema(schema: unknown): string[] {
+	const names = new Set<string>();
+	const visit = (value: unknown) => {
+		if (Array.isArray(value)) {
+			for (const item of value) visit(item);
+			return;
+		}
+		if (typeof value !== "object" || value === null) return;
+		const record = value as Record<string, unknown>;
+		const properties = record.properties;
+		if (typeof properties === "object" && properties !== null) {
+			const action = (properties as Record<string, unknown>).action;
+			if (typeof action === "object" && action !== null) {
+				const actionRecord = action as Record<string, unknown>;
+				if (typeof actionRecord.const === "string") names.add(actionRecord.const);
+				if (Array.isArray(actionRecord.enum)) {
+					for (const item of actionRecord.enum) if (typeof item === "string") names.add(item);
+				}
+			}
+		}
+		for (const item of Object.values(record)) visit(item);
+	};
+	visit(schema);
+	return [...names].sort();
 }
 
 /** Why each MCP grant ended, oldest first, as its `mcp.revoked` audit events record it. */
@@ -383,7 +516,10 @@ describe("remote MCP browser authorization", () => {
 		const response = await rpc(tokens.access_token);
 		expect(response.status, await response.clone().text()).toBe(200);
 		const result = await response.json();
-		expect(result.result.tools).toHaveLength(20);
+		const names = (result.result.tools as RemoteTool[]).map((tool) => tool.name);
+		expect(names).toHaveLength(expectedReadOnlyToolNames().length);
+		expect([...names].sort()).toEqual(expectedReadOnlyToolNames());
+		for (const name of changeToolNames) expect(names).not.toContain(name);
 		const read = await rpc(tokens.access_token, "tools/call", {
 			name: "get_project_stats",
 			arguments: { ...sandboxTarget },
@@ -1483,7 +1619,7 @@ describe("MCP consent scopes", () => {
 		])
 			await expect(
 				authorize(browser, merchantTestScope, undefined, true, consentScope),
-			).rejects.toThrow("Only change proposals can be left out");
+			).rejects.toThrow("Only optional scopes can be left out");
 		expect(
 			await f.sql`SELECT id FROM platform_mcp_authorizations WHERE approved_at IS NOT NULL OR code_hash IS NOT NULL`,
 		).toHaveLength(0);
@@ -1534,6 +1670,616 @@ describe("MCP consent scopes", () => {
 		expect(actions.length).toBeGreaterThan(0);
 		expect(actions.some((action) => action.available)).toBe(false);
 		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+	});
+
+	it("reports live role permissions in context and saves explicit grants on the connection", async () => {
+		const browser = await owner();
+		const pending = await signIn(browser, true, ["quotum.management", "quotum.sandbox.execute"]);
+		const context = () =>
+			browser.json<{
+				scopes: string[];
+				organizations: {
+					role: string;
+					canPropose: boolean;
+					availablePermissions: string[];
+				}[];
+			}>("/api/platform/oauth/context", { oauth_query: pending.query });
+		const asOwner = await context();
+		expect(asOwner.scopes).toEqual([
+			"quotum.read",
+			"offline_access",
+			"quotum.billing.write",
+			"quotum.management",
+			"quotum.sandbox.execute",
+		]);
+		expect(asOwner.organizations[0]).toMatchObject({
+			role: "Owner",
+			canPropose: true,
+			availablePermissions: [
+				"catalog.publish.sandbox",
+				"catalog.publish.production",
+				"operations.write",
+				"operations.recover",
+				"project.create",
+				"integrations.sandbox",
+				"integrations.production",
+				"webhooks.sandbox",
+				"webhooks.production",
+				"credentials.sandbox",
+				"credentials.production",
+				"team.manage",
+			],
+		});
+		await f.sql`UPDATE platform_memberships SET role='Developer'`;
+		const asDeveloper = await context();
+		expect(asDeveloper.organizations[0]).toMatchObject({
+			role: "Developer",
+			canPropose: true,
+			availablePermissions: [
+				"catalog.publish.sandbox",
+				"project.create",
+				"integrations.sandbox",
+				"webhooks.sandbox",
+				"credentials.sandbox",
+			],
+		});
+		await f.sql`UPDATE platform_memberships SET role='Owner'`;
+
+		const selected = [
+			"operations.write",
+			"operations.recover",
+			"catalog.publish.sandbox",
+			"team.manage",
+		] as const;
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			extraScopes: ["quotum.management", "quotum.sandbox.execute"],
+			permissions: selected,
+			sandboxExecution: true,
+		});
+		const canonical = [
+			"catalog.publish.sandbox",
+			"operations.write",
+			"operations.recover",
+			"team.manage",
+		];
+		const storedScopes = [
+			"quotum.read",
+			"offline_access",
+			"quotum.billing.write",
+			"quotum.management",
+			"quotum.sandbox.execute",
+		];
+		expect(tokens.scope?.split(" ")).toEqual(storedScopes);
+		const [grant] = await f.sql<
+			{
+				id: string;
+				scopes: string[];
+				permissions: string[];
+				sandbox_execution: boolean;
+			}[]
+		>`SELECT id,scopes,permissions,sandbox_execution FROM platform_mcp_authorizations WHERE approved_at IS NOT NULL`;
+		expect(grant.scopes).toEqual(storedScopes);
+		expect(grant.permissions).toEqual(canonical);
+		expect(grant.sandbox_execution).toBe(true);
+		const [audit] = await f.sql<
+			{ metadata: { permissions: string[]; sandboxExecution: boolean; scopes: string[] } }[]
+		>`SELECT metadata FROM platform_audit_events WHERE action='mcp.authorized'`;
+		expect(audit?.metadata).toMatchObject({
+			scopes: storedScopes,
+			permissions: canonical,
+			sandboxExecution: true,
+		});
+		const listed = await browser.json<{
+			connections: {
+				role: string;
+				scopes: string[];
+				grantedPermissions: string[];
+				effectivePermissions: string[];
+				sandboxExecution: boolean;
+				legacyWrite: boolean;
+			}[];
+		}>("/api/platform/mcp/connections/list", { scope: organizationScope });
+		expect(listed.connections[0]).toMatchObject({
+			role: "Owner",
+			scopes: storedScopes,
+			grantedPermissions: canonical,
+			effectivePermissions: canonical,
+			sandboxExecution: true,
+			legacyWrite: false,
+		});
+		await f.sql`UPDATE platform_memberships SET role='Viewer'`;
+		const asViewer = await browser.json<{ connections: typeof listed.connections }>(
+			"/api/platform/mcp/connections/list",
+			{ scope: organizationScope },
+		);
+		expect(asViewer.connections[0]).toMatchObject({
+			role: "Viewer",
+			scopes: storedScopes,
+			grantedPermissions: canonical,
+			effectivePermissions: [],
+			sandboxExecution: false,
+			legacyWrite: false,
+		});
+	});
+
+	it("does not let an older consent body keep write rights, and drops unselected optional scopes", async () => {
+		const browser = await owner();
+		const legacyConsent = await redeem(
+			browser,
+			merchantTestScope,
+			true,
+			"quotum.read offline_access quotum.billing.write",
+			{ omitNewFields: true },
+		);
+		expect(legacyConsent.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		expect(claimsOf(legacyConsent.access_token).scope.split(" ")).not.toContain(WRITE_SCOPE);
+		expect(await toolNames(legacyConsent.access_token)).not.toContain("prepare_billing_change");
+		const [grant] = await f.sql<
+			{ scopes: string[]; permissions: string[]; sandbox_execution: boolean }[]
+		>`SELECT scopes,permissions,sandbox_execution FROM platform_mcp_authorizations WHERE approved_at IS NOT NULL`;
+		expect(grant).toEqual({
+			scopes: ["quotum.read", "offline_access"],
+			permissions: [],
+			sandbox_execution: false,
+		});
+		const listed = await browser.json<{
+			connections: {
+				scopes: string[];
+				grantedPermissions: string[];
+				effectivePermissions: string[];
+				legacyWrite: boolean;
+			}[];
+		}>("/api/platform/mcp/connections/list", { scope: organizationScope });
+		expect(listed.connections[0]).toMatchObject({
+			scopes: ["quotum.read", "offline_access"],
+			grantedPermissions: [],
+			effectivePermissions: [],
+			legacyWrite: false,
+		});
+	});
+
+	it("rejects stale, forged, unknown and mismatched permission selections", async () => {
+		const browser = await owner();
+		const attempts: Array<{ options: ConsentOptions; write?: boolean; message: string }> = [
+			{
+				options: { permissions: ["unknown.permission"] },
+				write: true,
+				message: "Unknown MCP permission",
+			},
+			{
+				options: { permissions: ["operations.write"] },
+				write: false,
+				message: "requires the quotum.billing.write scope",
+			},
+			{
+				options: { permissions: ["team.manage"] },
+				write: false,
+				message: "requires the quotum.management scope",
+			},
+			{
+				options: {
+					extraScopes: ["quotum.sandbox.execute"],
+					permissions: ["operations.recover"],
+					sandboxExecution: true,
+				},
+				write: true,
+				message: "requires catalog.publish.sandbox or operations.write",
+			},
+		];
+		for (const attempt of attempts)
+			await expect(
+				authorize(
+					browser,
+					merchantTestScope,
+					undefined,
+					attempt.write ?? false,
+					undefined,
+					attempt.options,
+				),
+			).rejects.toThrow(attempt.message);
+		await f.sql`UPDATE platform_memberships SET role='Developer'`;
+		await expect(
+			authorize(browser, merchantTestScope, undefined, true, undefined, {
+				permissions: ["catalog.publish.production"],
+			}),
+		).rejects.toThrow("Your role cannot grant that permission");
+		await f.sql`UPDATE platform_memberships SET role='Owner'`;
+		const config = f.store.config.mcp;
+		if (!config) throw new Error("MCP configuration missing");
+		config.sandboxExecutionEnabled = false;
+		try {
+			await expect(
+				authorize(browser, merchantTestScope, undefined, true, undefined, {
+					extraScopes: ["quotum.sandbox.execute"],
+					permissions: ["operations.write"],
+					sandboxExecution: true,
+				}),
+			).rejects.toThrow("MCP sandbox execution is disabled");
+		} finally {
+			config.sandboxExecutionEnabled = true;
+		}
+		expect(
+			await f.sql`SELECT id FROM platform_mcp_authorizations WHERE approved_at IS NOT NULL OR code_hash IS NOT NULL`,
+		).toHaveLength(0);
+	});
+
+	it("attenuates refreshed tokens and keeps legacy write grants read-only through refresh", async () => {
+		const browser = await owner();
+		const sibling = await redeem(browser);
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			extraScopes: ["quotum.management"],
+			permissions: ["operations.write", "team.manage"],
+		});
+		const managementOnly = await token({
+			grant_type: "refresh_token",
+			refresh_token: tokens.refresh_token,
+			scope: "quotum.read offline_access quotum.management",
+		});
+		expect(managementOnly.status, await managementOnly.clone().text()).toBe(200);
+		const attenuatedManagement = await managementOnly.json();
+		expect(attenuatedManagement.scope?.split(" ")).toEqual([
+			"quotum.read",
+			"offline_access",
+			"quotum.management",
+		]);
+		expect(claimsOf(attenuatedManagement.access_token).scope.split(" ")).not.toContain(WRITE_SCOPE);
+		expect(await toolNames(attenuatedManagement.access_token)).not.toContain(
+			"prepare_billing_change",
+		);
+		const narrowed = await token({
+			grant_type: "refresh_token",
+			refresh_token: attenuatedManagement.refresh_token,
+			scope: "quotum.read offline_access",
+		});
+		expect(narrowed.status).toBe(200);
+		const attenuated = await narrowed.json();
+		expect(attenuated.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		expect(claimsOf(attenuated.access_token).scope.split(" ")).not.toContain(WRITE_SCOPE);
+		expect(claimsOf(attenuated.access_token).scope.split(" ")).not.toContain("quotum.management");
+		expect((await rpc(attenuated.access_token)).status).toBe(200);
+
+		// An explicit wider request is rejected without consuming the current token or
+		// affecting a sibling connection.
+		const wider = await token({
+			grant_type: "refresh_token",
+			refresh_token: attenuated.refresh_token,
+			scope: "quotum.read offline_access quotum.billing.write",
+		});
+		expect(wider.status).toBe(400);
+		// Omitting scope on the next rotation must keep the narrowed refresh-token scopes.
+		const implicitNarrow = await token({
+			grant_type: "refresh_token",
+			refresh_token: attenuated.refresh_token,
+		});
+		expect(implicitNarrow.status, await implicitNarrow.clone().text()).toBe(200);
+		const narrowTokens = await implicitNarrow.json();
+		expect(narrowTokens.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		expect(claimsOf(narrowTokens.access_token).scope.split(" ")).not.toContain(WRITE_SCOPE);
+		expect(claimsOf(narrowTokens.access_token).scope.split(" ")).not.toContain("quotum.management");
+		expect((await rpc(narrowTokens.access_token)).status).toBe(200);
+		const siblingRefreshed = await token({
+			grant_type: "refresh_token",
+			refresh_token: sibling.refresh_token,
+		});
+		expect(siblingRefreshed.status, await siblingRefreshed.clone().text()).toBe(200);
+		expect((await rpc((await siblingRefreshed.json()).access_token)).status).toBe(200);
+
+		// Disabling writes narrows to the validated grant scopes; re-enabling them must not
+		// widen the already narrowed refresh-token scopes.
+		const config = f.store.config.mcp;
+		if (!config) throw new Error("MCP configuration missing");
+		config.writesEnabled = false;
+		let disabledTokens: {
+			access_token: string;
+			refresh_token: string;
+			scope?: string;
+		};
+		try {
+			const disabled = await token({
+				grant_type: "refresh_token",
+				refresh_token: narrowTokens.refresh_token,
+			});
+			expect(disabled.status, await disabled.clone().text()).toBe(200);
+			disabledTokens = await disabled.json();
+		} finally {
+			config.writesEnabled = true;
+		}
+		expect(disabledTokens.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		const restored = await token({
+			grant_type: "refresh_token",
+			refresh_token: disabledTokens.refresh_token,
+		});
+		expect(restored.status, await restored.clone().text()).toBe(200);
+		const restoredTokens = await restored.json();
+		expect(restoredTokens.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		const widerAfterRestore = await token({
+			grant_type: "refresh_token",
+			refresh_token: restoredTokens.refresh_token,
+			scope: "quotum.read offline_access quotum.management",
+		});
+		expect(widerAfterRestore.status).toBe(400);
+		const finalNarrow = await token({
+			grant_type: "refresh_token",
+			refresh_token: restoredTokens.refresh_token,
+		});
+		expect(finalNarrow.status, await finalNarrow.clone().text()).toBe(200);
+		expect((await finalNarrow.json()).scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+
+		const full = await redeem(browser, merchantTestScope, true, undefined, {
+			extraScopes: ["quotum.sandbox.execute"],
+			permissions: ["operations.write"],
+			sandboxExecution: true,
+		});
+		const [grant] = await f.sql<{ id: string }[]>`
+			SELECT id FROM platform_mcp_authorizations
+			WHERE approved_at IS NOT NULL AND sandbox_execution=true
+			ORDER BY created_at DESC LIMIT 1`;
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=NULL WHERE id=${grant?.id ?? ""}`;
+		const overrequested = await token({
+			grant_type: "refresh_token",
+			refresh_token: full.refresh_token,
+			scope: "quotum.read offline_access quotum.billing.write",
+		});
+		expect(overrequested.status).toBe(400);
+		const refreshed = await token({
+			grant_type: "refresh_token",
+			refresh_token: full.refresh_token,
+		});
+		expect(refreshed.status, await refreshed.clone().text()).toBe(200);
+		const legacy = await refreshed.json();
+		expect(legacy.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		expect(claimsOf(legacy.access_token).scope.split(" ")).not.toContain(WRITE_SCOPE);
+		expect(claimsOf(legacy.access_token).scope.split(" ")).not.toContain("quotum.sandbox.execute");
+		expect((await rpc(legacy.access_token)).status).toBe(200);
+		expect(await toolNames(legacy.access_token)).not.toContain("prepare_billing_change");
+		const legacyAgain = await token({
+			grant_type: "refresh_token",
+			refresh_token: legacy.refresh_token,
+		});
+		expect(legacyAgain.status, await legacyAgain.clone().text()).toBe(200);
+		expect((await legacyAgain.json()).scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		const listed = await browser.json<{
+			connections: {
+				scopes: string[];
+				grantedPermissions: string[];
+				effectivePermissions: string[];
+				sandboxExecution: boolean;
+				legacyWrite: boolean;
+			}[];
+		}>("/api/platform/mcp/connections/list", { scope: organizationScope });
+		const legacyConnection = listed.connections.find((connection) =>
+			connection.scopes.includes("quotum.sandbox.execute"),
+		);
+		expect(legacyConnection).toMatchObject({
+			scopes: ["quotum.read", "offline_access", "quotum.billing.write", "quotum.sandbox.execute"],
+			grantedPermissions: [],
+			effectivePermissions: [],
+			sandboxExecution: false,
+			legacyWrite: true,
+		});
+		expect(
+			listed.connections.find((connection) => connection.scopes.includes("quotum.management"))
+				?.legacyWrite,
+		).toBe(false);
+	});
+
+	it("keeps old read grants working while denying missing read and malformed stored grants", async () => {
+		const browser = await owner();
+		const readTokens = await redeem(browser);
+		const [readGrant] = await f.sql<
+			{ id: string; principal_id: string; organization_id: string }[]
+		>`SELECT id,principal_id,organization_id FROM platform_mcp_authorizations WHERE approved_at IS NOT NULL ORDER BY created_at DESC LIMIT 1`;
+		if (!readGrant) throw new Error("Missing read grant");
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=NULL WHERE id=${readGrant.id}`;
+		const refreshed = await token({
+			grant_type: "refresh_token",
+			refresh_token: readTokens.refresh_token,
+			scope: "quotum.read offline_access",
+		});
+		expect(refreshed.status, await refreshed.clone().text()).toBe(200);
+		const oldRead = await refreshed.json();
+		expect(oldRead.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		expect((await rpc(oldRead.access_token)).status).toBe(200);
+		const missingReadRefresh = await token({
+			grant_type: "refresh_token",
+			refresh_token: oldRead.refresh_token,
+			scope: "offline_access",
+		});
+		expect(missingReadRefresh.status).toBe(400);
+		expect(() => new McpAuthorizations(f.store).requestedScopes("scope=offline_access")).toThrow(
+			"quotum.read is required",
+		);
+		const [bad] = await f.sql<{ id: string }[]>`
+			INSERT INTO platform_mcp_authorizations(principal_id,organization_id,client_id,client_name,scopes,permissions,expires_at,approved_at)
+			VALUES(${readGrant.principal_id},${readGrant.organization_id},'quotum-claude-code','Malformed','["offline_access"]'::jsonb,NULL,now()+interval '30 days',now())
+			RETURNING id`;
+		await expect(new McpAuthorizations(f.store).byId(bad.id)).rejects.toMatchObject({
+			code: "MCP_AUTHORIZATION_REVOKED",
+			status: 401,
+		});
+		const listed = await browser.json<{ connections: { scopes: string[] }[] }>(
+			"/api/platform/mcp/connections/list",
+			{ scope: organizationScope },
+		);
+		expect(
+			listed.connections.some(
+				(connection) =>
+					connection.scopes.includes("offline_access") &&
+					!connection.scopes.includes("quotum.read"),
+			),
+		).toBe(false);
+	});
+
+	it("applies role downgrade, promotion and deployment gates live without widening saved consent", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			extraScopes: ["quotum.management", "quotum.sandbox.execute"],
+			permissions: ["catalog.publish.sandbox", "operations.write", "team.manage"],
+			sandboxExecution: true,
+		});
+		const saved = ["catalog.publish.sandbox", "operations.write", "team.manage"];
+		const listed = () =>
+			browser.json<{
+				connections: {
+					role: string;
+					grantedPermissions: string[];
+					effectivePermissions: string[];
+					sandboxExecution: boolean;
+				}[];
+			}>("/api/platform/mcp/connections/list", { scope: organizationScope });
+		expect((await listed()).connections[0]).toMatchObject({
+			role: "Owner",
+			grantedPermissions: saved,
+			effectivePermissions: saved,
+			sandboxExecution: true,
+		});
+		await f.sql`UPDATE platform_memberships SET role='Developer'`;
+		expect((await listed()).connections[0]).toMatchObject({
+			role: "Developer",
+			grantedPermissions: saved,
+			effectivePermissions: ["catalog.publish.sandbox"],
+			sandboxExecution: true,
+		});
+		await f.sql`UPDATE platform_memberships SET role='Viewer'`;
+		expect((await listed()).connections[0]).toMatchObject({
+			role: "Viewer",
+			grantedPermissions: saved,
+			effectivePermissions: [],
+			sandboxExecution: false,
+		});
+		await f.sql`UPDATE platform_memberships SET role='Admin'`;
+		const promoted = (await listed()).connections[0];
+		expect(promoted).toMatchObject({
+			role: "Admin",
+			grantedPermissions: saved,
+			effectivePermissions: saved,
+			sandboxExecution: true,
+		});
+		expect(promoted?.effectivePermissions).not.toContain("project.create");
+		const config = f.store.config.mcp;
+		if (!config) throw new Error("MCP configuration missing");
+		config.writesEnabled = false;
+		try {
+			expect((await listed()).connections[0]).toMatchObject({
+				grantedPermissions: saved,
+				effectivePermissions: [],
+				sandboxExecution: false,
+			});
+			expect(() =>
+				new McpAuthorizations(f.store).requestedScopes(
+					"scope=quotum.read offline_access quotum.management",
+				),
+			).toThrow("MCP writes are disabled");
+			const disabled = await token({
+				grant_type: "refresh_token",
+				refresh_token: tokens.refresh_token,
+			});
+			expect(disabled.status, await disabled.clone().text()).toBe(200);
+			const narrowed = await disabled.json();
+			expect(narrowed.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		} finally {
+			config.writesEnabled = true;
+		}
+		expect((await listed()).connections[0]).toMatchObject({
+			effectivePermissions: saved,
+			sandboxExecution: true,
+		});
+	});
+
+	it("keeps repeated code issuance idempotent and refuses changed selections for the same code", async () => {
+		const browser = await owner();
+		const pending = await authorize(browser, merchantTestScope, undefined, true, undefined, {
+			extraScopes: ["quotum.management"],
+			permissions: ["operations.write", "team.manage"],
+		});
+		const binding = new McpAuthorizations(f.store);
+		const [initial] = await f.sql<
+			{
+				id: string;
+				scopes: string[];
+				permissions: string[];
+				sandbox_execution: boolean;
+			}[]
+		>`SELECT id,scopes,permissions,sandbox_execution FROM platform_mcp_authorizations WHERE code_hash=${binding.tokenHash(pending.code)}`;
+		expect(initial).toMatchObject({
+			scopes: ["quotum.read", "offline_access", "quotum.billing.write", "quotum.management"],
+			permissions: ["operations.write", "team.manage"],
+			sandbox_execution: false,
+		});
+		if (!initial) throw new Error("Missing code issuance");
+		const context = await f.auth.$context;
+		const verification = await context.internalAdapter.findVerificationValue(
+			binding.tokenHash(pending.code),
+		);
+		if (!verification) throw new Error("Missing code verification");
+		const value = JSON.parse(verification.value) as {
+			sessionId?: string;
+			query?: Record<string, string>;
+		};
+		if (!value.sessionId || !value.query) throw new Error("Missing verification query");
+		const query = new URLSearchParams(value.query).toString();
+		const selection = {
+			permissions: ["operations.write", "team.manage"] as const,
+			sandboxExecution: false,
+		};
+		await binding.issueCode(
+			pending.code,
+			value.sessionId,
+			query,
+			verification.expiresAt,
+			selection,
+		);
+		const unchanged = await f.sql<
+			{ id: string; scopes: string[]; permissions: string[]; sandbox_execution: boolean }[]
+		>`SELECT id,scopes,permissions,sandbox_execution FROM platform_mcp_authorizations WHERE id=${initial.id}`;
+		expect(unchanged).toEqual([initial]);
+		await expect(
+			binding.issueCode(pending.code, value.sessionId, query, verification.expiresAt, {
+				permissions: ["operations.recover", "team.manage"],
+				sandboxExecution: false,
+			}),
+		).rejects.toMatchObject({ code: "INVALID_REQUEST" });
+		expect(
+			await f.sql<
+				{ id: string; scopes: string[]; permissions: string[]; sandbox_execution: boolean }[]
+			>`SELECT id,scopes,permissions,sandbox_execution FROM platform_mcp_authorizations WHERE id=${initial.id}`,
+		).toEqual([initial]);
+		await binding.issueCode(
+			pending.code,
+			value.sessionId,
+			query,
+			verification.expiresAt,
+			selection,
+		);
+		const exchanged = await token({
+			grant_type: "authorization_code",
+			code: pending.code,
+			code_verifier: pending.verifier,
+			redirect_uri: redirect,
+		});
+		expect(exchanged.status, await exchanged.clone().text()).toBe(200);
+		expect((await rpc((await exchanged.json()).access_token)).status).toBe(200);
+	});
+
+	it("refuses a legacy pending write code exchange after permissions were not saved", async () => {
+		const browser = await owner();
+		const pending = await authorize(browser, merchantTestScope, undefined, true);
+		const binding = new McpAuthorizations(f.store);
+		const [grant] = await f.sql<{ id: string }[]>`
+			SELECT id FROM platform_mcp_authorizations
+			WHERE code_hash=${binding.tokenHash(pending.code)}`;
+		if (!grant) throw new Error("Missing pending grant");
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=NULL WHERE id=${grant.id}`;
+		const exchanged = await token({
+			grant_type: "authorization_code",
+			code: pending.code,
+			code_verifier: pending.verifier,
+			redirect_uri: redirect,
+		});
+		expect(exchanged.status).toBe(400);
+		expect(
+			await f.sql`SELECT id FROM platform_mcp_authorizations WHERE approved_at IS NOT NULL`,
+		).toHaveLength(0);
 	});
 });
 
@@ -1942,6 +2688,810 @@ describe("organization MCP upgrade", () => {
 			await f.client.unsafe(
 				"ALTER TABLE platform_mcp_authorizations DROP COLUMN IF EXISTS project_instance_id",
 			);
+		}
+	});
+});
+
+describe("remote MCP registration and authorization", () => {
+	const catalogBody = {
+		expectedRevision: null,
+		catalog: {
+			features: [
+				{
+					key: "ai_credits",
+					name: "AI credits",
+					kind: "metered",
+					meterKind: "consumable",
+					unit: "credit",
+					creditScale: 0,
+					filterDimensions: [],
+				},
+			],
+			plans: [],
+			topups: [],
+			rateCards: [],
+		},
+	} as const;
+
+	async function setRole(role: "Owner" | "Admin" | "Developer" | "Operator" | "Viewer") {
+		await f.sql`UPDATE platform_memberships SET role=${role}`;
+	}
+
+	async function approvedGrantId() {
+		const [grant] = await f.sql<{ id: string }[]>`
+			SELECT id FROM platform_mcp_authorizations
+			WHERE approved_at IS NOT NULL AND revoked_at IS NULL
+			ORDER BY created_at DESC LIMIT 1`;
+		if (!grant) throw new Error("Missing approved MCP grant");
+		return grant.id;
+	}
+
+	it("delivers the fixed merchant read tools through validated organization targets", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser);
+		const grantId = await approvedGrantId();
+		const grants = new McpAuthorizations(f.store);
+		const access = await grants.target(grantId, sandboxTarget);
+		const dispatch = spyOn(f.billingPort, "dispatch");
+		try {
+			const eventTypes = await callRemoteTool(
+				tokens.access_token,
+				"list_webhook_event_types",
+				sandboxTarget,
+			);
+			expect(eventTypes.isError).not.toBe(true);
+			const types = JSON.parse(eventTypes.content[0]?.text ?? "{}") as Record<string, unknown>;
+			expect(Array.isArray(types.subscribable)).toBe(true);
+			expect(Array.isArray(types.deliverable)).toBe(true);
+
+			const products = await callRemoteTool(tokens.access_token, "list_catalog_products", {
+				...sandboxTarget,
+				limit: 5,
+			});
+			expect(products.isError).not.toBe(true);
+			expect(JSON.parse(products.content[0]?.text ?? "{}")).toEqual({
+				data: [],
+				nextCursor: null,
+			});
+
+			const calls = dispatch.mock.calls.map(([command]) => command);
+			expect(calls.map((command) => command.operation).sort()).toEqual([
+				"catalog.products",
+				"webhooks.event-types",
+			]);
+			for (const call of calls) {
+				expect(call.projectInstanceId).toBe(access.context.projectInstanceId);
+				expect(call.actor).toBe(access.context.actor);
+				expect(call.parameters).toEqual([]);
+				expect(call.query).toMatchObject(
+					call.operation === "catalog.products" ? { limit: "5" } : {},
+				);
+			}
+
+			const before = dispatch.mock.calls.length;
+			const foreign = await callRemoteTool(tokens.access_token, "list_webhook_event_types", {
+				projectKey: "foreign",
+				environment: "sandbox",
+			});
+			expect(foreign.isError).toBe(true);
+			expect(JSON.parse(foreign.content[0]?.text ?? "{}")).toMatchObject({
+				error: { code: "CONTEXT_UNAVAILABLE" },
+			});
+			expect(dispatch.mock.calls.length).toBe(before);
+		} finally {
+			dispatch.mockRestore();
+		}
+	});
+
+	it("registers Admin operations.write tools and omits every unselected action branch", async () => {
+		const browser = await owner();
+		await setRole("Admin");
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			permissions: ["operations.write"],
+		});
+		const tools = await toolList(tokens.access_token);
+		const names = tools.map((tool) => tool.name);
+		for (const name of changeToolNames) expect(names).toContain(name);
+		const prepare = tools.find((tool) => tool.name === "prepare_billing_change");
+		const actions = actionNamesFromInputSchema(prepare?.inputSchema);
+		expect(actions).toEqual(expect.arrayContaining(["entities.write", "grants.create"]));
+		expect(actions).not.toContain("catalog.publish");
+		expect(actions).not.toContain("events.replay");
+		expect(actions).not.toContain("projections.retry");
+
+		await createBillingAccount();
+		const capabilities = await callRemoteTool(
+			tokens.access_token,
+			"get_mcp_capabilities",
+			sandboxTarget,
+		);
+		expect(capabilities.isError).not.toBe(true);
+		const listed = JSON.parse(capabilities.content[0]?.text ?? "[]") as Array<
+			Record<string, unknown>
+		>;
+		expect(listed.find((item) => item.action === "entities.write")).toMatchObject({
+			capability: "operations.write",
+			stepUpAction: "operations.write",
+			alwaysSensitive: false,
+			available: true,
+			approvalRequired: true,
+		});
+		expect(listed.find((item) => item.action === "catalog.publish")).toMatchObject({
+			capability: "catalog.publish.sandbox",
+			available: false,
+			approvalRequired: true,
+		});
+		expect(listed.find((item) => item.action === "projections.retry")).toMatchObject({
+			capability: "operations.recover",
+			available: false,
+			approvalRequired: true,
+			alwaysSensitive: true,
+		});
+
+		const inspected = await callRemoteTool(tokens.access_token, "get_billing_configuration", {
+			...sandboxTarget,
+			resource: "entities",
+			parameters: ["customer-a"],
+			query: {},
+		});
+		expect(inspected.isError).not.toBe(true);
+		expect(JSON.parse(inspected.content[0]?.text ?? "{}")).toEqual({
+			success: true,
+			data: [],
+		});
+
+		const forged = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "forged",
+			reason: "Try an unselected action",
+			change: { action: "catalog.publish", parameters: [], body: catalogBody },
+		});
+		expect(forged.isError).toBe(true);
+		expect(forged.content[0]?.text?.length ?? 0).toBeLessThan(500);
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+	});
+
+	it("maps a Developer's sandbox catalog permission and denies production publication", async () => {
+		const browser = await owner();
+		await setRole("Developer");
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			permissions: ["catalog.publish.sandbox"],
+		});
+		const tools = await toolList(tokens.access_token);
+		const names = tools.map((tool) => tool.name);
+		expect(names).toContain("get_mcp_capabilities");
+		expect(names).toContain("prepare_billing_change");
+		expect(names).not.toContain("get_billing_configuration");
+		const prepare = tools.find((tool) => tool.name === "prepare_billing_change");
+		expect(actionNamesFromInputSchema(prepare?.inputSchema)).toEqual(["catalog.publish"]);
+		const prepareProperties = (prepare?.inputSchema.properties ?? {}) as Record<
+			string,
+			Record<string, unknown>
+		>;
+		const changeSchema = prepareProperties.change;
+		expect(changeSchema?.type).toBe("object");
+		expect(changeSchema?.anyOf).toBeUndefined();
+		expect(prepareProperties.environment).toMatchObject({ enum: ["sandbox"] });
+		expect(JSON.stringify(prepareProperties.environment)).not.toContain("production");
+
+		const sandboxCaps = JSON.parse(
+			(await callRemoteTool(tokens.access_token, "get_mcp_capabilities", sandboxTarget)).content[0]
+				?.text ?? "[]",
+		) as Array<Record<string, unknown>>;
+		expect(sandboxCaps.find((item) => item.action === "catalog.publish")).toMatchObject({
+			capability: "catalog.publish.sandbox",
+			available: true,
+			approvalRequired: true,
+		});
+		const production = { ...sandboxTarget, environment: "production" as const };
+		const productionCaps = JSON.parse(
+			(await callRemoteTool(tokens.access_token, "get_mcp_capabilities", production)).content[0]
+				?.text ?? "[]",
+		) as Array<Record<string, unknown>>;
+		expect(productionCaps.find((item) => item.action === "catalog.publish")).toMatchObject({
+			capability: "catalog.publish.production",
+			available: false,
+			approvalRequired: true,
+		});
+
+		const prepared = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "developer-catalog",
+			reason: "Publish a sandbox catalog",
+			change: { action: "catalog.publish", parameters: [], body: catalogBody },
+		});
+		expect(prepared.isError).not.toBe(true);
+		const view = JSON.parse(prepared.content[0]?.text ?? "{}") as {
+			id: string;
+			status: string;
+			scope: Record<string, unknown>;
+			approvalUrl: string;
+		};
+		expect(view.status).toBe("pending");
+		expect(view.scope).toMatchObject({
+			organizationSlug: "acme",
+			projectKey: "example",
+			environment: "sandbox",
+		});
+		expect(view.approvalUrl).toBe(`${testConfig.origin}/mcp/changes/${view.id}`);
+
+		const denied = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...production,
+			requestKey: "developer-catalog-production",
+			reason: "Try production publication",
+			change: { action: "catalog.publish", parameters: [], body: catalogBody },
+		});
+		expect(denied.isError).toBe(true);
+		expect(JSON.parse(denied.content[0]?.text ?? "{}")).toMatchObject({
+			error: { code: "FORBIDDEN" },
+		});
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(1);
+	});
+
+	it("registers only recovery proposals for an Operator and hides configuration inspection", async () => {
+		const browser = await owner();
+		await setRole("Operator");
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			permissions: ["operations.recover"],
+		});
+		const tools = await toolList(tokens.access_token);
+		const names = tools.map((tool) => tool.name);
+		expect(names).toContain("get_mcp_capabilities");
+		expect(names).toContain("prepare_billing_change");
+		expect(names).not.toContain("get_billing_configuration");
+		const prepare = tools.find((tool) => tool.name === "prepare_billing_change");
+		expect(actionNamesFromInputSchema(prepare?.inputSchema)).toEqual([
+			"events.replay",
+			"projections.retry",
+		]);
+
+		const capabilities = JSON.parse(
+			(await callRemoteTool(tokens.access_token, "get_mcp_capabilities", sandboxTarget)).content[0]
+				?.text ?? "[]",
+		) as Array<Record<string, unknown>>;
+		expect(capabilities.find((item) => item.action === "projections.retry")).toMatchObject({
+			capability: "operations.recover",
+			available: true,
+			approvalRequired: true,
+			alwaysSensitive: true,
+		});
+		expect(capabilities.find((item) => item.action === "entities.write")).toMatchObject({
+			capability: "operations.write",
+			available: false,
+		});
+		expect(capabilities.find((item) => item.action === "catalog.publish")).toMatchObject({
+			capability: "catalog.publish.sandbox",
+			available: false,
+		});
+
+		const configuration = await callRemoteTool(
+			tokens.access_token,
+			"get_billing_configuration",
+			sandboxTarget,
+		);
+		expect(configuration.isError).toBe(true);
+		const forged = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "operator-forged",
+			reason: "Try an unselected action",
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: { externalId: "team-a", kind: "team" },
+			},
+		});
+		expect(forged.isError).toBe(true);
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+	});
+
+	it("hides every proposal tool from Viewer and management-only connections", async () => {
+		const browser = await owner();
+		await setRole("Viewer");
+		const viewer = await redeem(browser, merchantTestScope, false);
+		const viewerNames = await toolNames(viewer.access_token);
+		expect(viewerNames).toHaveLength(expectedReadOnlyToolNames({ catalogAuthor: false }).length);
+		expect([...viewerNames].sort()).toEqual(expectedReadOnlyToolNames({ catalogAuthor: false }));
+		for (const name of changeToolNames) expect(viewerNames).not.toContain(name);
+
+		await setRole("Owner");
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			extraScopes: ["quotum.management"],
+			permissions: ["team.manage"],
+		});
+		expect(tokens.scope?.split(" ")).toEqual([
+			"quotum.read",
+			"offline_access",
+			"quotum.management",
+		]);
+		const names = await toolNames(tokens.access_token);
+		expect(names).toHaveLength(expectedReadOnlyToolNames().length);
+		expect([...names].sort()).toEqual(expectedReadOnlyToolNames());
+		for (const name of changeToolNames) expect(names).not.toContain(name);
+	});
+
+	it("keeps older broad write grants read-only before and after refresh", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser, merchantTestScope, true);
+		const grantId = await approvedGrantId();
+		expect(await toolNames(tokens.access_token)).toContain("prepare_billing_change");
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=NULL WHERE id=${grantId}`;
+		const names = await toolNames(tokens.access_token);
+		expect(names).toHaveLength(expectedReadOnlyToolNames().length);
+		expect([...names].sort()).toEqual(expectedReadOnlyToolNames());
+		for (const name of changeToolNames) expect(names).not.toContain(name);
+		const denied = await callRemoteTool(tokens.access_token, "get_billing_configuration", {
+			...sandboxTarget,
+			resource: "entities",
+			parameters: [],
+			query: {},
+		});
+		expect(denied.isError).toBe(true);
+
+		const refreshed = await token({
+			grant_type: "refresh_token",
+			refresh_token: tokens.refresh_token,
+		});
+		expect(refreshed.status, await refreshed.clone().text()).toBe(200);
+		const next = await refreshed.json();
+		expect(next.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		const refreshedNames = await toolNames(next.access_token);
+		expect(refreshedNames).toHaveLength(expectedReadOnlyToolNames().length);
+		expect([...refreshedNames].sort()).toEqual(expectedReadOnlyToolNames());
+		for (const name of changeToolNames) expect(refreshedNames).not.toContain(name);
+	});
+
+	it("applies live role downgrade and promotion without widening the saved selection", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			extraScopes: ["quotum.management"],
+			permissions: ["catalog.publish.sandbox", "operations.write", "team.manage"],
+		});
+		const initial = await toolList(tokens.access_token);
+		expect(initial.map((tool) => tool.name)).toContain("get_billing_configuration");
+		const initialPrepare = initial.find((tool) => tool.name === "prepare_billing_change");
+		expect(actionNamesFromInputSchema(initialPrepare?.inputSchema)).toEqual(
+			expect.arrayContaining(["catalog.publish", "entities.write"]),
+		);
+		expect(actionNamesFromInputSchema(initialPrepare?.inputSchema)).not.toContain(
+			"projections.retry",
+		);
+
+		await setRole("Developer");
+		const developer = await toolList(tokens.access_token);
+		const developerNames = developer.map((tool) => tool.name);
+		expect(developerNames).not.toContain("get_billing_configuration");
+		const developerPrepare = developer.find((tool) => tool.name === "prepare_billing_change");
+		expect(actionNamesFromInputSchema(developerPrepare?.inputSchema)).toEqual(["catalog.publish"]);
+		const developerCaps = JSON.parse(
+			(await callRemoteTool(tokens.access_token, "get_mcp_capabilities", sandboxTarget)).content[0]
+				?.text ?? "[]",
+		) as Array<Record<string, unknown>>;
+		expect(developerCaps.find((item) => item.action === "entities.write")).toMatchObject({
+			available: false,
+		});
+		expect(developerCaps.find((item) => item.action === "catalog.publish")).toMatchObject({
+			available: true,
+			capability: "catalog.publish.sandbox",
+		});
+		const configuration = await callRemoteTool(
+			tokens.access_token,
+			"get_billing_configuration",
+			sandboxTarget,
+		);
+		expect(configuration.isError).toBe(true);
+		const forged = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "developer-after-downgrade",
+			reason: "Try a dropped action",
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: { externalId: "team-a", kind: "team" },
+			},
+		});
+		expect(forged.isError).toBe(true);
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+
+		await setRole("Viewer");
+		const viewerNames = await toolNames(tokens.access_token);
+		expect(viewerNames).toHaveLength(expectedReadOnlyToolNames({ catalogAuthor: false }).length);
+		expect([...viewerNames].sort()).toEqual(expectedReadOnlyToolNames({ catalogAuthor: false }));
+		for (const name of changeToolNames) expect(viewerNames).not.toContain(name);
+
+		await setRole("Admin");
+		const admin = await toolList(tokens.access_token);
+		expect(admin.map((tool) => tool.name)).toContain("get_billing_configuration");
+		const adminPrepare = admin.find((tool) => tool.name === "prepare_billing_change");
+		const adminActions = actionNamesFromInputSchema(adminPrepare?.inputSchema);
+		expect(adminActions).toEqual(expect.arrayContaining(["catalog.publish", "entities.write"]));
+		expect(adminActions).not.toContain("projections.retry");
+		const adminCaps = JSON.parse(
+			(await callRemoteTool(tokens.access_token, "get_mcp_capabilities", sandboxTarget)).content[0]
+				?.text ?? "[]",
+		) as Array<Record<string, unknown>>;
+		expect(adminCaps.find((item) => item.action === "entities.write")).toMatchObject({
+			available: true,
+		});
+		expect(adminCaps.find((item) => item.action === "catalog.publish")).toMatchObject({
+			available: true,
+			capability: "catalog.publish.sandbox",
+		});
+		expect(adminCaps.find((item) => item.action === "projections.retry")).toMatchObject({
+			available: false,
+		});
+	});
+
+	it("hides proposal tools while writes are disabled and keeps reads available", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser, merchantTestScope, true);
+		await createBillingAccount();
+		const config = f.store.config.mcp;
+		if (!config) throw new Error("MCP configuration missing");
+		expect(await toolNames(tokens.access_token)).toContain("get_billing_configuration");
+		config.writesEnabled = false;
+		try {
+			const names = await toolNames(tokens.access_token);
+			expect(names).toHaveLength(expectedReadOnlyToolNames().length);
+			expect([...names].sort()).toEqual(expectedReadOnlyToolNames());
+			for (const name of changeToolNames) expect(names).not.toContain(name);
+			const capabilities = await callRemoteTool(
+				tokens.access_token,
+				"get_mcp_capabilities",
+				sandboxTarget,
+			);
+			expect(capabilities.isError).toBe(true);
+			const prepare = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+				...sandboxTarget,
+				requestKey: "disabled",
+				reason: "Writes are disabled",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a"],
+					body: { externalId: "team-a", kind: "team" },
+				},
+			});
+			expect(prepare.isError).toBe(true);
+			expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+			const read = await callRemoteTool(
+				tokens.access_token,
+				"list_catalog_products",
+				sandboxTarget,
+			);
+			expect(read.isError).not.toBe(true);
+		} finally {
+			config.writesEnabled = true;
+		}
+	});
+
+	it("prepares pending proposals without applying them, redacts snapshots and keeps trusted approval fields", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			permissions: ["operations.write"],
+		});
+		await createBillingAccount();
+		const secret = "synthetic-metadata-secret";
+		const prepared = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "entity-pending",
+			reason: "Create a team",
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: {
+					externalId: "team-a",
+					kind: "team",
+					metadata: {
+						note: secret,
+						link: "https://checkout.example.com/session/live",
+					},
+				},
+			},
+		});
+		expect(prepared.isError).not.toBe(true);
+		const text = prepared.content[0]?.text ?? "";
+		expect(text).not.toContain(secret);
+		expect(text).not.toContain("checkout.example.com");
+		expect(text).not.toContain('"metadata"');
+		const view = JSON.parse(text) as {
+			id: string;
+			status: string;
+			approvalUrl: string;
+			requestHash: string;
+			parameters: string[];
+			scope: Record<string, unknown>;
+			after: Record<string, unknown>;
+		};
+		expect(view.status).toBe("pending");
+		expect(view.approvalUrl).toBe(`${testConfig.origin}/mcp/changes/${view.id}`);
+		expect(view.requestHash).toMatch(/^[a-f0-9]{64}$/);
+		expect(view.parameters).toEqual(["customer-a"]);
+		expect(view.scope).toMatchObject({
+			kind: "merchant",
+			organizationSlug: "acme",
+			projectKey: "example",
+			environment: "sandbox",
+		});
+		expect(view.after).toEqual({ externalId: "team-a", kind: "team" });
+		expect(await f.sql`SELECT id FROM entities`).toHaveLength(0);
+		expect(await f.sql`SELECT * FROM billing_administration_receipts`).toHaveLength(0);
+
+		const listed = await callRemoteTool(tokens.access_token, "list_billing_changes");
+		expect(listed.isError).not.toBe(true);
+		const changes = JSON.parse(listed.content[0]?.text ?? "[]") as Array<Record<string, unknown>>;
+		expect(changes).toHaveLength(1);
+		expect(changes[0]).toMatchObject({ id: view.id, status: "pending" });
+		expect(JSON.stringify(changes)).not.toContain(secret);
+		const fetched = await callRemoteTool(tokens.access_token, "get_billing_change", {
+			id: view.id,
+		});
+		expect(JSON.parse(fetched.content[0]?.text ?? "{}")).toMatchObject({
+			id: view.id,
+			status: "pending",
+		});
+		const cancelled = await callRemoteTool(tokens.access_token, "cancel_billing_change", {
+			id: view.id,
+		});
+		expect(JSON.parse(cancelled.content[0]?.text ?? "{}")).toMatchObject({
+			id: view.id,
+			status: "cancelled",
+		});
+
+		await createBillingAccount("production");
+		const production = { ...sandboxTarget, environment: "production" as const };
+		const preparedProduction = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...production,
+			requestKey: "entity-production",
+			reason: "Create a production team",
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: { externalId: "team-b", kind: "team" },
+			},
+		});
+		expect(preparedProduction.isError).not.toBe(true);
+		const productionView = JSON.parse(preparedProduction.content[0]?.text ?? "{}") as {
+			id: string;
+			requestHash: string;
+			stepUp: { action: string; target: string } | null;
+		};
+		expect(productionView.stepUp).toMatchObject({ action: "operations.write" });
+		expect(productionView.stepUp?.target).toMatch(
+			new RegExp(`^POST /api/platform/mcp/changes/${productionView.id}/approve [a-f0-9]{64}$`),
+		);
+	});
+
+	it("bounds malformed calls without echoing secrets from input", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			permissions: ["operations.write"],
+		});
+		const secret = "synthetic-echo-secret";
+		const malformed = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "malformed",
+			reason: "Malformed call",
+			[`x-${"k".repeat(4000)}`]: secret,
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: { externalId: "team-a", kind: "team" },
+			},
+		});
+		expect(malformed.isError).toBe(true);
+		const malformedText = malformed.content[0]?.text ?? "";
+		expect(malformedText.length).toBeLessThan(500);
+		expect(malformedText).not.toContain(secret);
+		expect(malformedText).not.toContain("kkkk");
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+
+		const malformedRead = await callRemoteTool(tokens.access_token, "get_customer_detail", {
+			...sandboxTarget,
+			customerId: "11111111-1111-4111-8111-111111111111",
+			[`z-${"z".repeat(4000)}`]: secret,
+		});
+		expect(malformedRead.isError).toBe(true);
+		const readText = malformedRead.content[0]?.text ?? "";
+		expect(readText.length).toBeLessThan(500);
+		expect(readText).not.toContain(secret);
+		expect(readText).not.toContain("zzzz");
+	});
+	it("narrows environments and revalidates active grant changes after tools/list", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser, merchantTestScope, true, undefined, {
+			permissions: ["catalog.publish.sandbox"],
+		});
+		const [grant] = await f.sql<{ id: string }[]>`
+			SELECT id FROM platform_mcp_authorizations
+			WHERE approved_at IS NOT NULL ORDER BY created_at DESC LIMIT 1`;
+		if (!grant) throw new Error("Missing approved grant");
+		const initialTools = await toolList(tokens.access_token);
+		const initialPrepare = initialTools.find((tool) => tool.name === "prepare_billing_change");
+		if (!initialPrepare) throw new Error("Missing prepare_billing_change");
+		expect(
+			(initialPrepare.inputSchema.properties as Record<string, Record<string, unknown>>)
+				.environment,
+		).toMatchObject({ enum: ["sandbox"] });
+		expect(actionNamesFromInputSchema(initialPrepare.inputSchema)).toEqual(["catalog.publish"]);
+
+		await createBillingAccount();
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=${JSON.stringify(["catalog.publish.sandbox", "operations.write"])}::text::jsonb WHERE id=${grant.id}`;
+		const written = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "active-grant-entity",
+			reason: "Use a newly selected action",
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: { externalId: "team-a", kind: "team" },
+			},
+		});
+		expect(written.isError).not.toBe(true);
+		const created = JSON.parse(written.content[0]?.text ?? "{}") as { id: string };
+		expect(created.id).toBeTruthy();
+
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=${JSON.stringify(["catalog.publish.sandbox"])}::text::jsonb WHERE id=${grant.id}`;
+		const refused = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "active-grant-removed",
+			reason: "Use a removed action",
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: { externalId: "team-b", kind: "team" },
+			},
+		});
+		expect(refused.isError).toBe(true);
+		expect(JSON.parse(refused.content[0]?.text ?? "{}")).toMatchObject({
+			error: { code: "FORBIDDEN" },
+		});
+
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=${JSON.stringify(["catalog.publish.production"])}::text::jsonb WHERE id=${grant.id}`;
+		const productionTools = await toolList(tokens.access_token);
+		const productionPrepare = productionTools.find(
+			(tool) => tool.name === "prepare_billing_change",
+		);
+		if (!productionPrepare) throw new Error("Missing prepare_billing_change");
+		expect(
+			(productionPrepare.inputSchema.properties as Record<string, Record<string, unknown>>)
+				.environment,
+		).toMatchObject({ enum: ["production"] });
+		const wrongEnvironment = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "active-grant-wrong-env",
+			reason: "Use the wrong environment",
+			change: { action: "catalog.publish", parameters: [], body: catalogBody },
+		});
+		expect(wrongEnvironment.isError).toBe(true);
+		expect(JSON.parse(wrongEnvironment.content[0]?.text ?? "{}")).toMatchObject({
+			error: { code: "FORBIDDEN" },
+		});
+		const production = await callRemoteTool(tokens.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			environment: "production",
+			requestKey: "active-grant-production",
+			reason: "Publish to production",
+			change: { action: "catalog.publish", parameters: [], body: catalogBody },
+		});
+		expect(production.isError).not.toBe(true);
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(2);
+	});
+	it("sanitizes old remote reads, metadata, unsafe links and structured errors over HTTP", async () => {
+		const browser = await owner();
+		const tokens = await redeem(browser);
+		const secret = "synthetic-admin-secret";
+		const original = f.billingPort.dispatch.bind(f.billingPort);
+		const dispatch = spyOn(f.billingPort, "dispatch").mockImplementation(async (command) => {
+			if (command.operation === "customers.search") {
+				return {
+					status: 200,
+					body: {
+						success: true,
+						data: [
+							{
+								customer: {
+									id: "customer-1",
+									email: "payer@example.com",
+									metadata: {
+										note: "metadata-note",
+										secret,
+										link: "https://checkout.example.com/session/live",
+									},
+									adminSecret: secret,
+									signingSecret: secret,
+									customerCode: "customer-code-secret",
+									privateNote: "private-note-secret",
+									paymentUrl: "https://pay.example.com/payment/live",
+									safeUrl: "https://example.com/events",
+								},
+								matchType: "customer_id",
+								matchedValue: "customer-1",
+							},
+						],
+						pagination: { nextCursor: "next-page" },
+					},
+				};
+			}
+			if (command.operation === "account.actions") {
+				return {
+					status: 403,
+					body: {
+						success: false,
+						error: {
+							code: "INVALID_REQUEST",
+							message: `upstream ${secret}`,
+							details: { adminSecret: secret },
+						},
+					},
+				};
+			}
+			if (command.operation === "stats") throw new Error(`unexpected failure ${secret}`);
+			return original(command);
+		});
+		try {
+			const found = await callRemoteTool(tokens.access_token, "find_customer", {
+				...sandboxTarget,
+				query: "customer-1",
+			});
+			expect(found.isError).not.toBe(true);
+			const foundJson = JSON.parse(found.content[0]?.text ?? "{}");
+			expect(foundJson).toEqual({
+				data: [
+					{
+						customer: { id: "customer-1", safeUrl: "https://example.com/events" },
+						matchType: "customer_id",
+						matchedValue: "customer-1",
+					},
+				],
+				nextCursor: "next-page",
+			});
+			for (const leaked of [
+				"payer@example.com",
+				"metadata-note",
+				secret,
+				"customer-code-secret",
+				"private-note-secret",
+				"checkout.example.com",
+				"pay.example.com",
+			]) {
+				expect(found.content[0]?.text ?? "").not.toContain(leaked);
+			}
+
+			const withEmail = await callRemoteTool(tokens.access_token, "find_customer", {
+				...sandboxTarget,
+				query: "customer-1",
+				includeEmail: true,
+			});
+			expect(withEmail.isError).not.toBe(true);
+			expect(withEmail.content[0]?.text ?? "").toContain("payer@example.com");
+			expect(withEmail.content[0]?.text ?? "").not.toContain(secret);
+			expect(withEmail.content[0]?.text ?? "").not.toContain("checkout.example.com");
+
+			const actions = await callRemoteTool(tokens.access_token, "get_available_actions", {
+				...sandboxTarget,
+				billingAccountId: "customer-a",
+			});
+			expect(actions.isError).toBe(true);
+			expect(JSON.parse(actions.content[0]?.text ?? "{}")).toEqual({
+				error: {
+					code: "INVALID_REQUEST",
+					status: 403,
+					message: "The request is invalid.",
+					hint: "Check the tool arguments and try again.",
+				},
+			});
+			expect(actions.content[0]?.text ?? "").not.toContain(secret);
+
+			const stats = await callRemoteTool(tokens.access_token, "get_project_stats", sandboxTarget);
+			expect(stats.isError).toBe(true);
+			expect(JSON.parse(stats.content[0]?.text ?? "{}")).toEqual({
+				error: {
+					code: "BILLING_API_UNAVAILABLE",
+					message: "The billing API could not be reached or returned an unreadable response.",
+				},
+			});
+			expect(stats.content[0]?.text ?? "").not.toContain(secret);
+		} finally {
+			dispatch.mockRestore();
 		}
 	});
 });

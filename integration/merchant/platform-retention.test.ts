@@ -93,7 +93,7 @@ async function change(
 	input: { status: string; createdAt: Date; expiresAt?: Date },
 ) {
 	await sql`INSERT INTO platform_mcp_changes(authorization_id,principal_id,project_instance_id,request_key,request_hash,action,parameters,body,reason,preview,capability,step_up_action,sensitive,scope,status,created_at,expires_at)
-		VALUES(${authorizationId},${who.principalId},gen_random_uuid(),${label},'hash','catalog.publish','[]'::jsonb,'{}'::jsonb,'Retention test','{}'::jsonb,'catalog.publish','catalog.publish',false,'{}'::jsonb,${input.status},${input.createdAt},${input.expiresAt ?? new Date(input.createdAt.getTime() + 15 * 60_000)})`;
+		VALUES(${authorizationId},${who.principalId},gen_random_uuid(),${label},'hash','catalog.publish','[]'::jsonb,'{}'::jsonb,'Retention test','{}'::jsonb,'catalog.publish','catalog.publish',false,'{"kind":"merchant","organizationSlug":"acme","projectKey":"example","environment":"sandbox"}'::jsonb,${input.status},${input.createdAt},${input.expiresAt ?? new Date(input.createdAt.getTime() + 15 * 60_000)})`;
 }
 
 async function labels(query: Promise<readonly object[]>, column: string) {
@@ -416,7 +416,7 @@ describe("platform retention plans", () => {
 			FROM generate_series(1, 300) n`;
 		await sql`INSERT INTO platform_mcp_changes(authorization_id,principal_id,project_instance_id,request_key,request_hash,action,parameters,body,reason,preview,capability,step_up_action,sensitive,scope,status,created_at,expires_at)
 			SELECT a.id, a.principal_id, gen_random_uuid(), 'change-' || a.client_name, 'hash', 'catalog.publish', '[]'::jsonb, '{}'::jsonb,
-				'Retention test', '{}'::jsonb, 'catalog.publish', 'catalog.publish', false, '{}'::jsonb, 'completed',
+				'Retention test', '{}'::jsonb, 'catalog.publish', 'catalog.publish', false, '{"kind":"merchant","organizationSlug":"acme","projectKey":"example","environment":"sandbox"}'::jsonb, 'completed',
 				${recent}::timestamptz, ${live}::timestamptz
 			FROM platform_mcp_authorizations a`;
 		await sql`ANALYZE platform_rate_limits, platform_auth_links, platform_idempotency,

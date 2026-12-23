@@ -63,8 +63,8 @@ async function setup() {
 		}),
 	);
 	const [grant] = await f.sql<{ id: string }[]>`
-		INSERT INTO platform_mcp_authorizations(principal_id,organization_id,client_id,client_name,scopes,expires_at,approved_at)
-		SELECT principal_id,organization_id,'quotum-claude-code','Expiry test','["quotum.read","quotum.billing.write"]'::jsonb,now()+interval '30 days',now()
+		INSERT INTO platform_mcp_authorizations(principal_id,organization_id,client_id,client_name,scopes,permissions,expires_at,approved_at)
+		SELECT principal_id,organization_id,'quotum-claude-code','Expiry test','["quotum.read","quotum.billing.write"]'::jsonb,'["catalog.publish.sandbox","catalog.publish.production","operations.write","operations.recover"]'::jsonb,now()+interval '30 days',now()
 		FROM platform_memberships LIMIT 1 RETURNING id`;
 	if (!grant) throw new Error("Missing grant");
 	const { context } = await new McpAuthorizations(f.store).target(grant.id, target);

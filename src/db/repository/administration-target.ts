@@ -39,6 +39,54 @@ export async function administrationTarget(
 		case "projections.retry":
 			query = sql`SELECT to_jsonb(j) - 'payload' AS target FROM projection_sync_jobs j WHERE j.project_id=${projectId} AND j.id=${account}::uuid`;
 			break;
+		case "catalog.publish":
+			query = sql`SELECT jsonb_build_object(
+				'features', COALESCE((
+					SELECT jsonb_agg(jsonb_build_object('key', feature.key, 'active', feature.active) ORDER BY feature.key)
+					FROM features feature WHERE feature.project_id = project.id
+				), '[]'::jsonb),
+				'plans', COALESCE((
+					SELECT jsonb_agg(jsonb_build_object('key', plan.key, 'active', plan.active) ORDER BY plan.key)
+					FROM plans plan WHERE plan.project_id = project.id
+				), '[]'::jsonb)
+			) AS target FROM projects project WHERE project.id = ${projectId}`;
+			break;
+		case "webhooks.deliveries.retry":
+			query = sql`SELECT jsonb_build_object(
+				'projectId', delivery.project_id,
+				'id', delivery.id,
+				'endpointId', delivery.endpoint_id,
+				'eventId', delivery.event_id,
+				'eventType', event.type,
+				'billingAccountId', customer.billing_account_id,
+				'status', delivery.status,
+				'attempts', delivery.attempts,
+				'nextAttemptAt', delivery.next_attempt_at,
+				'lastStatusCode', delivery.last_status_code,
+				'lastAttemptAt', delivery.last_attempt_at,
+				'deliveredAt', delivery.delivered_at,
+				'occurredAt', event.occurred_at,
+				'createdAt', delivery.created_at,
+				'endpoint', jsonb_build_object(
+					'id', endpoint.id,
+					'enabled', endpoint.enabled,
+					'disabledReason', endpoint.disabled_reason,
+					'secretGeneration', endpoint.secret_generation,
+					'previousSecretExpiresAt', endpoint.previous_secret_expires_at,
+					'failingSince', endpoint.failing_since,
+					'createdAt', endpoint.created_at,
+					'updatedAt', endpoint.updated_at
+				)
+			) AS target
+			FROM webhook_deliveries delivery
+			JOIN domain_events event
+				ON event.project_id = delivery.project_id AND event.id = delivery.event_id
+			JOIN webhook_endpoints endpoint
+				ON endpoint.project_id = delivery.project_id AND endpoint.id = delivery.endpoint_id
+			LEFT JOIN customers customer
+				ON customer.project_id = event.project_id AND customer.id = event.customer_id
+			WHERE delivery.project_id = ${projectId} AND delivery.id = ${account}::uuid`;
+			break;
 		default:
 			return null;
 	}

@@ -54,6 +54,7 @@ export interface MerchantConfig {
 	mcp?: {
 		origin: string;
 		writesEnabled?: boolean;
+		sandboxExecutionEnabled?: boolean;
 		/** Review lifetime for new proposals and their domain previews, in seconds. */
 		proposalTtlSeconds?: number;
 		proposalLimits?: Partial<McpProposalLimits>;
@@ -142,7 +143,8 @@ export function loadOptionalMerchantConfig(
 	// Remote MCP authorizes through merchant sign-in, so a headless process cannot serve it.
 	if (
 		booleanSetting(env, "QUOTUM_MCP_ENABLED", false) ||
-		booleanSetting(env, "QUOTUM_MCP_WRITES_ENABLED", false)
+		booleanSetting(env, "QUOTUM_MCP_WRITES_ENABLED", false) ||
+		booleanSetting(env, "QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED", false)
 	)
 		throw new Error("QUOTUM_MCP_ENABLED=true requires the merchant platform");
 	return null;
@@ -164,6 +166,13 @@ export function loadMerchantConfig(
 	const writesEnabled = booleanSetting(env, "QUOTUM_MCP_WRITES_ENABLED", false);
 	if (writesEnabled && !booleanSetting(env, "QUOTUM_MCP_ENABLED", false))
 		throw new Error("QUOTUM_MCP_WRITES_ENABLED requires QUOTUM_MCP_ENABLED");
+	const sandboxExecutionEnabled = booleanSetting(
+		env,
+		"QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED",
+		false,
+	);
+	if (sandboxExecutionEnabled && !writesEnabled)
+		throw new Error("QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED requires QUOTUM_MCP_WRITES_ENABLED");
 	let mcp: MerchantConfig["mcp"] = null;
 	if (booleanSetting(env, "QUOTUM_MCP_ENABLED", false)) {
 		const value = required(env, "QUOTUM_MCP_PUBLIC_ORIGIN");
@@ -181,6 +190,7 @@ export function loadMerchantConfig(
 		mcp = {
 			origin: value,
 			writesEnabled,
+			sandboxExecutionEnabled,
 			proposalTtlSeconds: proposalTtlSeconds(
 				positiveIntegerSetting(
 					env,

@@ -1,10 +1,14 @@
 import { createHash } from "node:crypto";
-import { BillingError } from "../billing/errors";
+import { previewSchema } from "../app/catalog-routes";
+import { entityBody } from "../app/controls-routes";
+import { BillingError, PersistenceConflictError } from "../billing/errors";
 import type { BillingRepository } from "../db/repository";
 import type {
+	BillingChangeApplyOptions,
 	BillingChangeContext,
 	BillingChangeInput,
 	BillingChangePreview,
+	BillingChangeResult,
 	BillingChangesPort,
 } from "../platform/application/billing-changes";
 import type {
@@ -13,9 +17,57 @@ import type {
 } from "../platform/application/billing-port";
 import { canonicalJson } from "../platform/step-up";
 import type { PreviewOptions } from "../shared/preview-lifetime";
-import { billingChangeActions } from "./billing-change-actions";
+import {
+	type Action,
+	billingChangeDescriptors,
+	type WebhookChangeAction,
+} from "./billing-change-actions";
+import {
+	assertMerchantCommercialInput,
+	commercialChangeAction,
+	commercialFailureResult,
+	sanitizeCommercialMutationResult,
+	sanitizeRecoveredCommercialResult,
+} from "./billing-change-commercial";
+import {
+	canExecuteDirectly as canExecuteBillingChangeDirectly,
+	isDirectExecutableAction,
+} from "./billing-change-sandbox";
+import {
+	assertWebhookTargetUsable,
+	isWebhookChangeActionName,
+	missingWebhookTargetError,
+	parseWebhookChangeInput,
+	readWebhookTarget,
+	sanitizeWebhookMutationResult,
+	webhookChangeCommand,
+} from "./billing-change-webhooks";
 
 const hash = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+type CombinedAction = Action | WebhookChangeAction;
+const isWebhookAction = (action: CombinedAction): action is WebhookChangeAction =>
+	isWebhookChangeActionName(action.action);
+
+function parseBody<T>(
+	schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
+	value: unknown,
+): T {
+	const parsed = schema.safeParse(value);
+	if (!parsed.success)
+		throw new BillingError("Invalid billing change input", "INVALID_REQUEST", 400);
+	return parsed.data;
+}
+
+function withPreviewToken(
+	body: unknown,
+	previewToken: string | undefined,
+): Record<string, unknown> {
+	if (!isRecord(body))
+		throw new BillingError("Invalid billing change input", "INVALID_REQUEST", 400);
+	return { ...body, previewToken };
+}
 
 /**
  * A read without the time it was generated. `generatedAt` says when the answer was produced, not
@@ -23,8 +75,8 @@ const hash = (value: unknown) => createHash("sha256").update(canonicalJson(value
  * every change reviewed through such a read (the account summary) would be refused as stale.
  */
 function withoutReadTime(body: unknown): unknown {
-	if (typeof body !== "object" || body === null || Array.isArray(body)) return body;
-	const { generatedAt: _ignored, ...rest } = body as Record<string, unknown>;
+	if (!isRecord(body)) return body;
+	const { generatedAt: _ignored, ...rest } = body;
 	return "data" in rest ? { ...rest, data: withoutReadTime(rest.data) } : rest;
 }
 export function createBillingChangesPort(
@@ -32,8 +84,8 @@ export function createBillingChangesPort(
 	makePort: (repository: BillingRepository) => MerchantBillingPort,
 ): BillingChangesPort {
 	const port = makePort(repo);
-	const descriptor = (input: BillingChangeInput) => {
-		const found = billingChangeActions.find((a) => a.action === input.action);
+	const descriptor = (input: BillingChangeInput): CombinedAction => {
+		const found = billingChangeDescriptors.find((a) => a.action === input.action);
 		if (!found) throw new BillingError("Unsupported billing action", "INVALID_REQUEST", 400);
 		return found;
 	};
@@ -42,7 +94,8 @@ export function createBillingChangesPort(
 		input: BillingChangeInput,
 		key: string | null,
 	): MerchantBillingCommand => ({
-		...context,
+		projectInstanceId: context.projectInstanceId,
+		actor: context.actor,
 		operation: descriptor(input).action,
 		parameters: input.parameters,
 		body: input.body,
@@ -56,14 +109,13 @@ export function createBillingChangesPort(
 		repository: BillingRepository = repo,
 	) => {
 		const a = descriptor(input);
-		const body = input.body as Record<string, unknown>;
-		const cmd = command(context, input, null);
 		const query: Record<string, string> = {};
-		if (a.read === "topups" && typeof body.featureKey === "string")
-			query.featureKey = body.featureKey;
-		if (typeof body.entityId === "string") query.entityId = body.entityId;
+		if (a.read === "topups" && isRecord(input.body) && typeof input.body.featureKey === "string")
+			query.featureKey = input.body.featureKey;
+		if (isRecord(input.body) && typeof input.body.entityId === "string")
+			query.entityId = input.body.entityId;
 		const result = await p.dispatch({
-			...cmd,
+			...command(context, input, null),
 			operation: a.read,
 			parameters: input.parameters,
 			body: undefined,
@@ -85,18 +137,49 @@ export function createBillingChangesPort(
 		const configuration = withoutReadTime(result.body);
 		return target === null ? configuration : { configuration, target };
 	};
+	const parseInput = (a: CombinedAction, requested: BillingChangeInput): BillingChangeInput => {
+		if (isWebhookAction(a)) return parseWebhookChangeInput(a, requested);
+		const params = a.parameters.safeParse(requested.parameters);
+		const body = a.body.safeParse(requested.body);
+		if (!params.success || !body.success)
+			throw new BillingError("Invalid billing change input", "INVALID_REQUEST", 400);
+		return { action: a.action, parameters: params.data, body: body.data };
+	};
 	const prepare = async (
 		context: BillingChangeContext,
 		requested: BillingChangeInput,
 		previewOptions?: PreviewOptions,
 	): Promise<BillingChangePreview> => {
 		const a = descriptor(requested);
-		const params = a.parameters.safeParse(requested.parameters),
-			body = a.body.safeParse(requested.body);
-		if (!params.success || !body.success)
-			throw new BillingError("Invalid billing change input", "INVALID_REQUEST", 400);
-		const input = { action: a.action, parameters: params.data, body: body.data };
-		const before = await snapshot(port, context, input);
+		if (a.action === commercialChangeAction) assertMerchantCommercialInput(requested.body);
+		const input = parseInput(a, requested);
+		if (isWebhookAction(a)) {
+			const snapshot = await readWebhookTarget(a, input, context, repo, (command) =>
+				port.dispatch(command),
+			);
+			if (snapshot === null) throw missingWebhookTargetError(a.action);
+			assertWebhookTargetUsable(a.action, snapshot.raw);
+			return {
+				input,
+				before: snapshot.visible,
+				after: input.body,
+				fingerprint: hash(snapshot.fingerprint),
+			};
+		}
+		let before: unknown;
+		try {
+			before = await snapshot(port, context, input);
+		} catch (error) {
+			if (a.action === commercialChangeAction) {
+				const status = error instanceof BillingError ? error.status : 502;
+				throw new BillingError(
+					"Cannot read the target of this change",
+					"BILLING_CHANGE_PREVIEW_FAILED",
+					status,
+				);
+			}
+			throw error;
+		}
 		if (!a.preview) {
 			if (!a.external) {
 				const validation = await repo.previewAdministration((repository) =>
@@ -113,35 +196,156 @@ export function createBillingChangesPort(
 			}
 			return { input, before, after: input.body, fingerprint: hash(before) };
 		}
-		const result = await port.dispatch({
-			...command(context, input, null),
-			operation: a.preview,
-			previewOptions,
-		});
-		if (result.status >= 400)
+		let previewResult: { status: number; body: unknown };
+		try {
+			previewResult = await port.dispatch({
+				...command(context, input, null),
+				operation: a.preview,
+				previewOptions,
+			});
+		} catch (error) {
+			if (a.action === commercialChangeAction) {
+				const status = error instanceof BillingError ? error.status : 502;
+				throw new BillingError(
+					"The billing preview was rejected",
+					"BILLING_CHANGE_PREVIEW_FAILED",
+					status,
+				);
+			}
+			throw error;
+		}
+		if (previewResult.status >= 400) {
+			if (a.action === commercialChangeAction)
+				throw new BillingError(
+					"The billing preview was rejected",
+					"BILLING_CHANGE_PREVIEW_FAILED",
+					previewResult.status,
+				);
 			throw new BillingError(
 				"The billing preview was rejected",
 				"BILLING_CHANGE_PREVIEW_FAILED",
-				result.status,
-				{ details: { response: result.body } },
+				previewResult.status,
+				{ details: { response: previewResult.body } },
 			);
-		const data = (result.body as { data: { previewToken: string; expiresAt?: string } }).data;
+		}
+		const data =
+			isRecord(previewResult.body) && isRecord(previewResult.body.data)
+				? previewResult.body.data
+				: null;
+		if (data === null || typeof data.previewToken !== "string") {
+			if (a.action === commercialChangeAction)
+				throw new BillingError(
+					"The billing preview was rejected",
+					"BILLING_CHANGE_PREVIEW_FAILED",
+					previewResult.status,
+				);
+			throw new BillingError(
+				"The billing preview was rejected",
+				"BILLING_CHANGE_PREVIEW_FAILED",
+				previewResult.status,
+				{ details: { response: previewResult.body } },
+			);
+		}
 		return {
 			input,
 			before,
 			after: Object.fromEntries(Object.entries(data).filter(([key]) => key !== "previewToken")),
 			fingerprint: hash(before),
 			previewToken: data.previewToken,
-			expiresAt: data.expiresAt,
+			...(typeof data.expiresAt === "string" ? { expiresAt: data.expiresAt } : {}),
 		};
 	};
+	const failure = (error: BillingError) => ({
+		status: error.status,
+		body: { success: false, error: { code: error.code, message: error.message } },
+	});
+	const authorizeDirect = (
+		context: BillingChangeContext,
+		preview: BillingChangePreview,
+	): Action => {
+		if (context.environment !== "sandbox")
+			throw new PersistenceConflictError("Direct billing changes are only allowed in sandbox.");
+		if (
+			!preview ||
+			typeof preview !== "object" ||
+			!preview.input ||
+			typeof preview.input !== "object"
+		)
+			throw new PersistenceConflictError(
+				"This billing change is not eligible for direct execution.",
+			);
+		const a = descriptor(preview.input);
+		if (isWebhookAction(a) || !isDirectExecutableAction(a.action))
+			throw new PersistenceConflictError("This billing change cannot be applied directly.");
+		if (!canExecuteBillingChangeDirectly(preview))
+			throw new PersistenceConflictError(
+				"This billing change is not eligible for direct execution.",
+			);
+		return a;
+	};
+	const applyWebhook = async (
+		context: BillingChangeContext,
+		a: WebhookChangeAction,
+		preview: BillingChangePreview,
+		key: string,
+	): Promise<BillingChangeResult> => {
+		let input: BillingChangeInput;
+		try {
+			input = parseWebhookChangeInput(a, preview.input);
+		} catch (error) {
+			if (error instanceof BillingError) return failure(error);
+			throw error;
+		}
+		const execute = async (repository: BillingRepository) => {
+			const p = makePort(repository);
+			const snapshot = await readWebhookTarget(a, input, context, repository, (command) =>
+				p.dispatch(command),
+			);
+			if (snapshot === null || hash(snapshot.fingerprint) !== preview.fingerprint)
+				throw new BillingError(
+					"The reviewed state changed. Prepare a new proposal.",
+					"BILLING_CHANGE_STALE",
+					409,
+				);
+			const result = await p.dispatch(webhookChangeCommand(context, input, key));
+			const sanitized = sanitizeWebhookMutationResult(a.action, result);
+			return {
+				response: { status: sanitized.result.status, body: sanitized.result.body },
+				...(sanitized.disclosure === undefined
+					? {}
+					: { transient: { disclosure: sanitized.disclosure } }),
+			};
+		};
+		try {
+			const attempt = await repo.withAdministrationReceipt(
+				context.projectInstanceId,
+				key,
+				hash(input),
+				execute,
+				{ transient: true },
+			);
+			const disclosure = attempt.transient?.disclosure;
+			return {
+				status: attempt.response.status,
+				body: attempt.response.body,
+				...(disclosure === undefined ? {} : { disclosure }),
+			};
+		} catch (error) {
+			if (error instanceof BillingError) return failure(error);
+			throw error;
+		}
+	};
 	return {
-		actions: billingChangeActions.map(({ action, capability, stepUpAction, alwaysSensitive }) => ({
-			action,
-			capability,
-			stepUpAction,
-			alwaysSensitive,
-		})),
+		actions: billingChangeDescriptors.map(
+			({ action, capability, stepUpAction, alwaysSensitive, scope }) => ({
+				action,
+				capability,
+				stepUpAction,
+				alwaysSensitive,
+				...(scope === undefined ? {} : { scope }),
+			}),
+		),
+		canExecuteDirectly: canExecuteBillingChangeDirectly,
 		async inspect(context, input) {
 			const resources = [
 				"entities",
@@ -163,7 +367,8 @@ export function createBillingChangesPort(
 			if (!resource)
 				throw new BillingError("Unsupported configuration resource", "INVALID_REQUEST", 400);
 			const result = await port.dispatch({
-				...context,
+				projectInstanceId: context.projectInstanceId,
+				actor: context.actor,
 				operation: resource,
 				parameters: input.parameters,
 				query: input.query,
@@ -179,30 +384,78 @@ export function createBillingChangesPort(
 			return result.body;
 		},
 		prepare,
-		recover: (context, key) => repo.administrationReceipt(context.projectInstanceId, key),
-		async apply(context, preview, key) {
-			const a = descriptor(preview.input);
+		recover: async (context, key) => {
+			const recovered = await repo.administrationReceipt(context.projectInstanceId, key);
+			return recovered === null ? null : sanitizeRecoveredCommercialResult(recovered);
+		},
+		async apply(context, preview, key, options?: BillingChangeApplyOptions) {
+			const direct = options?.direct === true;
+			let a: Action;
+			if (direct) {
+				try {
+					a = authorizeDirect(context, preview);
+				} catch (error) {
+					if (error instanceof BillingError) return failure(error);
+					throw error;
+				}
+			} else {
+				a = descriptor(preview.input);
+			}
+			if (isWebhookAction(a)) return await applyWebhook(context, a, preview, key);
 			const execute = async (repository: BillingRepository) => {
+				const input = direct ? parseInput(a, preview.input) : preview.input;
+				if (a.action === commercialChangeAction) assertMerchantCommercialInput(input.body);
 				const p = makePort(repository);
-				if (hash(await snapshot(p, context, preview.input, repository)) !== preview.fingerprint)
+				const liveBefore = await snapshot(p, context, input, repository);
+				if (hash(liveBefore) !== preview.fingerprint)
 					throw new BillingError(
 						"The reviewed state changed. Prepare a new proposal.",
 						"BILLING_CHANGE_STALE",
 						409,
 					);
-				const cmd = command(context, preview.input, key);
+				if (direct) {
+					if (
+						!canExecuteBillingChangeDirectly({
+							...preview,
+							input,
+							before: liveBefore,
+						})
+					)
+						throw new PersistenceConflictError(
+							"This billing change is not eligible for direct execution.",
+						);
+					if (a.action === "catalog.publish") {
+						const body = parseBody(previewSchema, input.body);
+						const cmd = command(context, input, key);
+						cmd.body = { ...body, previewToken: preview.previewToken };
+						return await p.dispatch(cmd);
+					}
+					if (a.action === "entities.write") {
+						const body = parseBody(entityBody, input.body);
+						const [billingAccountId] = input.parameters;
+						if (input.parameters.length !== 1 || billingAccountId === undefined)
+							throw new BillingError("Invalid billing change input", "INVALID_REQUEST", 400);
+						const entity = await repository.controlsEnterprise.insertNewEntity(
+							{ projectInstanceId: context.projectInstanceId },
+							{ billingAccountId, ...body },
+						);
+						return { status: 201, body: { success: true, data: entity } };
+					}
+					throw new PersistenceConflictError("This billing change cannot be applied directly.");
+				}
+				const cmd = command(context, input, key);
 				if (a.preview)
 					cmd.body =
-						a.action === "commercial.execute"
+						a.action === commercialChangeAction
 							? { previewToken: preview.previewToken }
-							: { ...(preview.input.body as object), previewToken: preview.previewToken };
-				return p.dispatch(cmd);
+							: withPreviewToken(input.body, preview.previewToken);
+				const dispatched = await p.dispatch(cmd);
+				return a.action === commercialChangeAction
+					? sanitizeCommercialMutationResult(dispatched)
+					: dispatched;
 			};
-			if (a.external) {
-				// Provider actions retain their own durable key; an uncertain event replay is never blindly rerun.
-				return execute(repo);
-			}
 			try {
+				if (a.external) return await execute(repo);
 				return await repo.withAdministrationReceipt(
 					context.projectInstanceId,
 					key,
@@ -210,11 +463,12 @@ export function createBillingChangesPort(
 					execute,
 				);
 			} catch (error) {
-				if (error instanceof BillingError)
-					return {
-						status: error.status,
-						body: { success: false, error: { code: error.code, message: error.message } },
-					};
+				if (a.action === commercialChangeAction) {
+					if (error instanceof BillingError)
+						return commercialFailureResult(error.status, error.code);
+					return commercialFailureResult(502, "COMMERCIAL_CHANGE_FAILED");
+				}
+				if (error instanceof BillingError) return failure(error);
 				throw error;
 			}
 		},

@@ -54,6 +54,7 @@ describe("merchant deployment URLs", () => {
 		).toEqual({
 			origin: "https://api.example.com",
 			writesEnabled: false,
+			sandboxExecutionEnabled: false,
 			proposalTtlSeconds: 3600,
 			proposalLimits: MCP_PROPOSAL_LIMITS,
 		});
@@ -68,6 +69,7 @@ describe("merchant deployment URLs", () => {
 			).toEqual({
 				origin,
 				writesEnabled: false,
+				sandboxExecutionEnabled: false,
 				proposalTtlSeconds: 3600,
 				proposalLimits: MCP_PROPOSAL_LIMITS,
 			});
@@ -186,6 +188,56 @@ it("MCP billing writes require an enabled remote transport and explicit opt-in",
 	expect(() => loadMerchantConfig({ ...merchantEnv, QUOTUM_MCP_WRITES_ENABLED: "yes" })).toThrow(
 		"QUOTUM_MCP_WRITES_ENABLED must be true or false",
 	);
+});
+
+describe("MCP sandbox execution flag", () => {
+	const mcpEnv = {
+		...merchantEnv,
+		QUOTUM_MCP_ENABLED: "true",
+		QUOTUM_MCP_PUBLIC_ORIGIN: "https://api.example.com",
+	};
+	it("defaults off and is independent of the writes flag", () => {
+		expect(loadMerchantConfig(mcpEnv).mcp?.sandboxExecutionEnabled).toBe(false);
+		expect(
+			loadMerchantConfig({ ...mcpEnv, QUOTUM_MCP_WRITES_ENABLED: "true" }).mcp
+				?.sandboxExecutionEnabled,
+		).toBe(false);
+		expect(
+			loadMerchantConfig({
+				...mcpEnv,
+				QUOTUM_MCP_WRITES_ENABLED: "true",
+				QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED: "true",
+			}).mcp?.sandboxExecutionEnabled,
+		).toBe(true);
+	});
+	it("requires MCP writes and validates its strict boolean value", () => {
+		expect(() =>
+			loadMerchantConfig({ ...mcpEnv, QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED: "true" }),
+		).toThrow("QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED requires QUOTUM_MCP_WRITES_ENABLED");
+		expect(() =>
+			loadMerchantConfig({ ...mcpEnv, QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED: "yes" }),
+		).toThrow("QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED must be true or false");
+		expect(() =>
+			loadOptionalMerchantConfig({
+				QUOTUM_CONSOLE_ENABLED: "false",
+				QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED: "true",
+			}),
+		).toThrow("QUOTUM_MCP_ENABLED=true requires the merchant platform");
+	});
+	it("validates programmatic merchant configuration before persistence is used", () => {
+		const config = loadMerchantConfig(mcpEnv);
+		expect(
+			() =>
+				new MerchantStore({} as never, {
+					...config,
+					mcp: {
+						origin: "https://api.example.com",
+						writesEnabled: false,
+						sandboxExecutionEnabled: true,
+					},
+				}),
+		).toThrow("MCP sandbox execution requires MCP writes");
+	});
 });
 
 describe("organization project limit", () => {

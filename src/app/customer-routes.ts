@@ -47,7 +47,7 @@ export interface CustomerRoutesDependencies {
  * `hosted` (the default) answers the Stripe page's `url`; `embedded` answers the `clientSecret` an
  * Embedded Checkout form mounts with, returns to `successUrl` and takes no `cancelUrl`.
  */
-const checkoutUiModeSchema = z.enum(["hosted", "embedded"]);
+export const checkoutUiModeSchema = z.enum(["hosted", "embedded"]);
 
 const stripeCheckoutSessionBodySchema = z
 	.object({
@@ -102,8 +102,8 @@ const stripeSubscriptionChangeBodySchema = z
 	})
 	.strict();
 
-const commercialActionIntentSchema = z.discriminatedUnion("kind", [
-	z
+export const commercialActionIntentSchemas = {
+	checkoutPlan: z
 		.object({
 			kind: z.literal("checkout_plan"),
 			planKey: z.string().trim().min(1),
@@ -122,7 +122,7 @@ const commercialActionIntentSchema = z.discriminatedUnion("kind", [
 			uiMode: checkoutUiModeSchema.optional(),
 		})
 		.strict(),
-	z
+	checkoutProduct: z
 		.object({
 			kind: z.literal("checkout_product"),
 			productKey: z.string().trim().min(1),
@@ -140,7 +140,7 @@ const commercialActionIntentSchema = z.discriminatedUnion("kind", [
 			uiMode: checkoutUiModeSchema.optional(),
 		})
 		.strict(),
-	z
+	subscriptionChange: z
 		.object({
 			kind: z.literal("subscription_change"),
 			externalSubscriptionId: z.string().trim().min(1),
@@ -163,20 +163,20 @@ const commercialActionIntentSchema = z.discriminatedUnion("kind", [
 				.optional(),
 		})
 		.strict(),
-	z
+	cancel: z
 		.object({
 			kind: z.literal("cancel"),
 			externalSubscriptionId: z.string().trim().min(1),
 			effectiveMode: z.enum(["immediate", "period_end"]),
 		})
 		.strict(),
-	z
+	uncancel: z
 		.object({
 			kind: z.literal("uncancel"),
 			externalSubscriptionId: z.string().trim().min(1),
 		})
 		.strict(),
-	z
+	refund: z
 		.object({
 			kind: z.literal("refund"),
 			target: z.discriminatedUnion("type", [
@@ -203,7 +203,7 @@ const commercialActionIntentSchema = z.discriminatedUnion("kind", [
 				path: ["cancelImmediately"],
 			},
 		),
-	z
+	setupPayment: z
 		.object({
 			kind: z.literal("setup_payment"),
 			/**
@@ -226,6 +226,16 @@ const commercialActionIntentSchema = z.discriminatedUnion("kind", [
 				.optional(),
 		})
 		.strict(),
+} as const;
+
+const commercialActionIntentSchema = z.discriminatedUnion("kind", [
+	commercialActionIntentSchemas.checkoutPlan,
+	commercialActionIntentSchemas.checkoutProduct,
+	commercialActionIntentSchemas.subscriptionChange,
+	commercialActionIntentSchemas.cancel,
+	commercialActionIntentSchemas.uncancel,
+	commercialActionIntentSchemas.refund,
+	commercialActionIntentSchemas.setupPayment,
 ]);
 
 export const commercialActionPreviewBodySchema = z

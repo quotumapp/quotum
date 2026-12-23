@@ -104,9 +104,16 @@ describe("composeRuntimeApp request scopes", () => {
 		expect(calls).toHaveLength(6);
 	});
 
-	it("reports unexpected MCP errors with request context without returning diagnostics", async () => {
-		const failure = new Error("private database failure");
-		const reports: Array<{ error: unknown; route: string; requestId: string }> = [];
+	it("reports unexpected MCP errors with sanitized request context without returning diagnostics", async () => {
+		const failure = new Error("private database failure synthetic-admin-secret");
+		const reports: Array<{
+			error: unknown;
+			route: string;
+			requestId: string;
+			method: string;
+			path: string;
+			request: Request;
+		}> = [];
 		const remoteMcp = createRemoteMcpApp({
 			store: {
 				config: { origin: "https://app.example.test", mcp: { origin: "https://api.example.test" } },
@@ -121,12 +128,91 @@ describe("composeRuntimeApp request scopes", () => {
 			},
 		});
 		const app = composeRuntimeApp({ staff: staffApp(), merchant: merchantApp(), remoteMcp });
-		const response = await app.fetch(new Request("https://api.example.test/mcp"));
+		const response = await app.fetch(
+			new Request("https://api.example.test/mcp?userArgument=synthetic-admin-secret", {
+				method: "POST",
+				headers: {
+					authorization: "Bearer synthetic-admin-secret",
+					"x-user-argument": "synthetic-admin-secret",
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ argument: "synthetic-admin-secret" }),
+			}),
+		);
 		expect(response.status).toBe(503);
-		expect(await response.text()).not.toContain("private database failure");
+		expect(await response.text()).not.toContain("synthetic-admin-secret");
 		expect(reports).toHaveLength(1);
-		expect(reports[0]?.error).toBe(failure);
-		expect(reports[0]?.requestId).toBe(response.headers.get("x-request-id") ?? "");
+		const reported = reports[0];
+		if (!reported) throw new Error("Missing unexpected error report");
+		expect(reported.error).toBeInstanceOf(Error);
+		expect((reported.error as Error).message).toBe("temporarily_unavailable");
+		expect(reported.error).not.toBe(failure);
+		expect(reported.requestId).toBe(response.headers.get("x-request-id") ?? "");
+		expect(reported.method).toBe("POST");
+		expect(reported.path).toBe("/mcp");
+		expect(reported.route).toBe("/mcp");
+		expect(reported.request.url).toBe("https://api.example.test/mcp");
+		expect(reported.request.method).toBe("POST");
+		expect(reported.request.headers.get("authorization")).toBeNull();
+		expect(JSON.stringify(reported)).not.toContain("synthetic-admin-secret");
+		expect(JSON.stringify(reported)).not.toContain("private database failure");
+	});
+
+	it("keeps OAuth failure reports free of request credentials and upstream error text", async () => {
+		const secret = "synthetic-oauth-admin-secret";
+		const reports: Array<{
+			error: unknown;
+			method: string;
+			path: string;
+			route: string;
+			status: number;
+			code: string;
+			request: Request;
+		}> = [];
+		const remoteMcp = createRemoteMcpApp({
+			store: {
+				config: { origin: "https://app.example.test", mcp: { origin: "https://api.example.test" } },
+				async rateLimit() {},
+			} as unknown as MerchantStore,
+			auth: {
+				handler: async () => {
+					throw new Error(`oauth upstream failure ${secret}`);
+				},
+			} as unknown as MerchantAuth,
+			port: {} as MerchantBillingPort,
+			onUnexpectedError: (error, report) => {
+				reports.push({ error, ...report });
+			},
+		});
+		const response = await remoteMcp.handle(
+			new Request(`https://api.example.test/oauth/token?userArgument=${secret}`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/x-www-form-urlencoded",
+					authorization: `Bearer ${secret}`,
+				},
+				body: new URLSearchParams({
+					grant_type: "authorization_code",
+					client_id: "quotum-claude-code",
+					code: secret,
+				}).toString(),
+			}),
+		);
+		expect(response.status).toBe(503);
+		expect(await response.text()).not.toContain(secret);
+		expect(reports).toHaveLength(1);
+		const reported = reports[0];
+		if (!reported) throw new Error("Missing unexpected OAuth error report");
+		expect(reported.error).toBeInstanceOf(Error);
+		expect((reported.error as Error).message).toBe("temporarily_unavailable");
+		expect(reported.status).toBe(503);
+		expect(reported.code).toBe("temporarily_unavailable");
+		expect(reported.method).toBe("POST");
+		expect(reported.path).toBe("/oauth/token");
+		expect(reported.route).toBe("/oauth/token");
+		expect(reported.request.url).toBe("https://api.example.test/oauth/token");
+		expect(reported.request.headers.get("authorization")).toBeNull();
+		expect(JSON.stringify(reported)).not.toContain(secret);
 	});
 
 	it("runs /api inside only the merchant scope and the fallback inside only the staff scope", async () => {

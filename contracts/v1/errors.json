@@ -16,7 +16,7 @@
     {
       "code": "ACTION_MISMATCH",
       "sources": [
-        "src/platform/mcp/routes.ts",
+        "src/platform/mcp/changes.ts",
         "src/platform/step-up.ts"
       ]
     },
@@ -24,7 +24,13 @@
       "code": "ACTION_REJECTED",
       "sources": [
         "src/platform/app.ts",
+        "src/platform/connections/service.ts",
+        "src/platform/mcp/change-access.ts",
+        "src/platform/mcp/change-policy.ts",
+        "src/platform/mcp/change-records.ts",
         "src/platform/mcp/changes.ts",
+        "src/platform/mcp/management-actions.ts",
+        "src/platform/mcp/management.ts",
         "src/platform/step-up.ts"
       ]
     },
@@ -75,6 +81,7 @@
     {
       "code": "ALREADY_MEMBER",
       "sources": [
+        "src/platform/mcp/management.ts",
         "src/platform/team.ts"
       ]
     },
@@ -179,8 +186,16 @@
       ]
     },
     {
+      "code": "BILLING_API_UNAVAILABLE",
+      "sources": [
+        "src/composition/mcp-billing-tools.ts",
+        "src/composition/mcp-port-fetch.ts"
+      ]
+    },
+    {
       "code": "BILLING_CHANGE_PREVIEW_FAILED",
       "sources": [
+        "src/composition/billing-change-webhooks.ts",
         "src/composition/billing-changes.ts"
       ]
     },
@@ -367,13 +382,15 @@
       "code": "CONNECTION_CHANGED",
       "sources": [
         "src/platform/connections/lifecycle.ts",
-        "src/platform/connections/oauth.ts"
+        "src/platform/connections/oauth.ts",
+        "src/platform/mcp/management.ts"
       ]
     },
     {
       "code": "CONNECTION_DRAFT_EXPIRED",
       "sources": [
-        "src/platform/connections/lifecycle.ts"
+        "src/platform/connections/lifecycle.ts",
+        "src/platform/mcp/management.ts"
       ]
     },
     {
@@ -386,7 +403,8 @@
       "code": "CONNECTION_NOT_FOUND",
       "sources": [
         "src/platform/connections/lifecycle.ts",
-        "src/platform/connections/repository.ts"
+        "src/platform/connections/repository.ts",
+        "src/platform/mcp/management.ts"
       ]
     },
     {
@@ -411,7 +429,8 @@
     {
       "code": "CONNECTION_VALIDATION_REQUIRED",
       "sources": [
-        "src/platform/connections/lifecycle.ts"
+        "src/platform/connections/lifecycle.ts",
+        "src/platform/mcp/management.ts"
       ]
     },
     {
@@ -435,7 +454,10 @@
         "src/platform/connections/operator-gate.ts",
         "src/platform/connections/service.ts",
         "src/platform/mcp/authorization.ts",
+        "src/platform/mcp/change-access.ts",
+        "src/platform/mcp/change-records.ts",
         "src/platform/mcp/changes.ts",
+        "src/platform/mcp/management.ts",
         "src/platform/step-up.ts"
       ]
     },
@@ -589,7 +611,10 @@
       "code": "FORBIDDEN",
       "sources": [
         "src/platform/mcp/authorization.ts",
+        "src/platform/mcp/change-access.ts",
         "src/platform/mcp/changes.ts",
+        "src/platform/mcp/management.ts",
+        "src/platform/mcp/permissions.ts",
         "src/platform/security.ts",
         "src/platform/store.ts"
       ]
@@ -674,6 +699,12 @@
       ]
     },
     {
+      "code": "HTTP_ERROR",
+      "sources": [
+        "src/composition/merchant-mcp-reads.ts"
+      ]
+    },
+    {
       "code": "IDEMPOTENCY_CONFLICT",
       "sources": [
         "src/app/commercial-actions.ts",
@@ -694,6 +725,7 @@
         "src/db/repository/webhook-endpoints.ts",
         "src/platform/connections/lifecycle.ts",
         "src/platform/mcp/changes.ts",
+        "src/platform/mcp/management-receipts.ts",
         "src/platform/store.ts",
         "src/providers/paddle/commercial.ts",
         "src/providers/paddle/service.ts",
@@ -759,7 +791,8 @@
       "code": "INVALID_PROMOTION",
       "sources": [
         "src/composition/environment-billing.ts",
-        "src/platform/connections/service.ts"
+        "src/platform/connections/service.ts",
+        "src/platform/mcp/management.ts"
       ]
     },
     {
@@ -780,13 +813,20 @@
         "src/app/webhook-routes.ts",
         "src/billing/errors.ts",
         "src/billing/payment-setup.ts",
+        "src/composition/billing-change-webhooks.ts",
         "src/composition/billing-changes.ts",
         "src/composition/mcp-port-fetch.ts",
         "src/operations/admin.ts",
         "src/platform/app.ts",
         "src/platform/application/billing-port.ts",
+        "src/platform/connections/lifecycle.ts",
         "src/platform/mcp/authorization.ts",
+        "src/platform/mcp/change-policy.ts",
         "src/platform/mcp/changes.ts",
+        "src/platform/mcp/management-actions.ts",
+        "src/platform/mcp/management.ts",
+        "src/platform/mcp/permissions.ts",
+        "src/platform/step-up.ts",
         "src/providers/apple/service.ts",
         "src/providers/google/service.ts",
         "src/providers/paddle/webhook.ts",
@@ -804,6 +844,7 @@
     {
       "code": "INVITATION_EXISTS",
       "sources": [
+        "src/platform/mcp/management.ts",
         "src/platform/team.ts"
       ]
     },
@@ -811,6 +852,7 @@
       "code": "INVITATION_NOT_FOUND",
       "sources": [
         "src/platform/app.ts",
+        "src/platform/mcp/management.ts",
         "src/platform/team.ts"
       ]
     },
@@ -864,10 +906,17 @@
       ]
     },
     {
+      "code": "MANAGEMENT_CHANGE_STALE",
+      "sources": [
+        "src/platform/connections/lifecycle.ts",
+        "src/platform/mcp/management.ts",
+        "src/platform/team.ts"
+      ]
+    },
+    {
       "code": "MCP_AUTHORIZATION_REVOKED",
       "sources": [
-        "src/platform/mcp/authorization.ts",
-        "src/platform/mcp/changes.ts"
+        "src/platform/mcp/authorization.ts"
       ]
     },
     {
@@ -886,18 +935,22 @@
     {
       "code": "MCP_WRITES_DISABLED",
       "sources": [
-        "src/platform/mcp/changes.ts"
+        "src/platform/mcp/change-access.ts",
+        "src/platform/mcp/changes.ts",
+        "src/platform/mcp/management.ts"
       ]
     },
     {
       "code": "MEMBER_REMOVED",
       "sources": [
+        "src/platform/mcp/management.ts",
         "src/platform/team.ts"
       ]
     },
     {
       "code": "MEMBER_SUSPENDED",
       "sources": [
+        "src/platform/mcp/management.ts",
         "src/platform/team.ts"
       ]
     },
@@ -941,7 +994,8 @@
     {
       "code": "NOT_CONFIGURED",
       "sources": [
-        "src/app/catalog-routes.ts"
+        "src/app/catalog-routes.ts",
+        "src/composition/remote-mcp.ts"
       ]
     },
     {
@@ -952,7 +1006,9 @@
         "src/platform/app.ts",
         "src/platform/billing.ts",
         "src/platform/mcp/authorization.ts",
+        "src/platform/mcp/change-access.ts",
         "src/platform/mcp/changes.ts",
+        "src/platform/mcp/management.ts",
         "src/platform/mcp/routes.ts",
         "src/platform/onboarding.ts",
         "src/platform/team.ts"
@@ -1049,6 +1105,7 @@
     {
       "code": "OWNER_PROTECTED",
       "sources": [
+        "src/platform/mcp/management.ts",
         "src/platform/team.ts"
       ]
     },
@@ -1332,12 +1389,14 @@
     {
       "code": "PROJECT_KEY_UNAVAILABLE",
       "sources": [
+        "src/platform/mcp/management.ts",
         "src/platform/onboarding.ts"
       ]
     },
     {
       "code": "PROJECT_LIMIT_REACHED",
       "sources": [
+        "src/platform/mcp/management.ts",
         "src/platform/onboarding.ts"
       ]
     },
@@ -1621,7 +1680,8 @@
     {
       "code": "PROVIDER_EVENT_REQUIRED",
       "sources": [
-        "src/platform/connections/lifecycle.ts"
+        "src/platform/connections/lifecycle.ts",
+        "src/platform/mcp/management.ts"
       ]
     },
     {
@@ -1887,6 +1947,12 @@
       ]
     },
     {
+      "code": "RESULT_TOO_LARGE",
+      "sources": [
+        "src/composition/mcp-workflow.ts"
+      ]
+    },
+    {
       "code": "RETURN_URL_NOT_ALLOWED",
       "sources": [
         "src/providers/stripe/service.ts"
@@ -1907,6 +1973,7 @@
     {
       "code": "SEAT_LIMIT",
       "sources": [
+        "src/platform/mcp/management.ts",
         "src/platform/team.ts"
       ]
     },
@@ -1969,12 +2036,14 @@
     {
       "code": "STEP_UP_EXPIRED",
       "sources": [
+        "src/platform/mcp/changes.ts",
         "src/platform/step-up.ts"
       ]
     },
     {
       "code": "STEP_UP_REQUIRED",
       "sources": [
+        "src/platform/mcp/changes.ts",
         "src/platform/step-up.ts"
       ]
     },
@@ -2209,7 +2278,8 @@
       "code": "UNAUTHORIZED",
       "sources": [
         "src/app.ts",
-        "src/platform/mcp/changes.ts"
+        "src/platform/mcp/changes.ts",
+        "src/platform/mcp/management.ts"
       ]
     },
     {

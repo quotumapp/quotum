@@ -53,6 +53,57 @@ export function canonicalJson(value: unknown): string {
 export function mutationTarget(method: string, pathname: string, body: unknown): string {
 	return `${method} ${pathname} ${digest(canonicalJson(body))}`;
 }
+/** The browser-approved MCP change whose approval-bound step-up grant is being consumed. */
+export interface McpChangeApproval {
+	readonly changeId: string;
+	readonly requestHash: string;
+	readonly token: string | null;
+}
+/** Server-only binding: a native service consumes the grant for this approval inside its transaction. */
+export interface McpChangeApprovalBinding extends McpChangeApproval {
+	readonly kind: "mcp-change-approval";
+}
+export type ConnectionConfirmation = string | null | McpChangeApprovalBinding;
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const approvalDigestPattern = /^[a-f0-9]{64}$/;
+const approvalTargetPattern =
+	/^POST \/api\/platform\/mcp\/changes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/approve [a-f0-9]{64}$/;
+export function isMcpChangeApprovalTarget(target: string): boolean {
+	return approvalTargetPattern.test(target);
+}
+/** The exact step-up target for approving one immutable MCP change. */
+export function mcpChangeApprovalTarget(
+	approval: Pick<McpChangeApproval, "changeId" | "requestHash">,
+): string {
+	if (!uuidPattern.test(approval.changeId) || !approvalDigestPattern.test(approval.requestHash))
+		throw new MerchantError("INVALID_REQUEST", "Invalid change approval.");
+	return mutationTarget("POST", `/api/platform/mcp/changes/${approval.changeId}/approve`, {
+		requestHash: approval.requestHash,
+	});
+}
+export function mcpChangeApprovalBinding(approval: McpChangeApproval): McpChangeApprovalBinding {
+	mcpChangeApprovalTarget(approval);
+	if (approval.token !== null && typeof approval.token !== "string")
+		throw new MerchantError("INVALID_REQUEST", "Invalid change approval.");
+	return {
+		kind: "mcp-change-approval",
+		changeId: approval.changeId,
+		requestHash: approval.requestHash,
+		token: approval.token,
+	};
+}
+export function isMcpChangeApprovalBinding(value: unknown): value is McpChangeApprovalBinding {
+	if (value === null || typeof value !== "object") return false;
+	const candidate = value as Partial<McpChangeApprovalBinding>;
+	return (
+		candidate.kind === "mcp-change-approval" &&
+		typeof candidate.changeId === "string" &&
+		typeof candidate.requestHash === "string" &&
+		(candidate.token === null || typeof candidate.token === "string") &&
+		uuidPattern.test(candidate.changeId) &&
+		approvalDigestPattern.test(candidate.requestHash)
+	);
+}
 // Issuing, replacing and withdrawing a key share one capability; each stays its own action so a
 // grant confirmed for one can never authorize another.
 const credentialActions: ReadonlySet<string> = new Set([
@@ -110,13 +161,18 @@ export class MerchantStepUp {
 			request?: StepUpChallengeView["request"];
 		},
 	): Promise<StepUpChallengeView> {
+		const setupAction =
+			input.action === "connections.manage" || credentialActions.has(input.action);
 		const setupTarget =
 			input.action === "connections.manage"
 				? /^(?:[0-9a-f-]{36}|disable:(?:stripe|apple|google|paddle|projection):[0-9]+)$/
 				: credentialActions.has(input.action)
 					? /^[A-Za-z0-9._:-]{8,128}$/
 					: /^(?:(POST|PUT|PATCH|DELETE) \/api\/billing\/[^ ]+|POST \/api\/platform\/mcp\/changes\/[0-9a-f-]{36}\/approve) [a-f0-9]{64}$/;
-		if (!setupTarget.test(input.target))
+		if (
+			!setupTarget.test(input.target) &&
+			!(setupAction && isMcpChangeApprovalTarget(input.target))
+		)
 			throw new MerchantError("ACTION_REJECTED", "Confirm a saved operation identifier.");
 		if (
 			input.request &&

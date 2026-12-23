@@ -67,11 +67,19 @@ without deleting receipts or creating a replacement webhook endpoint. Setup secr
 in the existing connection-secret rotation command and are cleared from setup storage on completion.
 
 Remote MCP extends `004_merchant.sql` with the OAuth provider tables, JWKS storage, immutable
-authorizations, public desktop-client registrations and a transient proof-binding column. Two
-platform status triggers permanently revoke grants and refresh replay responses on principal or
-membership suspension. Deploy the matching schema before an MCP-enabled API; the transport remains
-off unless explicitly enabled. See [remote MCP deployment](deployment.md#remote-mcp). These changes
-do not create project credentials or alter the stdio credential policy.
+authorizations, public desktop-client registrations, a transient proof-binding column, saved
+permission selections and sandbox execution consent. It also adds direct-execution eligibility
+and makes the environment target and step-up action nullable for organization-only proposals.
+Two platform status triggers permanently revoke grants and refresh replay responses on principal
+or membership suspension. Deploy the matching schema before an MCP-enabled API, and follow the
+reviewed data-preserving transition in
+[role-based remote MCP access](upgrade-transitions.md#role-based-remote-mcp-access) for a populated
+deployment. Old or restored grants without saved permission selections stay read-only on every
+access path. They retain only read and refresh access even when stored scopes or tokens are
+broader, and refreshing or a role change never adds optional permissions. Reconnect with fresh
+consent to select optional permissions. The transport remains off unless explicitly enabled. See
+[remote MCP deployment](deployment.md#remote-mcp). These changes do not create project credentials
+or alter the stdio credential policy.
 
 ## Upgrade
 

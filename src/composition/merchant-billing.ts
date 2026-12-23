@@ -77,26 +77,52 @@ import { dispatchExtendedBilling } from "./merchant-billing-extended";
 import { dispatchWebhookOperation, isWebhookOperation } from "./merchant-webhooks";
 import { lazyWebhookSecretSealer } from "./webhook-secrets";
 
-export function createMerchantBillingPort(input: {
-	repository: BillingRepository;
-	includeChanges?: boolean;
-	reader: AdminBillingReader;
-	resolver: ProjectInstanceContextResolver;
-	providers: ProjectProviderServiceResolver;
-	capabilityReads: ProviderCapabilityReads;
-	operations?: BillingAdminOperations | null;
-	/** The runtime's webhook endpoint service, which the operator `/v1` routes share. */
-	webhooks?: WebhookEndpointServiceLike;
-}): MerchantBillingPort {
+function unavailableWebhookService(): WebhookEndpointServiceLike {
+	const fail = async (): Promise<never> => {
+		throw new BillingError("Webhook service is unavailable", "BILLING_ADMIN_NOT_CONFIGURED", 503);
+	};
+	return {
+		createEndpoint: fail,
+		listEndpoints: fail,
+		getEndpoint: fail,
+		updateEndpoint: fail,
+		deleteEndpoint: fail,
+		rotateSecret: fail,
+		sendTestEvent: fail,
+		replay: fail,
+		listDeliveries: fail,
+		retryDelivery: fail,
+	};
+}
+
+export function createMerchantBillingPort(
+	input: {
+		repository: BillingRepository;
+		includeChanges?: boolean;
+		reader: AdminBillingReader;
+		resolver: ProjectInstanceContextResolver;
+		providers: ProjectProviderServiceResolver;
+		capabilityReads: ProviderCapabilityReads;
+		operations?: BillingAdminOperations | null;
+		/** The runtime's webhook endpoint service, which the operator `/v1` routes share. */
+		webhooks?: WebhookEndpointServiceLike;
+	},
+	options: { readonly transactionWebhooks?: boolean } = {},
+): MerchantBillingPort {
 	const { repository: repo, reader, resolver, providers, capabilityReads } = input;
 	const meter = new MeteringService(repo);
-	const webhooks =
-		input.webhooks ??
-		new WebhookEndpointService({
-			store: repo.webhookEndpoints,
-			sealer: lazyWebhookSecretSealer(),
-			allowInsecureHttp: false,
-		});
+	const webhooks = (() => {
+		const provided = input.webhooks;
+		if (provided === undefined)
+			return new WebhookEndpointService({
+				store: repo.webhookEndpoints,
+				sealer: lazyWebhookSecretSealer(),
+				allowInsecureHttp: false,
+			});
+		if (options.transactionWebhooks !== true) return provided;
+		if (!(provided instanceof WebhookEndpointService)) return unavailableWebhookService();
+		return provided.withStore(repo.webhookEndpoints);
+	})();
 	const run = async (command: MerchantBillingCommand) => {
 		const resolved = await resolver.resolveInstanceId(command.projectInstanceId);
 		if (resolved.kind !== "resolved" || !isTenantTrafficEligible(resolved.context))
@@ -629,7 +655,10 @@ export function createMerchantBillingPort(input: {
 			input.includeChanges === false
 				? undefined
 				: createBillingChangesPort(repo, (repository) =>
-						createMerchantBillingPort({ ...input, repository, includeChanges: false }),
+						createMerchantBillingPort(
+							{ ...input, repository, includeChanges: false },
+							{ transactionWebhooks: true },
+						),
 					),
 		async dispatch(command) {
 			try {

@@ -263,12 +263,18 @@ describe("error inventory", () => {
 
 	it("keeps capability reason codes out of the inventory", async () => {
 		const codes = await inventory();
-		// The platform's own connection error shares its name with a reason code.
+		// The platform's own connection error shares its name with a reason code; native MCP
+		// management preflight also raises it as a platform-owned error.
 		expect(
 			capabilityReasonCodes
 				.filter((code) => codes.has(code))
 				.map((code) => [code, codes.get(code)]),
-		).toEqual([["CONNECTION_VALIDATION_REQUIRED", ["src/platform/connections/lifecycle.ts"]]]);
+		).toEqual([
+			[
+				"CONNECTION_VALIDATION_REQUIRED",
+				["src/platform/connections/lifecycle.ts", "src/platform/mcp/management.ts"],
+			],
+		]);
 		const capabilitySources = new Set([
 			"src/shared/provider-capabilities.ts",
 			"src/providers/capabilities.ts",

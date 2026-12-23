@@ -1,9 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import {
-	authorizationFingerprint,
-	consentedScopes,
-	scopeList,
-} from "../../../src/platform/mcp/authorization";
+import { authorizationFingerprint } from "../../../src/platform/mcp/authorization";
+import { consentedScopes, scopeList } from "../../../src/platform/mcp/permissions";
 
 const requested = ["quotum.read", "offline_access", "quotum.billing.write"];
 
@@ -35,16 +32,16 @@ describe("consent scopes", () => {
 			[],
 		])
 			expect(() => consentedScopes(requested, granted)).toThrow(
-				"Only change proposals can be left out",
+				"Only optional scopes can be left out",
 			);
 	});
 
 	it("refuses a scope the client did not request", () => {
 		expect(() => consentedScopes(["quotum.read", "offline_access"], [...requested])).toThrow(
-			"Only change proposals can be left out",
+			"Only optional scopes can be left out",
 		);
 		expect(() => consentedScopes(requested, [...requested, "openid"])).toThrow(
-			"Only change proposals can be left out",
+			"Only optional scopes can be left out",
 		);
 	});
 

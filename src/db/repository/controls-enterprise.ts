@@ -222,6 +222,39 @@ export class ControlsEnterpriseRepository
 		return entityRecord(row);
 	}
 
+	async insertNewEntity(
+		project: Pick<ProjectInstanceContext, "projectInstanceId">,
+		input: {
+			billingAccountId: string;
+			externalId: string;
+			kind: string;
+			metadata?: Record<string, unknown>;
+		},
+	): Promise<EntityRecord> {
+		return await this.transaction(async (tx) => {
+			const projectId = project.projectInstanceId;
+			const customer = await requireCustomer(
+				tx,
+				projectId,
+				requiredText(input.billingAccountId, "billingAccountId", 200),
+			);
+			const row = await executeOne<EntityDbRow>(
+				tx,
+				drizzleSql`
+					INSERT INTO entities (project_id, customer_id, external_id, kind, metadata)
+					VALUES (
+						${projectId}, ${customer.id}, ${requiredText(input.externalId, "entityId", 200)},
+						${requiredText(input.kind, "kind", 120)}, ${jsonb(input.metadata ?? {})}
+					)
+					ON CONFLICT (project_id, customer_id, external_id) DO NOTHING
+					RETURNING id, external_id, kind, metadata, created_at, updated_at
+				`,
+			);
+			if (row === null) throw new PersistenceConflictError("Entity already exists");
+			return entityRecord(row);
+		});
+	}
+
 	async listEntities(
 		project: ProjectInstanceContext,
 		billingAccountId: string,

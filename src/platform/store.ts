@@ -96,6 +96,8 @@ export class MerchantStore {
 		readonly now: () => Date = () => new Date(),
 	) {
 		if (config.mcp) proposalTtlSeconds(config.mcp.proposalTtlSeconds);
+		if (config.mcp?.sandboxExecutionEnabled === true && config.mcp.writesEnabled !== true)
+			throw new Error("MCP sandbox execution requires MCP writes");
 		this.sql = sql;
 	}
 	hash(value: string): string {

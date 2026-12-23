@@ -19,6 +19,8 @@ import { registerConnectionRoutes } from "./connections/routes";
 import type { MerchantConnections } from "./connections/service";
 import type { MerchantMailer } from "./email";
 import type { McpChanges } from "./mcp/changes";
+import { runWithMcpConsentSelection } from "./mcp/consent-context";
+import { parseMcpConsentSelection } from "./mcp/permissions";
 import { registerMcpRoutes } from "./mcp/routes";
 import { MerchantOnboarding } from "./onboarding";
 import * as responses from "./platform-responses";
@@ -1043,6 +1045,17 @@ export function createMerchantApp({
 		// Text Postgres cannot store would fail inside the library as a 422 or 503.
 		if (Object.values(input).some((value) => typeof value === "string" && !isStorableText(value)))
 			throw new MerchantError("INVALID_REQUEST", "Check the form fields and try again.");
+		let consentSelection: ReturnType<typeof parseMcpConsentSelection> | undefined;
+		if (path === "/oauth2/consent") {
+			// Better Auth strips unknown body fields, so carry the additive consent fields
+			// through request-local context for its before hook and code issuance transaction.
+			consentSelection = parseMcpConsentSelection({
+				permissions: input.permissions,
+				sandboxExecution: input.sandboxExecution,
+			});
+			delete input.permissions;
+			delete input.sandboxExecution;
+		}
 		const ip = request.headers.get("x-quotum-client-ip") ?? "unknown";
 		if (typeof input.email === "string") input.email = normalizeEmail(input.email);
 		let signupEmailBucket: string | null = null;
@@ -1102,13 +1115,14 @@ export function createMerchantApp({
 				}
 			}
 		}
-		const response = await auth.handler(
-			new Request(request.url, {
-				method: "POST",
-				headers: request.headers,
-				body: JSON.stringify(input),
-			}),
-		);
+		const authRequest = new Request(request.url, {
+			method: "POST",
+			headers: request.headers,
+			body: JSON.stringify(input),
+		});
+		const response = consentSelection
+			? await runWithMcpConsentSelection(consentSelection, () => auth.handler(authRequest))
+			: await auth.handler(authRequest);
 		// A sign-up the library refused, including with its own rate limit, sent no mail.
 		if (signupEmailBucket !== null && !response.ok) await store.releaseRateLimit(signupEmailBucket);
 		const rateLimited = authRateLimitError(response);

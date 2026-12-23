@@ -63,11 +63,15 @@ const reads: Array<["GET" | "POST", string, MerchantBillingOperation, string[]]>
 	["POST", "/v1/billing-accounts/account%2Fone/usage/check", "usage.check", ["account/one"]],
 ];
 
-function fixture(respond?: MerchantBillingPort["dispatch"]) {
+function fixture(
+	respond?: MerchantBillingPort["dispatch"],
+	options: { includeEmail?: boolean; includeMetadata?: boolean } = {},
+) {
 	const commands: MerchantBillingCommand[] = [];
 	const portFetch = createMcpPortFetch({
 		projectInstanceId,
 		principalId,
+		...options,
 		port: {
 			dispatch: async (command) => {
 				commands.push(command);
@@ -230,5 +234,109 @@ describe("MCP billing port transport", () => {
 		} finally {
 			await connection.close();
 		}
+	});
+	it("sanitizes successful data, opt-in fields, pagination and structured errors at the port boundary", async () => {
+		const secret = "synthetic-admin-secret";
+		const { portFetch } = fixture(
+			async () => ({
+				status: 200,
+				body: {
+					success: true,
+					data: [
+						{
+							id: "row-1",
+							email: "payer@example.com",
+							metadata: {
+								note: "metadata-note",
+								secret,
+								link: "https://checkout.example.com/session/live",
+							},
+							adminSecret: secret,
+							customerCode: "customer-code-secret",
+							paymentUrl: "https://pay.example.com/payment/live",
+							disclosure: { kind: "credential", value: secret },
+							safeUrl: "https://example.com/events",
+						},
+					],
+					pagination: { nextCursor: "next-page", secret },
+					topLevelSecret: secret,
+				},
+			}),
+			{ includeEmail: true, includeMetadata: true },
+		);
+		const both = await portFetch(`${baseUrl}/v1/admin/customers/search`);
+		expect(both.status).toBe(200);
+		expect(await both.json()).toEqual({
+			success: true,
+			data: [
+				{
+					id: "row-1",
+					email: "payer@example.com",
+					metadata: { note: "metadata-note" },
+					safeUrl: "https://example.com/events",
+				},
+			],
+			pagination: { nextCursor: "next-page" },
+		});
+
+		const defaults = fixture(async () => ({
+			status: 200,
+			body: {
+				success: true,
+				data: [
+					{
+						id: "row-1",
+						email: "payer@example.com",
+						metadata: { note: "metadata-note" },
+					},
+				],
+				pagination: { nextCursor: null },
+			},
+		}));
+		const minimal = await defaults.portFetch(`${baseUrl}/v1/admin/customers/search`);
+		expect(await minimal.json()).toEqual({
+			success: true,
+			data: [{ id: "row-1" }],
+			pagination: { nextCursor: null },
+		});
+
+		const error = fixture(async () => ({
+			status: 400,
+			body: {
+				success: false,
+				error: {
+					code: "INVALID_REQUEST",
+					message: "Invalid input",
+					details: { adminSecret: secret },
+				},
+			},
+		}));
+		const known = await error.portFetch(`${baseUrl}/v1/admin/customers/search`);
+		expect(known.status).toBe(400);
+		expect(await known.json()).toEqual({
+			success: false,
+			error: { code: "INVALID_REQUEST", message: "Invalid input" },
+		});
+		const unknown = await fixture(async () => ({
+			status: 502,
+			body: {
+				success: false,
+				error: { code: "SYNTHETIC_SECRET_CODE", message: secret, details: { adminSecret: secret } },
+			},
+		})).portFetch(`${baseUrl}/v1/admin/customers/search`);
+		expect(unknown.status).toBe(502);
+		expect(await unknown.json()).toEqual({
+			success: false,
+			error: {
+				code: "BILLING_API_UNAVAILABLE",
+				message: "The billing API could not be reached or returned an unreadable response.",
+			},
+		});
+		const local = fixture(async () => {
+			throw new Error(`port failure ${secret}`);
+		});
+		await expect(local.portFetch(`${baseUrl}/v1/admin/customers/search`)).rejects.toThrow(
+			"Billing port request failed",
+		);
 	});
 });

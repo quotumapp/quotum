@@ -16,7 +16,10 @@ import { MerchantConnections } from "../platform/connections/service";
 import type { MerchantSql } from "../platform/database";
 import { createMerchantMailer, type MerchantMailer } from "../platform/email";
 import { McpChanges } from "../platform/mcp/changes";
+import { McpManagement } from "../platform/mcp/management";
+import { MerchantOnboarding } from "../platform/onboarding";
 import { MerchantStore } from "../platform/store";
+import { MerchantTeam } from "../platform/team";
 import { type AppElysia, type ElysiaPluginLike, HTTP_APP_CONFIG } from "../shared/http";
 import { createConnectionEventApp } from "./connection-events";
 import { createConnectionValidation } from "./connection-validation";
@@ -94,8 +97,16 @@ export function attachMerchantRuntime(
 		oauth,
 	);
 	const auth = (options.createAuth ?? createMerchantAuth)(store, mailer, database);
+	const onboarding = new MerchantOnboarding(store);
+	const management = new McpManagement(
+		store,
+		onboarding,
+		new MerchantTeam(store, mailer),
+		connections,
+	);
 	const merchant = createMerchantApp({
 		store,
+		onboarding,
 		connections,
 		stripeOAuth: oauth
 			? new MerchantStripeOAuth(store, connections, repository, oauth, validator)
@@ -103,7 +114,9 @@ export function attachMerchantRuntime(
 		mailer,
 		auth,
 		billing: createMerchantBilling(store, billing),
-		mcpChanges: billing.changes ? new McpChanges(store, billing.changes) : undefined,
+		mcpChanges: billing.changes
+			? new McpChanges(store, billing.changes, undefined, management)
+			: undefined,
 		requestObservabilityMiddleware: options.merchantRequestScope?.plugin,
 		onUnexpectedError: options.onMerchantUnexpectedError,
 	});
@@ -121,6 +134,7 @@ export function attachMerchantRuntime(
 				auth,
 				store,
 				port: billing,
+				management,
 				requestObservabilityMiddleware: options.mcpRequestScope?.plugin,
 				onUnexpectedError: options.onMcpUnexpectedError,
 				trustProxyHeaders: options.trustProxyHeaders,

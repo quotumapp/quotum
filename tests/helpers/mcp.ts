@@ -4,7 +4,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import type { McpChangeTools } from "../../src/mcp/change-tools";
 import { createContractStore } from "../../src/mcp/contracts";
 import { createGuardedFetch } from "../../src/mcp/guarded-fetch";
-import { createQuotumMcpServer } from "../../src/mcp/server";
+import type { MerchantMcpReads } from "../../src/mcp/merchant-reads";
+import { createQuotumMcpServer, type QuotumMcpServerOptions } from "../../src/mcp/server";
 import type { McpOrganizationTools } from "../../src/mcp/tools";
 import { BillingClient } from "../../src/sdk";
 
@@ -25,7 +26,13 @@ export interface McpTestConnection {
 /** A real MCP client and server linked in memory, over the guarded fetch and a stub billing API. */
 export async function connectMcp(
 	respond: McpTestResponder,
-	options: { changes?: McpChangeTools; organization?: McpOrganizationTools } = {},
+	options: {
+		changes?: McpChangeTools;
+		organization?: McpOrganizationTools;
+		merchantReads?: MerchantMcpReads;
+		guidanceTools?: QuotumMcpServerOptions["guidanceTools"];
+		workflowTools?: QuotumMcpServerOptions["workflowTools"];
+	} = {},
 ): Promise<McpTestConnection> {
 	const calls: Request[] = [];
 	const logs: string[] = [];
@@ -47,6 +54,9 @@ export async function connectMcp(
 		log: (line) => logs.push(line),
 		contracts,
 		changes: options.changes,
+		merchantReads: options.merchantReads,
+		guidanceTools: options.guidanceTools,
+		workflowTools: options.workflowTools,
 	});
 	const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverTransport);

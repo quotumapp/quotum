@@ -50,6 +50,116 @@ more idle sessions. Deploy the matching console after the API. Check the [sessio
 on an existing organization and a fresh sign-in. Rollback requires the old backup and matching
 binary and keys. Reconcile any writes since the backup before restoring traffic.
 
+## Role-based remote MCP access
+
+`migrations/004_merchant.sql` adds nullable `platform_mcp_authorizations.permissions` and
+non-null `sandbox_execution` (default `false`), adds `direct_eligible` (default `false`) to
+`platform_mcp_changes` and makes its `project_instance_id` and `step_up_action` nullable for
+organization-only targets. It also gives the vendor-seeded `quotum-claude-code` and
+`quotum-cursor` clients the initial optional scopes `quotum.billing.write`, `quotum.management`
+and `quotum.sandbox.execute`. Restored grants take `permissions = NULL` and
+`sandbox_execution = false`. Grants without saved permissions stay read-only on every access
+path, including broad access tokens and refreshed tokens. Write and management actions require a
+new explicit consent and the live role. `QUOTUM_MCP_WRITES_ENABLED` and
+`QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` default off, and the sandbox flag requires writes.
+
+Finish or reconcile every `applying` and `needs_review` MCP change before stopping the old
+service. Follow steps 1, 2, 4 and 6 of [stored job provider identity](#stored-job-provider-identity)
+with `QUOTUM_MCP_ENABLED=false` until the matching API and console are deployed. Before a
+data-only restore, delete the freshly seeded OAuth clients when the dump contains the built-in
+rows, as step 2 describes. The restore then brings back the old client rows with their old scopes.
+A dump without built-in clients keeps the freshly seeded rows. Custom OAuth clients keep their
+restored scopes. Restored changes keep their project-instance target and scope. New columns take
+their defaults.
+
+When the source pre-dates organization-scoped grants, first run
+[Organization-scoped remote MCP](#organization-scoped-remote-mcp): add its temporary
+`project_instance_id` column before the restore and run its revocation transaction after the
+restore. Then run the transaction below on the same restored database before starting the new
+service. Its revoked grants stay revoked. A source that already has organization-scoped grants
+does not apply that earlier transition.
+
+After restoring and before starting the API or workers, run this transaction. The client update
+matches only rows with the exact prior vendor seed identity. That includes the known client id,
+name and redirect URI, no client secret, `token_endpoint_auth_method = 'none'`, the
+authorization-code and refresh grants, the code response type, required PKCE, consent enabled,
+active status, no owning user, no reference id, no metadata and the exact previous three scopes.
+It restores the initial optional scopes on those two vendor-seeded public clients only. A
+narrowed, disabled, restricted, custom-scoped or reconfigured built-in stays unchanged. The
+transaction leaves custom clients, stored grant selections, existing tokens, rotation replay
+state, proposal admissions and daily counters alone. It recalculates
+retained proposal storage through the existing trigger for every change row, including completed
+receipts, without changing request hashes, previews or results. It refuses when a legacy grant
+still has an `applying` or `needs_review` change. Otherwise it cancels legacy pending changes and
+keeps their request hashes, results, storage charges, review history and audit rows. Fresh grants
+with saved permissions and their changes stay in place apart from recomputing the same storage
+bytes. The transaction can be rerun.
+
+```sql
+BEGIN;
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM platform_mcp_changes c
+    JOIN platform_mcp_authorizations a ON a.id = c.authorization_id
+    WHERE a.permissions IS NULL
+      AND c.status IN ('applying', 'needs_review')
+  ) THEN
+    RAISE EXCEPTION 'Reconcile applying or needs_review MCP changes on legacy grants before upgrading';
+  END IF;
+END
+$$;
+UPDATE platform_auth_oauth_clients
+SET scopes = ARRAY[
+  'quotum.read', 'quotum.billing.write', 'offline_access',
+  'quotum.management', 'quotum.sandbox.execute'
+], updated_at = now()
+WHERE (
+  (client_id = 'quotum-claude-code' AND name = 'Claude Code'
+    AND redirect_uris = ARRAY['http://localhost:8788/callback'])
+  OR
+  (client_id = 'quotum-cursor' AND name = 'Cursor'
+    AND redirect_uris = ARRAY['http://localhost:8787/callback'])
+)
+  AND client_secret IS NULL
+  AND token_endpoint_auth_method = 'none'
+  AND require_p_k_c_e = true
+  AND grant_types = ARRAY['authorization_code', 'refresh_token']
+  AND response_types = ARRAY['code']
+  AND skip_consent IS NOT TRUE
+  AND disabled IS NOT TRUE
+  AND user_id IS NULL
+  AND reference_id IS NULL
+  AND metadata IS NULL
+  AND scopes @> ARRAY['quotum.read', 'quotum.billing.write', 'offline_access']
+  AND scopes <@ ARRAY['quotum.read', 'quotum.billing.write', 'offline_access']
+  AND cardinality(scopes) = 3;
+UPDATE platform_mcp_changes c
+SET status = 'cancelled'
+FROM platform_mcp_authorizations a
+WHERE a.id = c.authorization_id
+  AND a.permissions IS NULL
+  AND c.status = 'pending';
+UPDATE platform_mcp_changes
+SET direct_eligible = direct_eligible;
+COMMIT;
+```
+
+After the transaction, confirm that no `applying` or `needs_review` legacy change remains and
+that seeded clients have the initial scopes. Nondefault built-in rows stay as restored. Inspect
+any built-in row that did not receive the initial optional scopes and decide separately whether
+to grant them with a reviewed change. The transaction does not widen those rows or alter their
+consent, approval or replay state. Deploy the upgraded API and matching console with
+`QUOTUM_MCP_ENABLED=false` and writes disabled first. Enable `QUOTUM_MCP_ENABLED` and
+`QUOTUM_MCP_WRITES_ENABLED` only after the explicit permission consent and review screens are
+deployed. Leave `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` unset or `false` until that direct sandbox
+path is reviewed and enabled. Reconnect clients that need writes. Old connections remain
+read-only and old refresh tokens stay read-only. Rollback restores the pre-upgrade backup with the
+old binaries and loses writes made since. The old image cannot read the new baseline. Never edit
+migration checksums or history. Disposable development and test databases are recreated from the
+target baseline.
+
 ## Usage invoice recovery and authenticator enrolment
 
 Upgrading from v0.41.0 changes two baseline checksums. Existing databases require a backup

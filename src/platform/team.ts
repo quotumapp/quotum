@@ -38,6 +38,12 @@ interface MembershipAccess {
 	role: MerchantRole;
 	status: string;
 }
+/** Server-only reviewed target state for an approved MCP membership change. */
+export interface TeamMemberExpectation {
+	readonly memberId: string;
+	readonly role: MerchantRole;
+	readonly status: "active" | "suspended" | "removed";
+}
 /** True when the member loses any capability they held: a demotion, suspension or removal. */
 export function reducesAccess(before: MembershipAccess, after: MembershipAccess): boolean {
 	const held = (access: MembershipAccess) =>
@@ -253,7 +259,10 @@ export class MerchantTeam {
 			return { status: "declined" };
 		});
 	}
-	async list(identity: MerchantIdentity, slug: string): Promise<TeamView> {
+	async list(
+		identity: Pick<MerchantIdentity, "principalId" | "email">,
+		slug: string,
+	): Promise<TeamView> {
 		const member = await this.store.membership(this.store.sql, identity.principalId, slug);
 		const memberRows = await this.store.sql<
 			(TeamView["members"][number] & { principal_id: string })[]
@@ -492,6 +501,7 @@ export class MerchantTeam {
 			role?: Exclude<MerchantRole, "Owner">;
 			status?: "active" | "suspended" | "removed";
 		},
+		expectation?: TeamMemberExpectation,
 	): Promise<{ status: "updated" }> {
 		return this.store.idempotent(identity, key, ["membership.update", id, input], async (tx) => {
 			const actor = await this.store.membership(
@@ -505,6 +515,17 @@ export class MerchantTeam {
 				{ principal_id: string; role: MerchantRole; status: string }[]
 			>`SELECT principal_id,role,status FROM platform_memberships WHERE id=${id} AND organization_id=${actor.organization_id} FOR UPDATE`;
 			if (!target) throw new MerchantError("NOT_FOUND", "Member not found.", 404);
+			if (
+				expectation &&
+				(expectation.memberId !== id ||
+					expectation.role !== target.role ||
+					expectation.status !== target.status)
+			)
+				throw new MerchantError(
+					"MANAGEMENT_CHANGE_STALE",
+					"The reviewed state changed. Prepare a new proposal.",
+					409,
+				);
 			if (target.status === "removed")
 				throw new MerchantError(
 					"MEMBER_REMOVED",
