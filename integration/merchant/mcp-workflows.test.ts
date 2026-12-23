@@ -1244,6 +1244,7 @@ describe("unified change workflow", () => {
 			direct: () => direct,
 			async apply(_context, _preview, _key, options) {
 				if (holdApply) {
+					holdApply = false;
 					started.resolve();
 					await gate.promise;
 				}
@@ -1329,14 +1330,20 @@ describe("unified change workflow", () => {
 		holdApply = true;
 		const first = changes.execute(grantId, proposal.id, proposal.requestHash);
 		const second = changes.execute(grantId, proposal.id, proposal.requestHash);
-		await started.promise;
-		gate.resolve();
+		try {
+			await started.promise;
+			const competing = await Promise.race([first, second]);
+			expect(competing.status).toBe("applying");
+			expect(fake.calls.apply).toBe(1);
+		} finally {
+			gate.resolve();
+			holdApply = false;
+		}
 		const [firstResult, secondResult] = await Promise.all([first, second]);
 		expect([firstResult.status, secondResult.status].sort()).toEqual(["applying", "completed"]);
 		expect(firstResult).not.toHaveProperty("disclosure");
 		expect(secondResult).not.toHaveProperty("disclosure");
 		expect(fake.calls.apply).toBe(1);
-		holdApply = false;
 		const completed = await changes.get(grantId, proposal.id);
 		expect(completed.status).toBe("completed");
 		expect(completed.result).toEqual({
