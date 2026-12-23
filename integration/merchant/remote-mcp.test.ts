@@ -609,8 +609,8 @@ describe("remote MCP browser authorization", () => {
 		}> = [
 			{
 				body: { code_verifier: "invalid" },
-				status: 401,
-				error: "invalid_request",
+				status: 400,
+				error: "invalid_grant",
 				description: "code verification failed",
 			},
 			{
