@@ -2010,11 +2010,13 @@ describe("MCP consent scopes", () => {
 			permissions: ["operations.write"],
 			sandboxExecution: true,
 		});
-		const [grant] = await f.sql<{ id: string }[]>`
-			SELECT id FROM platform_mcp_authorizations
+		const [grant] = await f.sql<{ id: string; organization_id: string }[]>`
+			SELECT id,organization_id FROM platform_mcp_authorizations
 			WHERE approved_at IS NOT NULL AND sandbox_execution=true
 			ORDER BY created_at DESC LIMIT 1`;
-		await f.sql`UPDATE platform_mcp_authorizations SET permissions=NULL WHERE id=${grant?.id ?? ""}`;
+		if (!grant) throw new Error("Missing grant");
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=NULL WHERE id=${grant.id}`;
+		await f.sql`UPDATE platform_auth_oauth_refresh_tokens SET reference_id=${grant.organization_id} WHERE token=${new McpAuthorizations(f.store).tokenHash(full.refresh_token)}`;
 		const overrequested = await token({
 			grant_type: "refresh_token",
 			refresh_token: full.refresh_token,
@@ -2032,6 +2034,10 @@ describe("MCP consent scopes", () => {
 		expect(claimsOf(legacy.access_token).scope.split(" ")).not.toContain("quotum.sandbox.execute");
 		expect((await rpc(legacy.access_token)).status).toBe(200);
 		expect(await toolNames(legacy.access_token)).not.toContain("prepare_billing_change");
+		const [legacyRow] = await f.sql<{ reference_id: string | null }[]>`
+			SELECT reference_id FROM platform_auth_oauth_refresh_tokens
+			WHERE token=${new McpAuthorizations(f.store).tokenHash(legacy.refresh_token)}`;
+		expect(legacyRow?.reference_id).toBe(grant.organization_id);
 		const legacyAgain = await token({
 			grant_type: "refresh_token",
 			refresh_token: legacy.refresh_token,

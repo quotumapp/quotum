@@ -31,6 +31,7 @@ class ScriptedExecutor implements PlatformQueryExecutor {
 	constructor(
 		private readonly answer: (table: string) => number | Error,
 		private readonly batchSize = 1_000,
+		private readonly consentsDeleted: (table: string) => number = () => 0,
 	) {}
 	async query<Row>(query: PlatformQuery): Promise<readonly Row[]> {
 		if (query.text === "SELECT clock_timestamp() AS now")
@@ -39,7 +40,12 @@ class ScriptedExecutor implements PlatformQueryExecutor {
 		const table = /(?:retention: |DELETE FROM )(platform_[a-z_]+)/.exec(query.text)?.[1] ?? "";
 		const answer = this.answer(table);
 		if (answer instanceof Error) throw answer;
-		return [{ deleted: Math.min(answer, this.batchSize - 1) }] as unknown as readonly Row[];
+		return [
+			{
+				deleted: Math.min(answer, this.batchSize - 1),
+				consents_deleted: this.consentsDeleted(table),
+			},
+		] as unknown as readonly Row[];
 	}
 }
 
@@ -55,7 +61,7 @@ describe("platform retention job wiring", () => {
 		});
 		expect(job?.pollIntervalMs).toBe(1234);
 		await job?.runOnce();
-		expect(executor.calls).toHaveLength((PLATFORM_RETENTION_TABLES.length - 1) * 2);
+		expect(executor.calls).toHaveLength((PLATFORM_RETENTION_TABLES.length - 2) * 2);
 		for (const call of executor.calls) expect(call.values[1]).toBe(3);
 	});
 
@@ -93,7 +99,7 @@ describe("platform retention job wiring", () => {
 
 		await job?.runOnce();
 
-		expect(executor.calls).toHaveLength(PLATFORM_RETENTION_TABLES.length - 1);
+		expect(executor.calls).toHaveLength(PLATFORM_RETENTION_TABLES.length - 2);
 		expect(logger.errors).toEqual([]);
 		expect(logger.infos).toHaveLength(1);
 		expect(logger.infos[0]?.message).toBe("Platform retention sweep deleted expired rows");
@@ -109,6 +115,7 @@ describe("platform retention job wiring", () => {
 				{ table: "platform_mcp_proposal_admissions", deleted: 0 },
 				{ table: "platform_mcp_proposal_days", deleted: 0 },
 				{ table: "platform_mcp_authorizations", deleted: 0 },
+				{ table: "platform_auth_oauth_consents", deleted: 0 },
 				{ table: "platform_connection_versions", deleted: 0 },
 				{ table: "platform_connection_secrets", deleted: 0 },
 				{ table: "platform_connection_operations", deleted: 0 },
@@ -154,7 +161,7 @@ describe("platform retention job wiring", () => {
 			table: "platform_mcp_authorizations",
 		});
 		expect(logger.errors[0]?.error).toBe(failure);
-		expect(executor.calls).toHaveLength(PLATFORM_RETENTION_TABLES.length - 1);
+		expect(executor.calls).toHaveLength(PLATFORM_RETENTION_TABLES.length - 2);
 	});
 });
 
@@ -181,8 +188,14 @@ describe("platform retention log lines", () => {
 			platform_step_up_grants: 14,
 			platform_mcp_changes: 15,
 			platform_mcp_authorizations: 16,
+			platform_auth_oauth_consents: 17,
 		};
-		const executor = new ScriptedExecutor((table) => counts[table] ?? 0);
+		const executor = new ScriptedExecutor(
+			(table) => counts[table] ?? 0,
+			1_000,
+			(table) =>
+				table === "platform_mcp_authorizations" ? (counts.platform_auth_oauth_consents ?? 0) : 0,
+		);
 		const [job] = platformRetentionJobs({ merchantEnabled: true, executor, logger });
 
 		await job?.runOnce();
@@ -190,10 +203,14 @@ describe("platform retention log lines", () => {
 		const [line] = events();
 		expect(line?.msg).toBe("Platform retention sweep deleted expired rows");
 		expect(line?.context.worker).toBe("platform_retention");
-		expect(line?.context.deleted).toBe(11 + 12 + 13 + 14 + 15 + 16);
+		expect(line?.context.deleted).toBe(11 + 12 + 13 + 14 + 15 + 16 + 17);
 		expect(line?.context.tables).toEqual(
 			PLATFORM_RETENTION_TABLES.map((table) => ({ table, deleted: counts[table] ?? 0 })),
 		);
+		expect(line?.context.tables).toContainEqual({
+			table: "platform_auth_oauth_consents",
+			deleted: 17,
+		});
 		expect(line?.context.capped).toEqual([]);
 	});
 
@@ -215,7 +232,10 @@ describe("platform retention log lines", () => {
 		const [info, failure] = events();
 		expect(info?.context.capped).toEqual(
 			PLATFORM_RETENTION_TABLES.filter(
-				(table) => table !== "platform_mcp_changes" && table !== "platform_connection_secrets",
+				(table) =>
+					table !== "platform_mcp_changes" &&
+					table !== "platform_auth_oauth_consents" &&
+					table !== "platform_connection_secrets",
 			),
 		);
 		expect(failure?.msg).toBe("Platform retention sweep failed");

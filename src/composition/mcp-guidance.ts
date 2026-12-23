@@ -173,7 +173,7 @@ export function createMcpGuidanceTools(options: CreateMcpGuidanceToolsOptions): 
 			name: "list_team",
 			title: "Organization team",
 			description:
-				"Lists the authorized organization's members, invitations, roles and capabilities with native role-based email masking. Takes no organization argument.",
+				"Lists the authorized organization's members, invitations, roles, capabilities and console idleTimeoutMinutes setting with native role-based email masking. Takes no organization argument and returns no session identifiers or per-person session state.",
 			inputSchema: organizationInputSchema,
 			operation: "organization.team.list",
 			approval: readApproval,

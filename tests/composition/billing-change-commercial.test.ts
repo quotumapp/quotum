@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import Ajv from "ajv/dist/2020";
 import { z } from "zod";
 import { commercialActionPreviewBodySchema } from "../../src/app/customer-routes";
@@ -63,6 +63,9 @@ const paymentSetupBody = (overrides: Record<string, unknown> = {}) => ({
 });
 
 function fakeCommercialChanges(options: {
+	read?: (
+		command: MerchantBillingCommand,
+	) => Promise<{ status: number; body: unknown }> | { status: number; body: unknown };
 	execute: (
 		command: MerchantBillingCommand,
 	) => Promise<{ status: number; body: unknown }> | { status: number; body: unknown };
@@ -77,7 +80,8 @@ function fakeCommercialChanges(options: {
 	const port = {
 		dispatch: async (command: MerchantBillingCommand) => {
 			dispatched.push(command);
-			if (command.operation === "account.summary")
+			if (command.operation === "account.summary") {
+				if (options.read) return await options.read(command);
 				return {
 					status: 200,
 					body: {
@@ -85,6 +89,7 @@ function fakeCommercialChanges(options: {
 						data: { billingAccountId: command.parameters[0], balances: [] },
 					},
 				};
+			}
 			if (command.operation === "commercial.preview") {
 				if (options.preview) return await options.preview(command);
 				return {
@@ -709,5 +714,347 @@ describe("commercial mutation sanitization", () => {
 			body: { success: true, data: { kind: "team", id: "entity-1" } },
 		};
 		expect(sanitizeRecoveredCommercialResult(unchanged)).toEqual(unchanged);
+	});
+
+	it("rejects refund, malformed and non-2xx provider envelopes as sanitized 502", async () => {
+		const failure = commercialFailureResult(502, "COMMERCIAL_CHANGE_FAILED");
+		const sentinel = "synthetic-refund-provider-secret";
+		const rejected = [
+			{
+				status: 200,
+				body: {
+					success: true,
+					data: {
+						kind: "refund_request",
+						refundRequestId: "rr_1",
+						status: "succeeded",
+						amountMinor: 100,
+						currency: "usd",
+						providerRefundId: "re_1",
+						secret: sentinel,
+					},
+				},
+			},
+			{
+				status: 200,
+				body: {
+					success: true,
+					data: { kind: "unknown", url: hostedCheckoutUrl, secret: sentinel },
+				},
+			},
+			{ status: 200, body: { success: true, data: {} } },
+			{ status: 200, body: { success: true, data: null } },
+			{ status: 200, body: { success: true, data: [] } },
+			{ status: 200, body: { success: true } },
+			{ status: 200, body: { success: false, data: checkoutBody() } },
+			{ status: 200, body: null },
+		];
+		for (const result of rejected) {
+			const sanitized = sanitizeCommercialMutationResult(result);
+			expect(sanitized).toEqual(failure);
+			expect(sanitized).not.toHaveProperty("disclosure");
+			const text = JSON.stringify(sanitized);
+			expect(text).not.toContain(sentinel);
+			expect(text).not.toContain(hostedCheckoutUrl);
+			expect(text).not.toContain("refundRequestId");
+		}
+
+		for (const status of [
+			0,
+			99,
+			100,
+			199,
+			200.5,
+			299.5,
+			300,
+			301,
+			302,
+			307,
+			399,
+			400.5,
+			499.5,
+			Number.NaN,
+		]) {
+			const outcome = sanitizeCommercialMutationResult({
+				status,
+				body: { success: true, data: checkoutBody() },
+			});
+			expect(outcome, String(status)).toEqual(failure);
+			expect(outcome, String(status)).not.toHaveProperty("disclosure");
+			expect(JSON.stringify(outcome)).not.toContain(hostedCheckoutUrl);
+		}
+
+		expect(
+			sanitizeCommercialMutationResult({
+				status: 422,
+				body: {
+					success: false,
+					error: {
+						code: "PAYMENT_SETUP_ALREADY_ACTIVE",
+						message: sentinel,
+						details: { secret: sentinel },
+					},
+				},
+			}),
+		).toEqual(commercialFailureResult(422, "PAYMENT_SETUP_ALREADY_ACTIVE"));
+		expect(
+			sanitizeCommercialMutationResult({
+				status: 500,
+				body: {
+					success: false,
+					error: { code: "PROVIDER_OPERATION_PENDING", message: sentinel },
+				},
+			}),
+		).toEqual(commercialFailureResult(500, "PROVIDER_OPERATION_PENDING"));
+
+		const state = fakeCommercialChanges({
+			execute: async () => ({
+				status: 200,
+				body: {
+					success: true,
+					data: {
+						kind: "refund_request",
+						refundRequestId: "rr_1",
+						status: "succeeded",
+						amountMinor: 100,
+						currency: "usd",
+						providerRefundId: "re_1",
+						secret: sentinel,
+					},
+				},
+			}),
+		});
+		const preview = await state.changes.prepare(context, commercialInput);
+		const applied = await state.changes.apply(context, preview, "mcp:refund-result");
+		expect(applied).toEqual(failure);
+		expect(applied).not.toHaveProperty("disclosure");
+		expect(JSON.stringify(applied)).not.toContain(sentinel);
+		expect(JSON.stringify(applied)).not.toContain("refundRequestId");
+	});
+
+	it("sanitizes thrown provider failures on read, preview and execute with no logged secret", async () => {
+		const sentinel = "synthetic-thrown-provider-secret";
+		const logged: unknown[] = [];
+		const errorSpy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+			logged.push(...args);
+		});
+		const logSpy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+			logged.push(...args);
+		});
+		const warnSpy = spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+			logged.push(...args);
+		});
+		const successExecution = async () => ({
+			status: 200,
+			body: { success: true, data: checkoutBody() },
+		});
+		try {
+			const read = fakeCommercialChanges({
+				read: async () => {
+					throw new Error(sentinel);
+				},
+				execute: successExecution,
+			});
+			let caught: unknown;
+			try {
+				await read.changes.prepare(context, commercialInput);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(BillingError);
+			expect(caught).toMatchObject({
+				code: "BILLING_CHANGE_PREVIEW_FAILED",
+				status: 502,
+				message: "Cannot read the target of this change",
+			});
+			expect(JSON.stringify(caught)).not.toContain(sentinel);
+			expect(caught).not.toHaveProperty("details");
+
+			const preview = fakeCommercialChanges({
+				preview: async () => {
+					throw new Error(sentinel);
+				},
+				execute: successExecution,
+			});
+			caught = undefined;
+			try {
+				await preview.changes.prepare(context, commercialInput);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(BillingError);
+			expect(caught).toMatchObject({
+				code: "BILLING_CHANGE_PREVIEW_FAILED",
+				status: 502,
+				message: "The billing preview was rejected",
+			});
+			expect(JSON.stringify(caught)).not.toContain(sentinel);
+
+			const previewFailure = fakeCommercialChanges({
+				preview: async () => {
+					throw new BillingError(sentinel, "INVALID_REQUEST", 503, {
+						details: { secret: sentinel },
+					});
+				},
+				execute: successExecution,
+			});
+			caught = undefined;
+			try {
+				await previewFailure.changes.prepare(context, commercialInput);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(BillingError);
+			expect(caught).toMatchObject({
+				code: "BILLING_CHANGE_PREVIEW_FAILED",
+				status: 503,
+				message: "The billing preview was rejected",
+			});
+			expect(JSON.stringify(caught)).not.toContain(sentinel);
+			expect(caught).not.toHaveProperty("details");
+
+			const execute = fakeCommercialChanges({
+				execute: async () => {
+					throw new Error(sentinel);
+				},
+			});
+			const prepared = await execute.changes.prepare(context, commercialInput);
+			const applied = await execute.changes.apply(context, prepared, "mcp:thrown-execute");
+			expect(applied).toEqual(commercialFailureResult(502, "COMMERCIAL_CHANGE_FAILED"));
+			expect(JSON.stringify(applied)).not.toContain(sentinel);
+			expect(JSON.stringify(execute.dispatched)).not.toContain(sentinel);
+			expect(logged.map((value) => String(value)).join(" ")).not.toContain(sentinel);
+			expect(logged).toEqual([]);
+		} finally {
+			errorSpy.mockRestore();
+			logSpy.mockRestore();
+			warnSpy.mockRestore();
+		}
+	});
+
+	it("sanitizes returned preview error statuses across 400-599", async () => {
+		const sentinel = "synthetic-preview-error-secret";
+		for (const status of [400, 401, 403, 404, 409, 422, 429, 500, 502, 503, 599]) {
+			const state = fakeCommercialChanges({
+				preview: async () => ({
+					status,
+					body: {
+						success: false,
+						error: {
+							code: "INVALID_REQUEST",
+							message: sentinel,
+							details: { secret: sentinel },
+						},
+					},
+				}),
+				execute: async () => ({ status: 200, body: { success: true, data: checkoutBody() } }),
+			});
+			let caught: unknown;
+			try {
+				await state.changes.prepare(context, commercialInput);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught, String(status)).toBeInstanceOf(BillingError);
+			expect(caught, String(status)).toMatchObject({
+				code: "BILLING_CHANGE_PREVIEW_FAILED",
+				status,
+				message: "The billing preview was rejected",
+			});
+			expect(JSON.stringify(caught)).not.toContain(sentinel);
+			expect(caught).not.toHaveProperty("details");
+		}
+	});
+
+	it("fails closed for impossible merchant refund recovery without discarding non-commercial receipts", () => {
+		const sentinel = "synthetic-recovery-refund-secret";
+		const refundRecovery = sanitizeRecoveredCommercialResult({
+			status: 200,
+			body: {
+				success: true,
+				data: {
+					kind: "refund_request",
+					refundRequestId: "rr_1",
+					status: "succeeded",
+					amountMinor: 100,
+					currency: "usd",
+					providerRefundId: "re_1",
+					secret: sentinel,
+					url: hostedCheckoutUrl,
+				},
+			},
+		});
+		expect(refundRecovery).toEqual(commercialFailureResult(502, "COMMERCIAL_CHANGE_FAILED"));
+		expect(refundRecovery).not.toHaveProperty("disclosure");
+		expect(JSON.stringify(refundRecovery)).not.toContain(sentinel);
+		expect(JSON.stringify(refundRecovery)).not.toContain("refundRequestId");
+		expect(JSON.stringify(refundRecovery)).not.toContain(hostedCheckoutUrl);
+
+		expect(
+			sanitizeRecoveredCommercialResult({
+				status: 302,
+				body: { success: true, data: { kind: "refund_request", refundRequestId: "rr_1" } },
+			}),
+		).toEqual(commercialFailureResult(502, "COMMERCIAL_CHANGE_FAILED"));
+
+		expect(
+			sanitizeRecoveredCommercialResult({
+				status: 200,
+				body: {
+					success: true,
+					data: {
+						kind: "subscription_cancellation",
+						action: "uncancel",
+						externalSubscriptionId: "sub_1",
+						effectiveMode: null,
+						effectiveAt: null,
+						cancelAtPeriodEnd: false,
+						supersededChangeId: null,
+						url: hostedCheckoutUrl,
+						secret: sentinel,
+					},
+				},
+			}),
+		).toEqual({
+			status: 200,
+			body: {
+				success: true,
+				data: {
+					kind: "subscription_cancellation",
+					action: "uncancel",
+					externalSubscriptionId: "sub_1",
+					effectiveMode: null,
+					effectiveAt: null,
+					cancelAtPeriodEnd: false,
+					supersededChangeId: null,
+				},
+			},
+		});
+
+		const nonCommercialReceipts = [
+			{ status: 200, body: { success: true, data: { kind: "team", id: "entity-1" } } },
+			{
+				status: 201,
+				body: {
+					success: true,
+					data: {
+						duplicate: false,
+						endpoint: { id: "endpoint-1" },
+						secret: null,
+						secretDisclosed: false,
+					},
+				},
+			},
+			{ status: 200, body: { success: true, data: { access: "read_only" } } },
+			{
+				status: 409,
+				body: {
+					success: false,
+					error: { code: "IDEMPOTENCY_CONFLICT", message: "Synthetic conflict" },
+				},
+			},
+		];
+		for (const receipt of nonCommercialReceipts)
+			expect(sanitizeRecoveredCommercialResult(receipt)).toEqual(receipt);
 	});
 });

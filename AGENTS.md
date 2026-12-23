@@ -257,7 +257,8 @@ MCP independent. Shared read tools need an allowed route (`tests/mcp/inventory.t
 read-only route (`tests/mcp/contract-allowlist.test.ts`) and `merchantBillingOperations` entry
 (`tests/mcp/port-fetch.test.ts`). Never add a write. New merchant-only reads, browser handoffs and
 management adapters use typed merchant/native services through composition, never direct SQL.
-Console reads match authorization, exceptions see emitted MCP tools.
+`validate_catalog` and `prepare_catalog_promotion` require `catalog.author`, while
+`get_billing_configuration` requires `operations.write`.
 
 Optional remote transport (`QUOTUM_MCP_ENABLED`, `QUOTUM_MCP_PUBLIC_ORIGIN`) in
 `src/composition/remote-mcp.ts` dispatches via `MerchantBillingPort` without a project key.

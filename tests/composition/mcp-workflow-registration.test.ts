@@ -434,6 +434,7 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 					readAllowed: true,
 				});
 				expect(payload.total).toBe(payload.actions.length);
+				expect(payload.counts.mutation).toBe(49);
 				expect(payload.counts).toEqual({
 					mutation: mutationEntries(payload).length,
 					read: payload.actions.filter((entry) => entry.kind === "read").length,
@@ -672,6 +673,40 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 				expect(entry.permissions, action).toEqual(detail.permissions);
 				expect(entry.permission, action).toEqual(detail.permission);
 			}
+			const timeoutDetail = await expectDetail(session, "organizations.session-timeout.update");
+			expect(timeoutDetail).toMatchObject({
+				action: "organizations.session-timeout.update",
+				kind: "mutation",
+				source: "management",
+				scope: "organization",
+				parameters: [],
+				scopeGroup: "quotum.management",
+				target: { kind: "organization" },
+				permission: "team.manage",
+				capability: "team.manage",
+				organization: {
+					permission: "team.manage",
+					capability: "team.manage",
+					scope: "quotum.management",
+				},
+				approvalRequired: true,
+				browserApprovalRequired: true,
+				stepUp: { required: false, action: null, requiredIn: [] },
+				directExecution: { eligible: false, available: false, tool: null },
+			});
+			const timeoutInput = timeoutDetail.inputSchema as {
+				properties?: Record<string, Record<string, unknown>>;
+				required?: string[];
+			};
+			expect(timeoutInput.required).toEqual(
+				expect.arrayContaining(["requestKey", "reason", "change"]),
+			);
+			expect(timeoutInput.required).not.toContain("projectKey");
+			expect(timeoutInput.required).not.toContain("environment");
+			const timeoutChange = timeoutInput.properties?.change ?? {};
+			expect(JSON.stringify(timeoutChange)).toContain("organizations.session-timeout.update");
+			expect(JSON.stringify(timeoutChange)).toContain("idleTimeoutMinutes");
+			expect(JSON.stringify(timeoutChange)).toContain("10080");
 			for (const entry of payload.actions.filter((item) => item.kind === "read")) {
 				const detail = await expectDetail(session, entry.action);
 				expect(detail.kind, entry.action).toBe("read");
@@ -822,7 +857,12 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 					"webhooks.endpoints.create",
 				]),
 			);
-			for (const excluded of ["contracts.publish", "entities.write", "team.invitations.create"]) {
+			for (const excluded of [
+				"contracts.publish",
+				"entities.write",
+				"team.invitations.create",
+				"organizations.session-timeout.update",
+			]) {
 				expect(
 					mutations.some((entry) => entry.action === excluded),
 					excluded,
@@ -969,6 +1009,7 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 				"credentials.rotate",
 				"credentials.revoke",
 				"webhooks.endpoints.create",
+				"organizations.session-timeout.update",
 			]) {
 				const call = await getAction(viewer, action);
 				expect(call.isError, action).toBe(true);

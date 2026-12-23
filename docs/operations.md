@@ -583,6 +583,12 @@ rows older than these windows:
 | `platform_mcp_proposal_admissions` | Five-minute preparation reservation expires | Immediately |
 | `platform_mcp_proposal_days` | UTC counter day is past | 30 days |
 | `platform_mcp_authorizations` | `expires_at` or `revoked_at` is past, and no proposal refers to it | 30 days |
+| `platform_auth_oauth_consents` | Its grant is deleted, and the consent names that grant id, client and the grant principal's auth user | With the grant (30 days) |
+
+Grant-specific provider consents are deleted in the same statement as their grant, only when their
+reference is that grant id as text with the grant's client and its principal's auth user.
+Organization-reference legacy consents and consents of other users or clients stay. A matching
+consent row locked by a request keeps its grant and consent together for a later sweep.
 
 Rows younger than their window and rows still in use stay: a pending idempotency claim keeps
 answering `OPERATION_IN_PROGRESS`, and a proposal that is `applying` or `needs_review` keeps its

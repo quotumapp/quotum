@@ -15,6 +15,7 @@ import {
 	MCP_BROWSER_HANDOFFS,
 	type McpBrowserHandoffId,
 } from "../../src/composition/mcp-guidance";
+import { mcpWorkflowActions } from "../../src/composition/mcp-workflow-metadata";
 import { merchantMcpReadDescriptors } from "../../src/composition/merchant-mcp-reads";
 import { billingConfigurationInputSchema } from "../../src/mcp/change-tools";
 import type { MerchantReadToolName } from "../../src/mcp/merchant-reads";
@@ -311,6 +312,7 @@ function configurationResourcesFromSchema(): readonly string[] {
 
 describe("merchant console MCP workflow inventory", () => {
 	it("pins every committed /api operation and resolves billing paths from the operation table", () => {
+		expect(openApiOperations).toHaveLength(138);
 		expect(openApiOperations.length).toBeGreaterThan(0);
 		expect(new Set(openApiRoutes).size).toBe(openApiRoutes.length);
 		const billingRoutes = openApiOperations
@@ -353,6 +355,11 @@ describe("merchant console MCP workflow inventory", () => {
 		expect(Object.keys(BILLING_OPERATION_COVERAGE).sort()).toEqual([...allTableOperations].sort());
 		expect(Object.keys(BILLING_OPERATION_COVERAGE).length).toBe(allTableOperations.length);
 		expect(Object.keys(PLATFORM_ROUTE_COVERAGE).sort()).toEqual([...platformRoutes].sort());
+		expect(PLATFORM_ROUTE_COVERAGE["POST /api/platform/organizations/session-timeout"]).toEqual({
+			kind: "action",
+			registry: "management",
+			action: "organizations.session-timeout.update",
+		});
 		expect(Object.keys(AUTH_ROUTE_COVERAGE).sort()).toEqual([...authRoutes].sort());
 	});
 
@@ -461,6 +468,8 @@ describe("merchant console MCP workflow inventory", () => {
 		);
 		expect(billingChangeDescriptors).toEqual([...billingChangeActions, ...webhookChangeActions]);
 		expect(managementActions.length).toBeGreaterThan(0);
+		expect(mcpWorkflowActions).toHaveLength(49);
+		expect(managementActions).toHaveLength(12);
 		expect(new Set(managementActions.map((descriptor) => descriptor.action)).size).toBe(
 			managementActions.length,
 		);

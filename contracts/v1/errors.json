@@ -1949,7 +1949,7 @@
     {
       "code": "RESULT_TOO_LARGE",
       "sources": [
-        "src/composition/mcp-workflow.ts"
+        "src/composition/mcp-workflow-guards.ts"
       ]
     },
     {

@@ -9,6 +9,7 @@ import { MerchantError } from "../security";
 import type { MerchantStore } from "../store";
 import {
 	authorizationFingerprint,
+	grantMatchesProviderReference,
 	MCP_GRANT_CLAIM,
 	MCP_ORGANIZATION_CLAIM,
 	McpAuthorizations,
@@ -52,7 +53,7 @@ export function createMcpAuthProvider(store: MerchantStore) {
 			consentReferenceId: async ({ session }) => {
 				const selected = await binding.selection(session.id);
 				if (!selected) throw invalid("Choose an organization before approving access.");
-				return selected.organization_id;
+				return selected.id;
 			},
 		},
 		extensions: [
@@ -70,7 +71,7 @@ export function createMcpAuthProvider(store: MerchantStore) {
 								!grant ||
 								grant.client_id !== client.clientId ||
 								grant.userId !== user?.id ||
-								grant.organization_id !== referenceId ||
+								!grantMatchesProviderReference(grant, referenceId) ||
 								!scopes.includes(MCP_READ_SCOPE) ||
 								scopes.some((scope) => !grant.scopes.includes(scope))
 							)

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { credentialAccessLevels } from "../../shared/credential-access";
 import { displayNameSchema } from "../../shared/input-bounds";
 import type { MerchantCapability, MerchantEnvironment } from "../contracts";
+import { IdleTimeoutMinutesSchema } from "../schemas";
 import { MerchantError, normalizeEmail } from "../security";
 import type { McpPermission } from "./permissions";
 
@@ -39,6 +40,10 @@ export const managementActionSchemas = {
 				status: z.enum(["active", "suspended", "removed"]).optional(),
 			})
 			.refine((value) => value.role !== undefined || value.status !== undefined),
+	},
+	"organizations.session-timeout.update": {
+		parameters: none,
+		body: z.strictObject({ idleTimeoutMinutes: IdleTimeoutMinutesSchema }),
 	},
 	"credentials.rotate": {
 		parameters: none,
@@ -194,6 +199,12 @@ export const managementActions: readonly McpManagementActionDescriptor[] = [
 	organization(
 		"team.members.update",
 		"Change an organization member's role or status.",
+		"team.manage",
+		"team.manage",
+	),
+	organization(
+		"organizations.session-timeout.update",
+		"Change the console idle session timeout for this organization.",
 		"team.manage",
 		"team.manage",
 	),

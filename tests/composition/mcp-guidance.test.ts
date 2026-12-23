@@ -111,6 +111,7 @@ function makeGrant(
 		name: "Acme",
 		slug: organizationSlug,
 		member_limit: 3,
+		session_idle_timeout_minutes: 1440,
 		revision: 1,
 		...(overrides.member ?? {}),
 	};
@@ -234,6 +235,7 @@ function createFixture(options: FixtureOptions = {}) {
 	} as unknown as MerchantStore;
 
 	const team = {
+		idleTimeoutMinutes: 1440 as const,
 		roleDefinitions: [],
 		organizationSlug,
 		members: [
@@ -618,6 +620,9 @@ describe("remote MCP guidance descriptors", () => {
 			browserApprovalRequired: true,
 			requiredPermission: "catalog.publish.production",
 		});
+		expect(
+			tools.descriptors.find((descriptor) => descriptor.name === "list_team")?.description,
+		).toContain("idleTimeoutMinutes");
 
 		await withRegisteredTools(tools, async (client) => {
 			const listed = await client.listTools();
@@ -1331,6 +1336,7 @@ describe("remote MCP safe read guidance", () => {
 
 		const team = (await tools.read("list_team", {})) as {
 			organizationSlug: string;
+			idleTimeoutMinutes: number;
 			members: Array<{ email: string }>;
 			invitations: Array<{ status: string; email: string }>;
 			canManage: boolean;
@@ -1340,6 +1346,7 @@ describe("remote MCP safe read guidance", () => {
 			{ target: "organization", principalId, organizationSlug },
 		]);
 		expect(team.organizationSlug).toBe(organizationSlug);
+		expect(team.idleTimeoutMinutes).toBe(1440);
 		expect(team.members[0]?.email).toBe("a***@example.test");
 		expect(team.invitations.map((invitation) => invitation.status)).toEqual(["valid", "expired"]);
 		expect(team.invitations.map((invitation) => invitation.email)).toEqual([
@@ -1348,7 +1355,21 @@ describe("remote MCP safe read guidance", () => {
 		]);
 		expect(team.canManage).toBe(true);
 		expect(team.nextSteps.join(" ")).toContain("team.manage");
-		expect(JSON.stringify(team)).not.toContain("https://");
+		expect(team.nextSteps.join(" ")).toContain("idleTimeoutMinutes");
+		expect(team.nextSteps.join(" ")).toContain("organizations.session-timeout.update");
+		expect(team.nextSteps.join(" ")).toContain("shortest timeout across active organizations wins");
+		const teamJson = JSON.stringify(team);
+		expect(teamJson).not.toContain("https://");
+		for (const forbidden of [
+			"sessionId",
+			"session_id",
+			"idleExpiresAt",
+			"absoluteExpiresAt",
+			"lastSeenAt",
+			"token",
+			"synthetic-secret",
+		])
+			expect(teamJson).not.toContain(forbidden);
 
 		const organization = (await tools.read("get_organization", {})) as {
 			organization: { slug: string; name: string };
@@ -1432,8 +1453,17 @@ describe("remote MCP safe read guidance", () => {
 			environment: "sandbox",
 		})) as { nextSteps: string[] };
 		expect(credential.nextSteps.join(" ")).not.toContain("credentials.manage");
-		const team = (await viewerTools.read("list_team", {})) as { nextSteps: string[] };
+		const team = (await viewerTools.read("list_team", {})) as {
+			idleTimeoutMinutes: number;
+			members: Array<{ email: string }>;
+			nextSteps: string[];
+		};
+		expect(team.idleTimeoutMinutes).toBe(1440);
+		expect(team.members[0]?.email).toBe("a***@example.test");
 		expect(team.nextSteps.join(" ")).not.toContain("team.manage");
+		expect(team.nextSteps.join(" ")).not.toContain("organizations.session-timeout.update");
+		expect(team.nextSteps.join(" ")).toContain("idleTimeoutMinutes");
+		expect(team.nextSteps.join(" ")).toContain("shortest timeout across active organizations wins");
 		const operation = (await viewerTools.read("get_provisioning_operation", {
 			operationId,
 		})) as { nextSteps: string[] };

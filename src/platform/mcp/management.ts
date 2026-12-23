@@ -31,8 +31,10 @@ import {
 	safeInvitationView,
 	safeProvisioningView,
 	safeRevokedResult,
+	safeSessionTimeoutResult,
 	safeUpdatedResult,
 	saveManagementReceipt,
+	sessionTimeoutExpectationFromPreview,
 } from "./management-receipts";
 import type {
 	McpConnectionList,
@@ -527,6 +529,18 @@ export class McpManagement {
 					},
 				};
 			}
+			case "organizations.session-timeout.update": {
+				const org = this.requireOrganizationTarget(context);
+				const body = parseManagementBody("organizations.session-timeout.update", parsed.body);
+				const member = await this.organizationAccess(org, "team.manage");
+				return {
+					before: {
+						organizationSlug: org.organizationSlug,
+						idleTimeoutMinutes: member.session_idle_timeout_minutes,
+					},
+					after: { idleTimeoutMinutes: body.idleTimeoutMinutes },
+				};
+			}
 			case "credentials.rotate": {
 				const env = this.requireEnvironmentTarget(context);
 				const body = parseManagementBody("credentials.rotate", parsed.body);
@@ -846,6 +860,33 @@ export class McpManagement {
 				);
 				const data = safeUpdatedResult(result);
 				if (!data) throw new Error("Unexpected member result.");
+				return { data };
+			}
+			case "organizations.session-timeout.update": {
+				const org = this.requireOrganizationTarget(context);
+				const body = parseManagementBody("organizations.session-timeout.update", parsed.body);
+				const expectation = sessionTimeoutExpectationFromPreview(preview);
+				if (!expectation || expectation.organizationSlug !== org.organizationSlug)
+					throw new MerchantError(
+						"MANAGEMENT_CHANGE_STALE",
+						"The reviewed state changed. Prepare a new proposal.",
+						409,
+					);
+				const result = await this.team.setSessionTimeout(
+					identity,
+					key,
+					{
+						organizationSlug: org.organizationSlug,
+						idleTimeoutMinutes: body.idleTimeoutMinutes,
+					},
+					expectation,
+				);
+				const data = safeSessionTimeoutResult(
+					result,
+					org.organizationSlug,
+					body.idleTimeoutMinutes,
+				);
+				if (!data) throw new Error("Unexpected session timeout result.");
 				return { data };
 			}
 			case "credentials.rotate": {

@@ -504,6 +504,26 @@ const managementActionMetadata: Readonly<Record<string, McpWorkflowActionMetadat
 			"Read the team with list_team and confirm the exact memberId, target role/status and seat limit impact.",
 		],
 	}),
+	"organizations.session-timeout.update": metadata({
+		title: "Update organization session timeout",
+		summary: "Change the console idle session timeout for members of this organization.",
+		parameters: [],
+		impact:
+			"Changes the console idle timeout for console members of this organization. The shortest timeout across active organizations wins. Shortening it can expire console sessions and it does not change MCP OAuth grants.",
+		readiness: [
+			"Read the current idleTimeoutMinutes and team state with list_team before proposing.",
+			"Choose one of the supported values: 15, 30, 60, 240, 480, 720, 1440, 4320 or 10080 minutes.",
+		],
+		recovery: [
+			"If the reviewed timeout is stale or rejected, read list_team again and prepare a new organizations.session-timeout.update proposal with the current idleTimeoutMinutes.",
+		],
+		nextSteps: [
+			"The connected user reviews and approves the proposal in the Quotum browser console.",
+			"The timeout applies to console members of this organization. The shortest timeout across active organizations wins.",
+			"Shortening it can expire console sessions and it does not change MCP OAuth grants.",
+			commonNextStep,
+		],
+	}),
 	"credentials.rotate": metadata({
 		title: "Rotate environment API credential",
 		summary:

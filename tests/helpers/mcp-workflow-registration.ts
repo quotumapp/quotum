@@ -235,6 +235,7 @@ function makeGrant(options: WorkflowRegistrationOptions): SyntheticGrant {
 		name: "Synthetic Owner",
 		slug: organizationSlug,
 		member_limit: 5,
+		session_idle_timeout_minutes: 1440,
 	};
 	return {
 		id: authorizationId,

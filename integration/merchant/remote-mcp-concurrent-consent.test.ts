@@ -1,8 +1,9 @@
 import { afterAll, beforeEach, describe, expect, it } from "bun:test";
 import { createRemoteMcpApp } from "../../src/composition/remote-mcp";
-import { MCP_GRANT_CLAIM } from "../../src/platform/mcp/authorization";
+import { MCP_GRANT_CLAIM, McpAuthorizations } from "../../src/platform/mcp/authorization";
 import { merchantFixture } from "./fixture";
 import {
+	authorize,
 	browserFor,
 	callTool,
 	createOwner,
@@ -10,6 +11,7 @@ import {
 	redeem,
 	remoteClientId,
 	remoteOrigin,
+	remoteRedirect,
 	rpc,
 	token,
 	toolJson,
@@ -81,10 +83,6 @@ async function oauthBrowser() {
 describe("remote MCP concurrent consent isolation", () => {
 	it("keeps simultaneous consent subsets on their own grants and tokens", async () => {
 		await createOwner(f);
-		// Better Auth keeps one consent row per client, user and organization. These grants
-		// deliberately keep different scope subsets, so disable its already-consented shortcut
-		// and exercise the platform's explicit request-local consent and per-grant storage.
-		await f.sql`UPDATE platform_auth_oauth_clients SET skip_consent=true WHERE client_id=${remoteClientId}`;
 		const reached = [
 			Promise.withResolvers<void>(),
 			Promise.withResolvers<void>(),
@@ -240,24 +238,37 @@ describe("remote MCP concurrent consent isolation", () => {
 		);
 		expect(deniedPrepare.isError).toBe(true);
 
-		const refreshed = await token(remote, {
-			grant_type: "refresh_token",
-			refresh_token: operationsTokens.refresh_token,
-		});
-		expect(refreshed.status).toBe(200);
-		const refreshedOperations = (await refreshed.json()) as RemoteTokens;
-		expect(refreshedOperations.scope?.split(" ")).toEqual([
+		const refreshResponses = await Promise.all(
+			[catalogTokens, operationsTokens, readOnlyTokens].map((tokens) =>
+				token(remote, {
+					grant_type: "refresh_token",
+					refresh_token: tokens.refresh_token,
+				}),
+			),
+		);
+		for (const response of refreshResponses) expect(response.status).toBe(200);
+		const [catalogRefreshed, operationsRefreshed, readOnlyRefreshed] = (await Promise.all(
+			refreshResponses.map((response) => response.json()),
+		)) as RemoteTokens[];
+		expect(catalogRefreshed?.scope?.split(" ")).toEqual([...requestedScopes]);
+		expect(operationsRefreshed?.scope?.split(" ")).toEqual([
 			"quotum.read",
 			"offline_access",
 			"quotum.billing.write",
 		]);
-		const refreshedTools = await toolNames(remote, refreshedOperations.access_token);
-		expect(refreshedTools).toContain("prepare_quotum_change");
-		expect(refreshedTools).not.toContain("execute_quotum_change");
-		expect(await toolNames(remote, catalogTokens.access_token)).toContain("execute_quotum_change");
-		expect(await toolNames(remote, readOnlyTokens.access_token)).not.toContain(
-			"prepare_quotum_change",
-		);
+		expect(readOnlyRefreshed?.scope?.split(" ")).toEqual(["quotum.read", "offline_access"]);
+		if (!catalogRefreshed || !operationsRefreshed || !readOnlyRefreshed)
+			throw new Error("Missing refreshed tokens");
+		const [catalogRefreshedTools, operationsRefreshedTools, readOnlyRefreshedTools] =
+			await Promise.all([
+				toolNames(remote, catalogRefreshed.access_token),
+				toolNames(remote, operationsRefreshed.access_token),
+				toolNames(remote, readOnlyRefreshed.access_token),
+			]);
+		expect(catalogRefreshedTools).toContain("execute_quotum_change");
+		expect(operationsRefreshedTools).toContain("get_billing_configuration");
+		expect(operationsRefreshedTools).not.toContain("execute_quotum_change");
+		expect(readOnlyRefreshedTools).not.toContain("prepare_quotum_change");
 
 		const revoked = await remote.handle(
 			new Request(`${remoteOrigin}/oauth/revoke`, {
@@ -271,12 +282,13 @@ describe("remote MCP concurrent consent isolation", () => {
 		);
 		expect(revoked.status).toBe(200);
 		expect((await rpc(remote, catalogTokens.access_token)).status).toBe(401);
-		expect((await rpc(remote, refreshedOperations.access_token)).status).toBe(200);
-		expect((await rpc(remote, readOnlyTokens.access_token)).status).toBe(200);
-		const siblingTools = await toolNames(remote, refreshedOperations.access_token);
+		expect((await rpc(remote, catalogRefreshed.access_token)).status).toBe(401);
+		expect((await rpc(remote, operationsRefreshed.access_token)).status).toBe(200);
+		expect((await rpc(remote, readOnlyRefreshed.access_token)).status).toBe(200);
+		const siblingTools = await toolNames(remote, operationsRefreshed.access_token);
 		expect(siblingTools).toContain("get_billing_configuration");
 		expect(siblingTools).not.toContain("execute_quotum_change");
-		expect(await toolNames(remote, readOnlyTokens.access_token)).not.toContain(
+		expect(await toolNames(remote, readOnlyRefreshed.access_token)).not.toContain(
 			"prepare_billing_change",
 		);
 
@@ -298,5 +310,78 @@ describe("remote MCP concurrent consent isolation", () => {
 			permissions: [],
 			sandbox_execution: false,
 		});
+	});
+
+	it("binds provider references precisely to the grant and code", async () => {
+		await createOwner(f);
+		const first = await redeem(f, remote, await oauthBrowser(), {
+			scopes: [...requestedScopes],
+			permissions: ["operations.write"],
+		});
+		const readOnly = await redeem(f, remote, await oauthBrowser(), {
+			scopes: [...requestedScopes],
+			omitNewFields: true,
+		});
+		const firstGrant = await storedGrant(first);
+		const readOnlyGrant = await storedGrant(readOnly);
+		const binding = new McpAuthorizations(f.store);
+		const firstHash = binding.tokenHash(first.refresh_token);
+		for (const wrong of [firstGrant.organization_id, readOnlyGrant.id]) {
+			await f.sql`UPDATE platform_auth_oauth_refresh_tokens SET reference_id=${wrong} WHERE token=${firstHash}`;
+			expect(
+				(
+					await token(remote, {
+						grant_type: "refresh_token",
+						refresh_token: first.refresh_token,
+					})
+				).status,
+			).toBe(400);
+		}
+		await f.sql`UPDATE platform_auth_oauth_refresh_tokens SET reference_id=${readOnlyGrant.organization_id} WHERE token=${binding.tokenHash(readOnly.refresh_token)}`;
+		expect(
+			(
+				await token(remote, {
+					grant_type: "refresh_token",
+					refresh_token: readOnly.refresh_token,
+				})
+			).status,
+		).toBe(400);
+		await f.sql`UPDATE platform_auth_oauth_refresh_tokens SET reference_id=${firstGrant.id} WHERE token=${firstHash}`;
+		const refreshed = await token(remote, {
+			grant_type: "refresh_token",
+			refresh_token: first.refresh_token,
+		});
+		expect(refreshed.status).toBe(200);
+		const next = (await refreshed.json()) as RemoteTokens;
+		expect(next.scope?.split(" ")).toEqual([
+			"quotum.read",
+			"offline_access",
+			"quotum.billing.write",
+		]);
+		expect(await toolNames(remote, next.access_token)).toContain("get_billing_configuration");
+
+		const pending = await authorize(f, await oauthBrowser(), {
+			scopes: [...requestedScopes],
+			permissions: ["operations.write"],
+		});
+		const verification = await (await f.auth.$context).internalAdapter.findVerificationValue(
+			binding.tokenHash(pending.code),
+		);
+		if (!verification) throw new Error("Missing code verification");
+		const [pendingGrant] = await f.sql<{ organization_id: string }[]>`
+			SELECT organization_id FROM platform_mcp_authorizations
+			WHERE code_hash=${binding.tokenHash(pending.code)}`;
+		if (!pendingGrant) throw new Error("Missing pending grant");
+		const stored = JSON.parse(verification.value) as Record<string, unknown>;
+		stored.referenceId = pendingGrant.organization_id;
+		await f.sql`UPDATE platform_auth_verifications SET value=${JSON.stringify(stored)} WHERE id=${verification.id}`;
+		const deniedCode = await token(remote, {
+			grant_type: "authorization_code",
+			code: pending.code,
+			code_verifier: pending.verifier,
+			redirect_uri: remoteRedirect,
+		});
+		expect(deniedCode.status).toBe(400);
+		expect(((await deniedCode.json()) as { access_token?: string }).access_token).toBeUndefined();
 	});
 });

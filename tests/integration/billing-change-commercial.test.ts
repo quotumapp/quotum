@@ -126,6 +126,7 @@ async function createIdentity(project: ProjectInstanceContext) {
 		subject: "commercial",
 		createdAt: now,
 		lastSeenAt: now,
+		idleTimeoutMinutes: 1440,
 		absoluteExpiresAt: expiresAt,
 	};
 	return { grantId: grant.id, identity };

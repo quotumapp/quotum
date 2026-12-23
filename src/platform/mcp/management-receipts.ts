@@ -1,10 +1,11 @@
 import type { CredentialAccess } from "../../shared/credential-access";
 import type { BillingChangePreview } from "../application/billing-changes";
-import type { InvitationView, ProvisioningOperationView } from "../contracts";
+import type { InvitationView, ProvisioningOperationView, TeamView } from "../contracts";
+import { IdleTimeoutMinutesSchema } from "../schemas";
 import { digest, MerchantError } from "../security";
 import { canonicalJson } from "../step-up";
 import type { MerchantStore } from "../store";
-import type { TeamMemberExpectation } from "../team";
+import type { SessionTimeoutExpectation, TeamMemberExpectation } from "../team";
 import {
 	managementAction,
 	parseManagementBody,
@@ -243,6 +244,38 @@ export function membershipExpectationFromPreview(
 	return memberId && role && status ? { memberId, role, status } : null;
 }
 
+/** Server-only reviewed prior timeout for the organization settings action. */
+export function sessionTimeoutExpectationFromPreview(
+	preview: BillingChangePreview,
+): SessionTimeoutExpectation | null {
+	const before = record(preview.before);
+	if (!before) return null;
+	const organizationSlug = textField(before.organizationSlug, 100, 1);
+	const idleTimeoutMinutes = IdleTimeoutMinutesSchema.safeParse(before.idleTimeoutMinutes);
+	return organizationSlug && idleTimeoutMinutes.success
+		? { organizationSlug, idleTimeoutMinutes: idleTimeoutMinutes.data }
+		: null;
+}
+
+export function safeSessionTimeoutResult(
+	value: unknown,
+	expectedOrganizationSlug: string,
+	expectedIdleTimeoutMinutes: TeamView["idleTimeoutMinutes"],
+): Pick<TeamView, "organizationSlug" | "idleTimeoutMinutes"> | null {
+	const item = record(value);
+	if (!item) return null;
+	const organizationSlug = textField(item.organizationSlug, 100, 1);
+	const idleTimeoutMinutes = IdleTimeoutMinutesSchema.safeParse(item.idleTimeoutMinutes);
+	if (
+		!organizationSlug ||
+		organizationSlug !== expectedOrganizationSlug ||
+		!idleTimeoutMinutes.success ||
+		idleTimeoutMinutes.data !== expectedIdleTimeoutMinutes
+	)
+		return null;
+	return { organizationSlug, idleTimeoutMinutes: idleTimeoutMinutes.data };
+}
+
 /** Exact request hash `MerchantOnboarding`/`MerchantTeam` pass to `store.idempotent`. */
 function nativeOrganizationRequestHash(
 	context: McpOrganizationContext,
@@ -309,6 +342,18 @@ function nativeOrganizationRequestHash(
 			if (body.role !== undefined) input.role = body.role;
 			if (body.status !== undefined) input.status = body.status;
 			return digest(JSON.stringify(["membership.update", memberId, input]));
+		}
+		case "organizations.session-timeout.update": {
+			const body = parseManagementBody("organizations.session-timeout.update", parsed.body);
+			return digest(
+				JSON.stringify([
+					"organization.session_timeout",
+					{
+						organizationSlug: context.organizationSlug,
+						idleTimeoutMinutes: body.idleTimeoutMinutes,
+					},
+				]),
+			);
 		}
 		default:
 			return null;
@@ -462,6 +507,11 @@ function safeStoredData(
 			return context.target === "organization" ? safeRevokedResult(value) : null;
 		case "team.members.update":
 			return context.target === "organization" ? safeUpdatedResult(value) : null;
+		case "organizations.session-timeout.update": {
+			if (context.target !== "organization") return null;
+			const body = parseManagementBody("organizations.session-timeout.update", parsed.body);
+			return safeSessionTimeoutResult(value, context.organizationSlug, body.idleTimeoutMinutes);
+		}
 		case "credentials.rotate": {
 			if (context.target !== "environment") return null;
 			const body = parseManagementBody("credentials.rotate", parsed.body);

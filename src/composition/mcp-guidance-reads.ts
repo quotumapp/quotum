@@ -197,9 +197,11 @@ export function createGuidanceReadHandlers(runtime: McpGuidanceRuntime) {
 		const nextSteps = actions.has("team.manage")
 			? [
 					"Use get_quotum_browser_link with team.manage to invite members or change roles in the browser.",
+					"Use list_team's idleTimeoutMinutes for the current console idle timeout, then prepare organizations.session-timeout.update for browser approval. The timeout affects console members and the shortest timeout across active organizations wins. Shortening it can expire console sessions and it does not change MCP OAuth grants.",
 				]
 			: [
-					"Ask an organization Owner or Admin to manage members and roles. This connection has no team management permission.",
+					"Ask an organization Owner or Admin to manage members, roles and the console idle timeout. This connection has no team management permission.",
+					"list_team's idleTimeoutMinutes is the organization's console idle timeout and affects console members. The shortest timeout across active organizations wins.",
 				];
 		return { ...team, nextSteps };
 	};

@@ -310,10 +310,11 @@ describe("remote MCP catalog publication", () => {
 			approvalPolicy: {
 				mode: string;
 				approvalRequired: boolean | null;
-				browserApprovalRequired: boolean | null;
+				browserApprovalRequired: boolean;
 				directExecution: { eligible: boolean; available: boolean; tool: string | null };
 				stepUp: { required: boolean | null; requiredIn: string[] };
 			};
+			nextSteps: string[];
 		}>(preparedResult);
 		expect(prepared.status).toBe("pending");
 		expect(prepared.directEligible).toBe(true);
@@ -327,7 +328,7 @@ describe("remote MCP catalog publication", () => {
 		expect(prepared.approvalPolicy).toMatchObject({
 			mode: "conditional",
 			approvalRequired: null,
-			browserApprovalRequired: null,
+			browserApprovalRequired: false,
 			directExecution: {
 				eligible: true,
 				available: true,
@@ -335,6 +336,50 @@ describe("remote MCP catalog publication", () => {
 			},
 			stepUp: { required: false, requiredIn: [] },
 		});
+		expect(prepared.nextSteps[0]).toBe(
+			`Call execute_quotum_change with this unchanged proposal's id ${prepared.id} and requestHash ${prepared.requestHash} only if direct execution is intended.`,
+		);
+		expect(prepared.nextSteps[1].toLowerCase()).toContain("optionally");
+
+		const preparedDetail = toolJson<{
+			id: string;
+			approvalPolicy: {
+				mode: string;
+				approvalRequired: boolean | null;
+				browserApprovalRequired: boolean;
+			};
+			nextSteps: string[];
+		}>(await callTool(remote, tokens.access_token, "get_quotum_change", { id: prepared.id }));
+		expect(preparedDetail).toMatchObject({
+			id: prepared.id,
+			approvalPolicy: {
+				mode: "conditional",
+				approvalRequired: null,
+				browserApprovalRequired: false,
+			},
+		});
+		expect(preparedDetail.nextSteps[0]).toContain("execute_quotum_change");
+		expect(preparedDetail.nextSteps[0]).toContain(prepared.requestHash);
+		const preparedList = toolJson<{
+			changes: Array<{
+				id: string;
+				approvalPolicy: {
+					mode: string;
+					approvalRequired: boolean | null;
+					browserApprovalRequired: boolean;
+				};
+				nextSteps: string[];
+			}>;
+		}>(await callTool(remote, tokens.access_token, "list_quotum_changes", {}));
+		const listedPrepared = preparedList.changes.find((entry) => entry.id === prepared.id);
+		if (!listedPrepared) throw new Error("Missing prepared change in list");
+		expect(listedPrepared.approvalPolicy).toMatchObject({
+			mode: "conditional",
+			approvalRequired: null,
+			browserApprovalRequired: false,
+		});
+		expect(listedPrepared.nextSteps[0]).toContain("execute_quotum_change");
+		expect(listedPrepared.nextSteps[0]).toContain(prepared.requestHash);
 
 		const executedResult = await callTool(remote, tokens.access_token, "execute_quotum_change", {
 			id: prepared.id,
@@ -532,9 +577,10 @@ describe("remote MCP catalog publication", () => {
 			approvalPolicy: {
 				mode: string;
 				approvalRequired: boolean | null;
-				browserApprovalRequired: boolean | null;
+				browserApprovalRequired: boolean;
 				directExecution: { eligible: boolean; available: boolean; tool: string | null };
 			};
+			nextSteps: string[];
 		}>(unsafeResult);
 		expect(unsafe.status).toBe("pending");
 		expect(unsafe.directEligible).toBe(false);
@@ -544,6 +590,8 @@ describe("remote MCP catalog publication", () => {
 			browserApprovalRequired: true,
 			directExecution: { eligible: true, available: false, tool: null },
 		});
+		expect(unsafe.nextSteps[0]).toContain("Ask the connected user");
+		expect(unsafe.nextSteps.join(" ")).not.toContain("execute_quotum_change");
 
 		const deniedResult = await callTool(remote, tokens.access_token, "execute_quotum_change", {
 			id: unsafe.id,
@@ -614,8 +662,21 @@ describe("remote MCP catalog publication", () => {
 			requestHash: string;
 			status: string;
 			directEligible: boolean;
+			approvalPolicy: {
+				mode: string;
+				approvalRequired: boolean | null;
+				browserApprovalRequired: boolean;
+			};
+			nextSteps: string[];
 		}>(eligibleResult);
 		expect(eligible).toMatchObject({ status: "pending", directEligible: true });
+		expect(eligible.approvalPolicy).toMatchObject({
+			mode: "conditional",
+			approvalRequired: null,
+			browserApprovalRequired: false,
+		});
+		expect(eligible.nextSteps[0]).toContain("execute_quotum_change");
+		expect(eligible.nextSteps[0]).toContain(eligible.requestHash);
 
 		const refreshed = await token(remote, {
 			grant_type: "refresh_token",
@@ -637,6 +698,31 @@ describe("remote MCP catalog publication", () => {
 		);
 		expect(attenuatedDenied.isError).toBe(true);
 		expect(toolText(attenuatedDenied)).not.toContain(deniedMarker);
+		const attenuatedDetail = toolJson<{
+			id: string;
+			approvalPolicy: {
+				mode: string;
+				approvalRequired: boolean | null;
+				browserApprovalRequired: boolean;
+				directExecution: { available: boolean; tool: string | null };
+			};
+			nextSteps: string[];
+		}>(
+			await callTool(remote, attenuated.access_token, "get_quotum_change", {
+				id: eligible.id,
+			}),
+		);
+		expect(attenuatedDetail).toMatchObject({
+			id: eligible.id,
+			approvalPolicy: {
+				mode: "browser",
+				approvalRequired: true,
+				browserApprovalRequired: true,
+				directExecution: { available: false, tool: null },
+			},
+		});
+		expect(attenuatedDetail.nextSteps[0]).toContain("Ask the connected user");
+		expect(attenuatedDetail.nextSteps.join(" ")).not.toContain("execute_quotum_change");
 
 		expect(
 			await f.sql`

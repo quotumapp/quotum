@@ -57,16 +57,7 @@ export interface SanitizedCommercialChange extends CommercialChangeResponse {
 	readonly disclosure?: BillingChangeDisclosure;
 }
 
-const commercialResultKinds = [
-	"checkout",
-	"payment_setup",
-	"subscription_change",
-	"subscription_cancellation",
-	"refund_request",
-] as const;
-type CommercialResultKind = (typeof commercialResultKinds)[number];
-
-const commercialResultFields: Readonly<Record<CommercialResultKind, readonly string[]>> = {
+const commercialResultFields = {
 	checkout: ["duplicate"],
 	payment_setup: ["setupId", "status", "expiresAt", "reused"],
 	subscription_change: ["changeId", "status", "effectiveMode", "effectiveAt"],
@@ -78,8 +69,14 @@ const commercialResultFields: Readonly<Record<CommercialResultKind, readonly str
 		"cancelAtPeriodEnd",
 		"supersededChangeId",
 	],
-	refund_request: ["refundRequestId", "status", "amountMinor", "currency", "providerRefundId"],
-};
+} as const satisfies Record<string, readonly string[]>;
+type CommercialResultKind = keyof typeof commercialResultFields;
+/**
+ * A merchant commercial execution never issues a refund; the trusted-backend mutation keeps that
+ * result kind. Recovery has no action id, so this one uniquely commercial result kind fails closed
+ * while unknown non-commercial management receipts pass through untouched.
+ */
+const rejectedMerchantCommercialResultKind = "refund_request";
 
 const commercialFailureMessages: Readonly<Record<string, string>> = {
 	BASE_PLAN_ALREADY_ACTIVE: "A base plan is already active for this billing account.",
@@ -143,7 +140,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isCommercialResultKind(value: unknown): value is CommercialResultKind {
-	return typeof value === "string" && (commercialResultKinds as readonly string[]).includes(value);
+	return typeof value === "string" && Object.hasOwn(commercialResultFields, value);
 }
 
 function safeCode(value: unknown): string {
@@ -239,25 +236,6 @@ function sanitizePaymentSetupPlan(value: unknown): unknown {
 	};
 }
 
-function sanitizeCancellation(value: unknown): unknown {
-	if (value === null) return null;
-	if (!isRecord(value)) return undefined;
-	const cancellation: Record<string, unknown> = {};
-	for (const field of [
-		"action",
-		"externalSubscriptionId",
-		"effectiveMode",
-		"effectiveAt",
-		"cancelAtPeriodEnd",
-		"supersededChangeId",
-	]) {
-		if (!Object.hasOwn(value, field)) continue;
-		const item = value[field];
-		if (isSafeScalar(item)) cancellation[field] = item;
-	}
-	return cancellation;
-}
-
 /**
  * A hosted provider URL is disclosed only for a newly minted session. Stripe replays a duplicate
  * checkout (`duplicate: true`) for the same execution key, and Paddle reports duplicates too.
@@ -302,10 +280,6 @@ function sanitizeCommercialData(
 		const plan = sanitizePaymentSetupPlan(input.plan);
 		if (plan !== undefined) data.plan = plan;
 	}
-	if (kind === "refund_request" && Object.hasOwn(input, "cancellation")) {
-		const cancellation = sanitizeCancellation(input.cancellation);
-		if (cancellation !== undefined) data.cancellation = cancellation;
-	}
 	const hostedUrl = freshHostedUrl(kind, input);
 	return { data, ...(hostedUrl === undefined ? {} : { hostedUrl }) };
 }
@@ -313,9 +287,10 @@ function sanitizeCommercialData(
 export function sanitizeCommercialMutationResult(
 	result: CommercialChangeResponse,
 ): SanitizedCommercialChange {
+	if (!Number.isInteger(result.status)) return commercialFailureResult(502, commercialFailureCode);
 	if (result.status >= 400)
 		return commercialFailureResult(result.status, errorCodeFromBody(result.body));
-	if (!Number.isInteger(result.status) || result.status < 100)
+	if (result.status < 200 || result.status > 299)
 		return commercialFailureResult(502, commercialFailureCode);
 	if (!isRecord(result.body) || result.body.success !== true || !isRecord(result.body.data))
 		return commercialFailureResult(502, commercialFailureCode);
@@ -337,7 +312,9 @@ export function sanitizeCommercialMutationResult(
 
 /**
  * Recovery replays only the stored public result. A stored hosted URL is removed rather than
- * disclosed again, so repeated recovery never returns private data.
+ * disclosed again, so repeated recovery never returns private data. A positive refund result is
+ * an impossible merchant commercial outcome and fails closed; ordinary non-commercial receipts
+ * keep their existing shape because recovery cannot name their action.
  */
 export function sanitizeRecoveredCommercialResult(
 	result: CommercialChangeResponse,
@@ -345,8 +322,10 @@ export function sanitizeRecoveredCommercialResult(
 	if (result.status >= 400) return { status: result.status, body: result.body };
 	if (!isRecord(result.body) || result.body.success !== true || !isRecord(result.body.data))
 		return { status: result.status, body: result.body };
-	if (!isCommercialResultKind(result.body.data.kind))
-		return { status: result.status, body: result.body };
+	const kind = result.body.data.kind;
+	if (kind === rejectedMerchantCommercialResultKind)
+		return commercialFailureResult(502, commercialFailureCode);
+	if (!isCommercialResultKind(kind)) return { status: result.status, body: result.body };
 	const sanitized = sanitizeCommercialMutationResult(result);
 	return { status: sanitized.status, body: sanitized.body };
 }

@@ -4,7 +4,7 @@
 
 `src/mcp/` is a [Model Context Protocol](https://modelcontextprotocol.io) server for coding agents
 such as Claude Code, Codex and Cursor. Over stdio it serves one sandbox or read-only production
-instance with a project key. It explains why a consume is denied, what an idempotency key
+instance with a project API key. It explains why a consume is denied, what an idempotency key
 resolved to, why a product backend is not receiving `billing_state_v1`, and what the catalog
 contains.
 
@@ -12,13 +12,14 @@ The optional remote transport runs at `/mcp` in the API process. It authorizes t
 sign-in, one organization chosen in the browser, explicit permission consent and the member's
 live role. A remote connection can use ordinary reads, prepare typed billing, webhook and
 management proposals, request allowlisted browser handoffs and, when separately enabled and
-consented, execute two narrow sandbox change types directly. It does not accept project keys,
-shell commands, arbitrary URLs, raw HTTP requests or unregistered actions.
+consented, execute two narrow sandbox change types directly. It never accepts project API
+credentials, shell commands, arbitrary URLs, raw HTTP requests or unregistered actions. Remote
+calls accept the non-secret `projectKey` identifier that `list_projects` returns, and environment
+calls require it together with `environment`.
 
 The shared tools use the bundled SDK and a fixed read-only request allowlist. The stdio transport
-calls `/v1` with a project key. The remote transport runs at `/mcp` in the API process and
-dispatches reads through guarded requests and the merchant billing port with browser-authorized
-identity, without project keys.
+calls `/v1` with a project API key. The remote transport dispatches reads through guarded requests
+and the merchant billing port with browser-authorized identity, never with project API credentials.
 
 For first-time self-hosted configuration, the separate
 [local operator MCP](#local-operator-mcp-for-self-hosted-setup) runs operator commands through
@@ -124,7 +125,7 @@ public origins. The local integration suite exercises the protocol and authoriza
 | `quotum.read` | Always | Required on every connection and every MCP request. Grants ordinary read tools. |
 | `offline_access` | Always | Lets the client refresh. Include it in every client request. Consent cannot drop it from a requested set. |
 | `quotum.billing.write` | `QUOTUM_MCP_WRITES_ENABLED=true` | Gates the four billing permissions and billing proposal tools. Also required for direct sandbox execution. |
-| `quotum.management` | `QUOTUM_MCP_WRITES_ENABLED=true` | Gates the eight management permissions for projects, integrations, webhooks, credentials and team actions. |
+| `quotum.management` | `QUOTUM_MCP_WRITES_ENABLED=true` | Gates the eight management permissions for projects, integrations, webhooks, credentials, team and console timeout settings. |
 | `quotum.sandbox.execute` | Both writes and sandbox execution flags | Extra direct-execution consent. Also requires the billing scope, a selected `catalog.publish.sandbox` or `operations.write` permission and `sandboxExecution: true` at consent. |
 
 Every connection needs `quotum.read`. Consent may omit only optional scopes. It cannot drop
@@ -152,23 +153,23 @@ listed scope. Role availability follows the native capabilities each role holds.
 | `webhooks.production` | `quotum.management` | `production.connections.manage` | Owner, Admin | Manage production webhook endpoints and deliveries and use the production webhook handoff. |
 | `credentials.sandbox` | `quotum.management` | `sandbox.credentials.rotate` | Owner, Admin, Developer | Rotate or revoke sandbox project API credentials and use sandbox credential and provisioning handoffs. |
 | `credentials.production` | `quotum.management` | `production.credentials.rotate` | Owner, Admin | Rotate or revoke production project API credentials and use the production credential handoff. |
-| `team.manage` | `quotum.management` | `team.manage` | Owner, Admin | Invite, resend, revoke or update organization membership and use the team handoff. |
+| `team.manage` | `quotum.management` | `team.manage` | Owner, Admin | Invite, resend, revoke or update organization membership and roles, update the console inactivity timeout, and use the team handoff. Its label and short label are **Manage team and settings**. |
 
 Owner and Admin can select every permission. Developer can select `catalog.publish.sandbox`,
 `project.create`, `integrations.sandbox`, `webhooks.sandbox` and `credentials.sandbox`. Operator
 can select only `operations.recover`. Viewer can select none and connects read-only. Integrations
 and webhooks require `sandbox.configure` in sandbox or `production.connections.manage` in
 production. Credentials require `sandbox.credentials.rotate` or `production.credentials.rotate`.
-Project and team proposals are organization targets. Integration, webhook and credential
-proposals are environment targets and require explicit `projectKey` and `environment` arguments.
-MCP tools cannot assign the `Owner` role. Existing Owner memberships are protected and require
-an ownership transfer outside these tools. Some action names differ from their permission IDs.
-`catalog.publish` uses the catalog permission for its target environment. `projects.create` and
-`projects.retry` use `project.create`. `connections.validate`, `connections.commit` and
+Project, team and session-timeout proposals are organization targets. Integration, webhook and
+credential proposals are environment targets and require explicit `projectKey` and `environment`
+arguments. MCP tools cannot assign the `Owner` role. Existing Owner memberships are protected and
+require an ownership transfer outside these tools. Some action names differ from their permission
+IDs. `catalog.publish` uses the catalog permission for its target environment. `projects.create`
+and `projects.retry` use `project.create`. `connections.validate`, `connections.commit` and
 `connections.disable` use the integration permission for their environment. Webhook endpoint and
 delivery actions use webhook permissions. Credential actions use credential permissions.
-Invitation and member actions use `team.manage`. `get_quotum_action` returns the exact permission
-for each permitted environment.
+Invitation, member and `organizations.session-timeout.update` actions use `team.manage`.
+`get_quotum_action` returns the exact permission for each permitted environment.
 
 Ordinary console and diagnostic read tools are available to every connection with `quotum.read`,
 whatever optional permissions the role can select. Some read helpers add a permission gate.
@@ -229,6 +230,11 @@ capability and the permission's scope group. A role change can therefore remove 
 immediately without erasing the saved selection. A later role change can make saved permissions
 effective again, but never adds anything outside the saved selection.
 
+Each completed consent creates its own grant and token family, even when the same account
+authorizes the same client for the same organization again with another permission subset.
+Refreshing or revoking one grant never widens or revokes a sibling grant, and simultaneous
+consents remain isolated from each other under the live role and permission checks.
+
 Optional rights are never preselected on the consent page and are never granted implicitly. The
 page starts with only read access required. **Select all eligible proposal rights** selects every
 currently eligible proposal permission and always leaves direct sandbox execution off. Direct
@@ -241,8 +247,9 @@ with `legacyWrite: true` has no saved permission selection. It keeps ordinary re
 reports empty `grantedPermissions` and `effectivePermissions`, never regains writes through a
 refresh, a role change or a stored broad scope, and needs an explicit reconnect and new consent
 to select permissions. Any other older grant without saved permission selections also gains no
-optional permissions and keeps only read and refresh scopes. Pending proposals from legacy
-grants cannot be approved. The
+optional permissions and keeps only read and refresh scopes. Existing legacy grants retain
+read-only refresh compatibility with their organization-level authorization reference. Pending
+proposals from legacy grants cannot be approved. The
 [role-based remote MCP transition](upgrade-transitions.md#role-based-remote-mcp-access) covers
 upgrading existing deployments and their stored grants.
 
@@ -316,9 +323,9 @@ are described under [browser authorization contracts](#browser-authorization-con
 ## Choose a project and environment
 
 Remote authorization binds one organization, not an active environment. Start with
-`list_projects`. It returns that organization's project keys and available sandbox and production
-environments with `active` status. An organization with no projects can connect and projects
-provisioned later appear without reconnecting. Internal and suspended environments are
+`list_projects`. It returns that organization's `projectKey` identifiers and available sandbox and
+production environments with `active` status. An organization with no projects can connect and
+projects provisioned later appear without reconnecting. Internal and suspended environments are
 unavailable.
 
 Every environment-specific read, `list_quotum_actions` or `get_quotum_action` with a target,
@@ -391,9 +398,9 @@ deployment flags. Mutation tools appear only when at least one action is current
 
 | Tool | Behavior |
 | --- | --- |
-| `list_quotum_actions` | Compact discovery of currently allowed mutations, captured read tools and browser-only handoffs. Optional `kind` filters `mutation`, `read` or `browser`, and an optional explicit target filters environment actions and permissions. It omits input schemas, full guidance and live links. |
+| `list_quotum_actions` | Lists currently allowed mutations, captured read tools and browser-only handoffs. Optional `kind` filters `mutation`, `read` or `browser`, an explicit `projectKey` and `environment` pair filters environment actions and permissions, `compact` defaults to `false`, and `query` narrows the authorized set. It omits input schemas, full guidance and live links. |
 | `get_quotum_action` | Returns one currently allowed action's exact input schema, ordered parameter names, permitted environments and required permissions, live policy, impact, step-up and body-dependent step-up rules, approval policy and readiness or recovery guidance. Unavailable actions answer `NOT_FOUND` and do not disclose their schema. |
-| `prepare_quotum_change` | Validates one immutable typed proposal for an allowed action and explicit target, runs its domain preview and saves it for review. It returns `id`, `requestHash`, `status`, `scope`, `approvalUrl`, `expiresAt`, `directEligible`, `before`, `after` and approval guidance. It does not apply the change. |
+| `prepare_quotum_change` | Validates one immutable typed proposal for an allowed action and explicit target, runs its domain preview and saves it for review. It returns `id`, `requestHash`, `status`, `scope`, `approvalUrl`, `expiresAt`, `directEligible`, `before`, `after`, `approvalPolicy` and approval guidance. It does not apply the change. |
 | `get_quotum_change` | Reads one proposal from this connection by UUID, reloading the fresh grant, role and saved target. It returns its redacted review snapshot or recorded result. |
 | `list_quotum_changes` | Lists compact summaries of the latest changes created by this connection, filtered by the fresh grant, current role, token scopes and currently usable targets. Use `get_quotum_change` for previews and results. |
 | `cancel_quotum_change` | Withdraws one pending proposal created by this connection. Already applied changes cannot be undone here. |
@@ -402,15 +409,31 @@ deployment flags. Mutation tools appear only when at least one action is current
 
 Discovery output includes mutations with their permission map and scope group, captured ordinary
 reads with `callingTool` equal to the read tool name, and browser handoffs with
-`callingTool: "get_quotum_browser_link"` and no link or secret. Prefer `list_quotum_actions` and
-`get_quotum_action` for exact availability and schemas instead of hard-coding action lists.
+`callingTool: "get_quotum_browser_link"` and no link or secret.
+
+`list_quotum_actions` accepts optional `kind`, an explicit `projectKey` and `environment` pair,
+`compact?: boolean` (default `false`) and `query?: string`. Prefer `{"compact":true}` for initial
+discovery, then call `get_quotum_action` for one action's exact policy, parameters and input
+schema before preparing any change. Compact entries contain `action`, `kind`, `title` and
+`callingTool`, plus `scope` and `approvalMode` for mutations and `scope` for browser tasks. The
+default detailed output also includes summaries and, for mutations, permissions, permitted
+environments, step-up, direct-execution and approval policy fields. `query` is trimmed nonempty
+text of 1 to 120
+characters and matches as a literal case-insensitive substring across the action ID, title or
+short summary of actions already authorized under the current role, grant, token scopes, flags
+and optional target. It does not search schemas, secrets or unauthorized actions, and an unmatched
+query returns an empty list. `kind` and the target pair combine with `query`. Use it only as a
+discovery filter and never supply credentials or other secrets.
+
+Prefer `list_quotum_actions` and `get_quotum_action` for exact availability, policy and schemas
+instead of hard-coding action lists.
 
 ### Discovery and preparation example
 
 These synthetic inputs show a safe read, configuration inspection and one billing entity
 proposal in a sandbox. Replace example identifiers with values returned by your connection.
-Use `list_projects` first because project keys and environment availability come from the
-authorized organization.
+Use `list_projects` first because `projectKey` identifiers and environment availability come from
+the authorized organization.
 
 ```json
 {}
@@ -437,8 +460,24 @@ credential issuance.
 {"kind":"mutation","projectKey":"my-app","environment":"sandbox"}
 ```
 
-That is `list_quotum_actions` filtered to mutations in one target. Then request one action's
-exact schema and policy.
+That is `list_quotum_actions` filtered to mutations in one target with detailed policy fields.
+For a compact index, pass `compact: true`. It returns each allowed action's ID, kind, title and
+calling tool, with `scope` and `approvalMode` for mutations and `scope` for browser tasks.
+
+```json
+{"compact":true}
+```
+
+Add `query` to narrow the compact or detailed list by a literal case-insensitive substring of an
+authorized action's ID, title or short summary. The trimmed query must be 1 to 120 characters,
+and combining it with `kind` or an explicit target filters within the already authorized subset.
+
+```json
+{"compact":true,"query":"catalog"}
+```
+
+That query does not search schemas, secrets or unauthorized actions. Call `get_quotum_action`
+next for one action's exact policy, parameters and input schema before preparing any change.
 
 ```json
 {"action":"entities.write","projectKey":"my-app","environment":"sandbox"}
@@ -576,6 +615,54 @@ Team changes use the same organization target. `team.invitations.create`, resend
 Developer, Operator and Viewer or change active, suspended or removed status. It refuses Owner
 memberships, removed members and seat overflows.
 
+Console timeout changes also use the organization target. Read the current setting and team state
+with `list_team` first. It is an ordinary read available to every connection with
+`quotum.read`. It takes no arguments and returns the organization's `idleTimeoutMinutes`,
+members, invitations, roles, capabilities and `canManage`, without session identifiers or
+per-person session state.
+
+```json
+{}
+```
+
+That is `list_team`. Its bounded `idleTimeoutMinutes` is the organization's console inactivity
+timeout. Use the reviewed current value and inspect
+`organizations.session-timeout.update` with `get_quotum_action` before preparing. The proposal
+takes no `projectKey` or `environment`, uses `parameters: []` and has a body with only
+`idleTimeoutMinutes`.
+
+```json
+{
+  "requestKey": "console-timeout-8h-1",
+  "reason": "Use an eight-hour console idle timeout",
+  "change": {
+    "action": "organizations.session-timeout.update",
+    "parameters": [],
+    "body": {"idleTimeoutMinutes": 480}
+  }
+}
+```
+
+That is `prepare_quotum_change` after `list_team` returned the current `idleTimeoutMinutes` and
+confirmed the team state. The proposal keeps the reviewed prior value in `before` and after the
+requested `idleTimeoutMinutes` in `after`. The only accepted `idleTimeoutMinutes` values are 15,
+30, 60, 240, 480, 720, 1440, 4320 and 10080. The default is 24 hours and console sessions still
+end seven days after sign-in. The shortest timeout across a person's active organizations
+applies everywhere. Shortening it can expire console sessions on the next request and lengthening
+extends only live sessions. See
+[merchant session timeout](operations.md#merchant-session-timeout) for the native rules.
+
+The action requires the `quotum.management` scope, explicit `team.manage` consent and an Owner or
+Admin role. It changes the same native setting as
+`POST /api/platform/organizations/session-timeout`. The proposal returns organization scope,
+`directEligible: false` and an `approvalPolicy` with `mode: "browser"`,
+`browserApprovalRequired: true`, `mcpCanApprove: false` and no step-up. It is never eligible for
+`execute_quotum_change`. Browser approval is mandatory and the same connected Owner or Admin
+approves it there. It changes console inactivity settings only and leaves MCP OAuth tokens and
+grants unchanged. MCP OAuth access tokens still last one hour and MCP authorization still expires
+30 days after organization selection. The native service enforces authorization, idempotency,
+audit and session-expiry rules.
+
 ### Legacy billing tools
 
 Earlier billing-only tools remain registered when a connection has billing permissions. They
@@ -628,10 +715,14 @@ covers these areas.
   approved proposal that rotates a credential shows the new value once in the fresh browser
   approval response. Browser credential and provisioning pages show their one-time values only
   in the browser flow.
-- **Projects and team.** Organization proposals create or retry projects, invite, resend or revoke
-  invitations, and update non-Owner membership roles or status. Creating a project provisions both
-  environments and consumes an organization project slot. Owners cannot be added or changed
-  through MCP.
+- **Projects, team and console timeout.** Organization proposals create or retry projects, invite,
+  resend or revoke invitations, update non-Owner membership roles or status, and update the console
+  inactivity timeout with `organizations.session-timeout.update`. That action requires
+  `team.manage`, takes no target fields and has empty `parameters` and a body with only
+  `idleTimeoutMinutes`. Read the current team state and timeout with `list_team` before proposing.
+  Timeout proposals need browser approval and no step-up, and they leave MCP OAuth tokens and
+  grants unchanged. Creating a project provisions both environments and consumes an organization
+  project slot. Owners cannot be added or changed through MCP.
 
 Developer API assistance uses ordinary reads. `find_api_operations` and `get_api_operation` read
 the generated `/v1` contract without calling the API. `get_provider_capabilities`,
@@ -659,6 +750,24 @@ a challenge bound to `POST /api/platform/mcp/changes/{id}/approve` and the propo
 `requestHash`. It asks for a code from the person's authenticator app or a recovery code without
 leaving the page, then sends the approval with the one-time step-up grant once confirmed. The
 backend rechecks the live session, connection, role and approval target.
+
+Approval fields are machine-readable. For mutation entries, detailed `list_quotum_actions`
+output returns top-level `approvalRequired`, `approvalMode`, `browserApprovalRequired`,
+`directExecution` and `stepUp` fields. `get_quotum_action` returns those fields with nested
+`approvalPolicy` as well. Organization and other non-direct actions report browser approval. A
+direct-capable sandbox action can report conditional approval before preparation, with
+`approvalRequired: null`, `browserApprovalRequired: null` and `approvalMode: "conditional"`.
+Treat `null` as undecided until a proposal exists. Compact `list_quotum_actions` mutation
+entries show only `approvalMode` among these fields.
+
+Each prepared proposal returns `directEligible` and an `approvalPolicy`. A pending proposal's
+`directEligible: true` permits `execute_quotum_change` only while live role, consent, token scopes
+and flags allow it and `approvalPolicy.directExecution.available` is true. Otherwise the proposal
+uses browser approval, with `approvalPolicy.mode: "browser"` and
+`approvalPolicy.browserApprovalRequired: true` when it is pending, plus any applicable step-up.
+Browser approval always remains available for a pending direct-eligible proposal.
+`approvalPolicy.mcpCanApprove` is always `false`. Non-pending proposals report
+`approvalPolicy.approvalRequired: false` and `approvalPolicy.mode: "none"`.
 
 Step-up requirements come from the action policy returned by `get_quotum_action`. Production
 environment actions require step-up, including webhook, connection and credential management.
@@ -709,9 +818,10 @@ true. Writes and `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` are enabled. The connect
 either `catalog.publish.sandbox` or `operations.write`. The member's current role still holds
 that permission. The current token still carries both scopes. The stored proposal is still
 pending and still direct-eligible under the saved snapshot. `get_quotum_action` and
-`list_quotum_actions` show whether eligibility is available, while each prepared proposal's
-`directEligible` and `approvalPolicy` show whether that specific proposal qualifies and whether
-browser approval or direct execution applies.
+`list_quotum_actions` show conditional availability, with `null` approval flags before
+preparation. Each prepared proposal's `directEligible` and `approvalPolicy` show whether that
+specific proposal qualifies and whether live policy allows direct execution. Browser approval
+remains available.
 
 `execute_quotum_change` takes only the proposal UUID and full 64-character lowercase
 `requestHash`. It takes no target, action or arbitrary payload. The server rechecks the fresh
@@ -824,7 +934,7 @@ console link, required permission and scope metadata, human steps and resume rea
 | `account.sign_in` | Public sign-in page. Requires read access. |
 | `account.organization` | Organization overview. Requires read access. |
 | `account.mcp_connections` | MCP connection management for the organization. Requires read access. |
-| `team.manage` | Organization team page. Requires `team.manage`. |
+| `team.manage` | Organization team page for members, roles and invitations. Requires `team.manage`. |
 | `integrations.setup` | Environment integrations page for provider credentials, Stripe OAuth and connection setup. Requires `integrations.sandbox` or `integrations.production`. |
 | `projection.setup` | Environment credentials page for projection receiver setup and its one-time secret. Requires `integrations.sandbox` or `integrations.production`. |
 | `webhooks.manage` | Environment credentials page for webhook endpoints and signing secrets. Requires `webhooks.sandbox` or `webhooks.production`. |
@@ -860,8 +970,8 @@ browser approval response when it generated a new signing secret. A duplicate cr
 decision returns no disclosure. The browser `webhooks.manage` page manages endpoints and displays
 or rotates signing secrets there. Projection secrets use a separate browser path. The browser
 `projection.setup` page creates a projection connection draft and returns its one-time projection
-secret to that browser page. A projection secret is not an approval disclosure and is never
-returned by MCP.
+secret to that browser page. There is no `projectionSecret` approval disclosure kind, and MCP
+never returns a projection secret.
 
 A fresh hosted Checkout or newly created payment setup returns its provider HTTPS link once as a
 `hostedUrl` disclosure on the fresh browser approval response. Duplicate checkouts, reused payment
@@ -875,17 +985,21 @@ through MCP. External OAuth clients are public PKCE clients and never supply a c
 Remote MCP operates only inside one authorized organization and only for registered merchant
 actions. It has no tool for staff or operator routes, operator keys, global reconciliation,
 `/v1/admin/metrics`, arbitrary SQL, shell commands or raw HTTP dispatch. It cannot create or
-switch organizations, accept or decline invitations, run onboarding for a first organization,
-manage sessions, enrol or reset authenticators, handle passwords, verification links or
-recovery codes, complete OAuth consent, create step-up challenges or approve changes on a
-person's behalf. It cannot assign the Owner role or transfer ownership.
+switch organizations, accept or decline invitations, run onboarding for a first organization, or
+control its own OAuth tokens or raw console sessions. MCP tools cannot inspect session
+identifiers or per-person session state, issue or revoke MCP tokens, or create, extend or revoke
+individual console sessions. Its only session-related change is the organization console
+inactivity timeout through `organizations.session-timeout.update`, a typed proposal with
+`team.manage` and browser approval. It cannot enrol or reset authenticators, handle passwords,
+verification links or recovery codes, complete OAuth consent, create step-up challenges or
+approve changes on a person's behalf. It cannot assign the Owner role or transfer ownership.
 
 Billing ingestion and live consumption stay outside MCP. There are no consume, reserve, confirm,
 release or raw metering calls. Reads can explain usage and check whether an operation would be
 allowed, and `usage.correct` can propose a correction with browser approval and step-up. Merchant
 commercial proposals exclude refunds, embedded Checkout and caller-chosen return URLs. Provider
-OAuth callbacks, provider secret entry, payment setup sessions, webhook secret display, API
-credential issue and rotation, projection secret display, and the initial provisioning credential
+OAuth callbacks, provider secret entry, hosted payment setup and Checkout links, signing and API
+credential secret display, projection secret delivery, and the initial provisioning credential
 delivery all stay browser-only.
 
 ## Local operator MCP for self-hosted setup
@@ -1056,10 +1170,11 @@ customer detail, purchases, subscriptions, provider events and projection jobs b
 project purchases and subscriptions, project usage events, catalog products and store products,
 billing account summaries, refund requests, provider operation receipts, usage series, account
 referrals, webhook endpoints, endpoint details, deliveries and event types. Guidance reads cover
-the authorized organization, environment readiness, connections, credential status, team,
-provisioning operations, catalog validation, paired catalog comparison and non-binding promotion
-preparation. Use `list_quotum_actions` and `get_quotum_action` for the exact current read set,
-schemas and target requirements rather than maintaining a separate static list. When the
+the authorized organization, environment readiness, connections, credential status, team and its
+console inactivity timeout, provisioning operations, catalog validation, paired catalog comparison
+and non-binding promotion preparation. Use `list_quotum_actions` and `get_quotum_action` for the
+exact current read set, schemas and target requirements rather than maintaining a separate static
+list. When the
 deployment does not supply the management port, management-dependent reads and actions are
 omitted. Webhook proposals belong to the billing port and remain available.
 

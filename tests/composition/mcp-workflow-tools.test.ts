@@ -772,11 +772,13 @@ describe("MCP workflow tool registration and discovery", () => {
 				const ids = mutations.map((entry) => entry.action);
 				if (role === "Owner" || role === "Admin") {
 					expect(ids.sort()).toEqual(mcpWorkflowActions.map((item) => item.action).sort());
+					expect(ids).toContain("organizations.session-timeout.update");
 				} else if (role === "Developer") {
 					expect(ids).toContain("catalog.publish");
 					expect(ids).not.toContain("contracts.publish");
 					expect(ids).not.toContain("entities.write");
 					expect(ids).not.toContain("team.invitations.create");
+					expect(ids).not.toContain("organizations.session-timeout.update");
 					expect(ids).toContain("projects.create");
 					expect(ids).toContain("credentials.rotate");
 					expect(ids).toContain("webhooks.endpoints.create");
@@ -808,16 +810,25 @@ describe("MCP workflow tool registration and discovery", () => {
 					expect(errorCode(productionDetail)).toBe("NOT_FOUND");
 				} else if (role === "Operator") {
 					expect(ids.sort()).toEqual(["events.replay", "projections.retry"]);
+					expect(ids).not.toContain("organizations.session-timeout.update");
 					const catalog = await callTool(client, "get_quotum_action", {
 						action: "catalog.publish",
 					});
 					expect(errorCode(catalog)).toBe("NOT_FOUND");
+					const timeout = await callTool(client, "get_quotum_action", {
+						action: "organizations.session-timeout.update",
+					});
+					expect(errorCode(timeout)).toBe("NOT_FOUND");
 				} else {
 					expect(ids).toEqual([]);
 					const catalog = await callTool(client, "get_quotum_action", {
 						action: "catalog.publish",
 					});
 					expect(errorCode(catalog)).toBe("NOT_FOUND");
+					const timeout = await callTool(client, "get_quotum_action", {
+						action: "organizations.session-timeout.update",
+					});
+					expect(errorCode(timeout)).toBe("NOT_FOUND");
 				}
 				const browserIds = payload.actions
 					.filter((entry) => entry.kind === "browser")
@@ -868,6 +879,10 @@ describe("MCP workflow tool registration and discovery", () => {
 					expect.objectContaining({ action: "team.invitations.create", kind: "mutation" }),
 					expect.objectContaining({ action: "credentials.rotate", kind: "mutation" }),
 					expect.objectContaining({ action: "projects.create", kind: "mutation" }),
+					expect.objectContaining({
+						action: "organizations.session-timeout.update",
+						kind: "mutation",
+					}),
 					expect.objectContaining({ action: "team.manage", kind: "browser" }),
 				]),
 			);
@@ -944,6 +959,7 @@ describe("MCP workflow tool registration and discovery", () => {
 			);
 			expect(ids).toContain("webhooks.endpoints.create");
 			expect(ids).not.toContain("team.invitations.create");
+			expect(ids).not.toContain("organizations.session-timeout.update");
 			const team = await callTool(client, "get_quotum_action", {
 				action: "team.invitations.create",
 			});
@@ -1076,6 +1092,52 @@ describe("MCP workflow tool registration and discovery", () => {
 						: -1;
 				expect(action.parameters.length).toBe(expectedLength);
 			}
+			const timeout = await callTool(client, "get_quotum_action", {
+				action: "organizations.session-timeout.update",
+			});
+			const timeoutJson = timeout.json as {
+				title: string;
+				summary: string;
+				impact: string;
+				scope: string;
+				target: { kind: string };
+				parameters: string[];
+				permission: string;
+				capability: string;
+				scopeGroup: string;
+				approvalRequired: boolean;
+				browserApprovalRequired: boolean;
+				directExecution: { eligible: boolean; available: boolean };
+				stepUp: { required: boolean; action: null; requiredIn: string[] };
+				guidance: { readiness: string[]; recovery: string[]; nextSteps: string[] };
+			};
+			expect(timeoutJson).toMatchObject({
+				scope: "organization",
+				target: { kind: "organization" },
+				parameters: [],
+				permission: "team.manage",
+				capability: "team.manage",
+				scopeGroup: MCP_MANAGEMENT_SCOPE,
+				approvalRequired: true,
+				browserApprovalRequired: true,
+				directExecution: { eligible: false, available: false },
+				stepUp: { required: false, action: null, requiredIn: [] },
+			});
+			expect(timeoutJson.title.length).toBeGreaterThan(5);
+			expect(timeoutJson.summary.length).toBeGreaterThan(10);
+			const timeoutGuidance = [
+				timeoutJson.impact,
+				...timeoutJson.guidance.readiness,
+				...timeoutJson.guidance.recovery,
+				...timeoutJson.guidance.nextSteps,
+			]
+				.join(" ")
+				.toLowerCase();
+			expect(timeoutGuidance).toContain("console");
+			expect(timeoutGuidance).toContain("shortest timeout across active organizations wins");
+			expect(timeoutGuidance).toContain("expire");
+			expect(timeoutGuidance).toContain("mcp oauth grants");
+			expect(timeoutGuidance).not.toContain(";");
 			const credential = await callTool(client, "get_quotum_action", {
 				action: "credentials.rotate",
 			});
@@ -1429,7 +1491,7 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 			expect(view.approvalPolicy).toMatchObject({
 				mode: "conditional",
 				approvalRequired: null,
-				browserApprovalRequired: null,
+				browserApprovalRequired: false,
 				mcpCanApprove: false,
 				directExecution: {
 					available: true,
@@ -1438,6 +1500,11 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 					directEligible: true,
 				},
 			});
+			expect(view.nextSteps[0]).toContain("execute_quotum_change");
+			expect(view.nextSteps[0]).toContain(view.id);
+			expect(view.nextSteps[0]).toContain(view.requestHash);
+			expect(view.nextSteps[0].toLowerCase()).toContain("only if direct execution is intended");
+			expect(view.nextSteps[1].toLowerCase()).toContain("optionally");
 			expect(view.nextSteps.join(" ")).toContain("connected user");
 			expect(view.nextSteps.join(" ")).toContain("execute_quotum_change");
 			expect(view.nextSteps.join(" ").toLowerCase()).not.toContain("open approvalurl");
@@ -1452,21 +1519,74 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 
 			const got = await callTool(client, "get_quotum_change", { id: view.id });
 			expect(got.isError).toBe(false);
-			expect((got.json as { id: string }).id).toBe(view.id);
+			const gotJson = got.json as {
+				id: string;
+				approvalPolicy: {
+					mode: string;
+					approvalRequired: boolean | null;
+					browserApprovalRequired: boolean;
+					mcpCanApprove: boolean;
+				};
+				nextSteps: string[];
+			};
+			expect(gotJson.id).toBe(view.id);
+			expect(gotJson.approvalPolicy).toMatchObject({
+				mode: "conditional",
+				approvalRequired: null,
+				browserApprovalRequired: false,
+				mcpCanApprove: false,
+			});
+			expect(gotJson.nextSteps[0]).toContain("execute_quotum_change");
+			expect(gotJson.nextSteps[0]).toContain(view.id);
+			expect(gotJson.nextSteps[0]).toContain(view.requestHash);
 
 			const listed = await callTool(client, "list_quotum_changes", {});
 			expect(listed.isError).toBe(false);
 			const listJson = listed.json as {
-				changes: Array<{ id: string; status: string }>;
+				changes: Array<{
+					id: string;
+					status: string;
+					approvalPolicy: {
+						mode: string;
+						approvalRequired: boolean | null;
+						browserApprovalRequired: boolean;
+						mcpCanApprove: boolean;
+					};
+					nextSteps: string[];
+				}>;
 				count: number;
 			};
 			expect(listJson.count).toBe(1);
 			expect(listJson.changes[0]?.id).toBe(view.id);
+			expect(listJson.changes[0]?.approvalPolicy).toMatchObject({
+				mode: "conditional",
+				approvalRequired: null,
+				browserApprovalRequired: false,
+				mcpCanApprove: false,
+			});
+			expect(listJson.changes[0]?.nextSteps[0]).toContain("execute_quotum_change");
+			expect(listJson.changes[0]?.nextSteps[0]).toContain(view.id);
+			expect(listJson.changes[0]?.nextSteps[0]).toContain(view.requestHash);
 			expect(listed.text).not.toContain("synthetic-disclosure-secret-value");
 
 			const cancelled = await callTool(client, "cancel_quotum_change", { id: view.id });
 			expect(cancelled.isError).toBe(false);
-			expect((cancelled.json as { status: string }).status).toBe("cancelled");
+			const cancelledJson = cancelled.json as {
+				status: string;
+				approvalPolicy: {
+					mode: string;
+					approvalRequired: boolean | null;
+					browserApprovalRequired: boolean;
+				};
+				nextSteps: string[];
+			};
+			expect(cancelledJson.status).toBe("cancelled");
+			expect(cancelledJson.approvalPolicy).toMatchObject({
+				mode: "none",
+				approvalRequired: false,
+				browserApprovalRequired: false,
+			});
+			expect(cancelledJson.nextSteps.join(" ")).not.toContain("execute_quotum_change");
 
 			const second = await callTool(client, "prepare_quotum_change", {
 				requestKey: "req-entity-2",
@@ -1545,6 +1665,152 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 		});
 	});
 
+	it("reports direct-only next steps only when current direct execution is enabled over RPC", async () => {
+		const scenarios: ReadonlyArray<{
+			readonly name: string;
+			readonly options: FixtureOptions;
+			readonly direct: boolean;
+		}> = [
+			{
+				name: "enabled",
+				options: {
+					role: "Owner",
+					sandboxExecution: true,
+					sandboxExecutionEnabled: true,
+					managementEnabled: true,
+				},
+				direct: true,
+			},
+			{
+				name: "disabled",
+				options: {
+					role: "Owner",
+					sandboxExecution: true,
+					sandboxExecutionEnabled: false,
+					managementEnabled: true,
+				},
+				direct: false,
+			},
+			{
+				name: "narrowed-scope",
+				options: {
+					role: "Owner",
+					sandboxExecution: true,
+					sandboxExecutionEnabled: true,
+					managementEnabled: true,
+					tokenScopes: [MCP_READ_SCOPE, MCP_WRITE_SCOPE],
+				},
+				direct: false,
+			},
+			{
+				name: "no-consent",
+				options: {
+					role: "Owner",
+					sandboxExecution: false,
+					sandboxExecutionEnabled: true,
+					managementEnabled: true,
+				},
+				direct: false,
+			},
+		];
+		for (const scenario of scenarios) {
+			const fixture = createFixture(scenario.options);
+			await withWorkflow(fixture.makeTools(), async (client) => {
+				const prepared = await callTool(client, "prepare_quotum_change", {
+					requestKey: `eligibility-${scenario.name}`,
+					reason: "Create an entity",
+					projectKey: "app",
+					environment: "sandbox",
+					change: {
+						action: "entities.write",
+						parameters: ["account-1"],
+						body: { externalId: `team-${scenario.name}`, kind: "team" },
+					},
+				});
+				expect(prepared.isError).toBe(false);
+				const view = prepared.json as {
+					id: string;
+					requestHash: string;
+					status: string;
+					directEligible: boolean;
+					approvalPolicy: {
+						mode: string;
+						approvalRequired: boolean | null;
+						browserApprovalRequired: boolean;
+						mcpCanApprove: boolean;
+						directExecution: { eligible: boolean; available: boolean; tool: string | null };
+					};
+					nextSteps: string[];
+				};
+				expect(view.status).toBe("pending");
+				expect(view.directEligible).toBe(true);
+				const assertPolicy = (
+					payload: {
+						readonly approvalPolicy: typeof view.approvalPolicy;
+						readonly nextSteps: readonly string[];
+					},
+					expectedId: string,
+					expectedHash: string,
+				) => {
+					expect(payload.approvalPolicy.mcpCanApprove).toBe(false);
+					if (scenario.direct) {
+						expect(payload.approvalPolicy).toMatchObject({
+							mode: "conditional",
+							approvalRequired: null,
+							browserApprovalRequired: false,
+							mcpCanApprove: false,
+							directExecution: { eligible: true, available: true, tool: "execute_quotum_change" },
+						});
+						expect(payload.nextSteps[0]).toBe(
+							`Call execute_quotum_change with this unchanged proposal's id ${expectedId} and requestHash ${expectedHash} only if direct execution is intended.`,
+						);
+						expect(payload.nextSteps[1].toLowerCase()).toContain("optionally");
+						expect(payload.nextSteps.join(" ")).toContain("connected user");
+						expect(payload.nextSteps.join(" ")).toContain("cancel_quotum_change");
+					} else {
+						expect(payload.approvalPolicy).toMatchObject({
+							mode: "browser",
+							approvalRequired: true,
+							browserApprovalRequired: true,
+							mcpCanApprove: false,
+							directExecution: { eligible: true, available: false, tool: null },
+						});
+						expect(payload.nextSteps[0]).toContain("Ask the connected user");
+						expect(payload.nextSteps.join(" ")).not.toContain("execute_quotum_change");
+						expect(payload.nextSteps.join(" ")).toContain("cancel_quotum_change");
+					}
+				};
+				assertPolicy(view, view.id, view.requestHash);
+
+				const got = await callTool(client, "get_quotum_change", { id: view.id });
+				expect(got.isError).toBe(false);
+				assertPolicy(
+					got.json as {
+						approvalPolicy: typeof view.approvalPolicy;
+						nextSteps: string[];
+					},
+					view.id,
+					view.requestHash,
+				);
+
+				const listed = await callTool(client, "list_quotum_changes", {});
+				expect(listed.isError).toBe(false);
+				const entries = (
+					listed.json as {
+						changes: Array<{
+							id: string;
+							approvalPolicy: typeof view.approvalPolicy;
+							nextSteps: string[];
+						}>;
+					}
+				).changes;
+				const entry = entries.find((item) => item.id === view.id);
+				if (!entry) throw new Error("Missing listed change");
+				assertPolicy(entry, view.id, view.requestHash);
+			});
+		}
+	});
+
 	it("rejects executing non-direct actions and non-eligible snapshots before side effects", async () => {
 		const fixture = createFixture({
 			role: "Owner",
@@ -1567,10 +1833,28 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 				},
 			});
 			expect(recover.isError).toBe(false);
-			const recoverView = recover.json as { id: string; requestHash: string };
+			const recoveryView = recover.json as {
+				id: string;
+				requestHash: string;
+				nextSteps: string[];
+				approvalPolicy: {
+					mode: string;
+					approvalRequired: boolean | null;
+					browserApprovalRequired: boolean;
+					directExecution: { available: boolean; tool: string | null };
+				};
+			};
+			expect(recoveryView.approvalPolicy).toMatchObject({
+				mode: "browser",
+				approvalRequired: true,
+				browserApprovalRequired: true,
+				directExecution: { available: false, tool: null },
+			});
+			expect(recoveryView.nextSteps[0]).toContain("Ask the connected user");
+			expect(recoveryView.nextSteps.join(" ")).not.toContain("execute_quotum_change");
 			const nonDirect = await callTool(client, "execute_quotum_change", {
-				id: recoverView.id,
-				requestHash: recoverView.requestHash,
+				id: recoveryView.id,
+				requestHash: recoveryView.requestHash,
 			});
 			expect(nonDirect.isError).toBe(true);
 			expect(errorCode(nonDirect)).toBe("FORBIDDEN");
@@ -1586,7 +1870,25 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 				},
 			});
 			expect(productionEntity.isError).toBe(false);
-			const productionView = productionEntity.json as { id: string; requestHash: string };
+			const productionView = productionEntity.json as {
+				id: string;
+				requestHash: string;
+				nextSteps: string[];
+				approvalPolicy: {
+					mode: string;
+					approvalRequired: boolean | null;
+					browserApprovalRequired: boolean;
+					directExecution: { available: boolean; tool: string | null };
+				};
+			};
+			expect(productionView.approvalPolicy).toMatchObject({
+				mode: "browser",
+				approvalRequired: true,
+				browserApprovalRequired: true,
+				directExecution: { available: false, tool: null },
+			});
+			expect(productionView.nextSteps[0]).toContain("Ask the connected user");
+			expect(productionView.nextSteps.join(" ")).not.toContain("execute_quotum_change");
 			const productionExecute = await callTool(client, "execute_quotum_change", {
 				id: productionView.id,
 				requestHash: productionView.requestHash,
@@ -1614,14 +1916,17 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 				approvalPolicy: {
 					mode: string;
 					approvalRequired: boolean | null;
+					browserApprovalRequired: boolean;
 					directExecution: { available: boolean; tool: string | null };
 				};
 			};
 			expect(notAdditiveView.approvalPolicy).toMatchObject({
 				mode: "browser",
 				approvalRequired: true,
+				browserApprovalRequired: true,
 				directExecution: { available: false, tool: null },
 			});
+			expect(notAdditiveView.nextSteps[0]).toContain("Ask the connected user");
 			expect(notAdditiveView.nextSteps.join(" ")).not.toContain("execute_quotum_change");
 			const rejected = await callTool(client, "execute_quotum_change", {
 				id: notAdditiveView.id,
@@ -2681,7 +2986,11 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 				reason: string;
 				parameters: string[];
 				nextSteps: string[];
-				approvalPolicy: { mode: string; approvalRequired: boolean | null };
+				approvalPolicy: {
+					mode: string;
+					approvalRequired: boolean | null;
+					browserApprovalRequired: boolean;
+				};
 			};
 			expect(view.status).toBe("pending");
 			expect(view.directEligible).toBe(true);
@@ -2695,11 +3004,15 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 			expect(view.reason).toContain("Inspect");
 			expect(view.parameters[0]).toBe("account-1");
 			expect(view.parameters[1]).toBe("[redacted-url]");
+			expect(view.nextSteps[0]).toContain("execute_quotum_change");
+			expect(view.nextSteps[0]).toContain(view.id);
+			expect(view.nextSteps[0]).toContain(view.requestHash);
 			expect(view.nextSteps.join(" ").toLowerCase()).not.toContain("open approvalurl");
 			expect(view.nextSteps.join(" ")).not.toContain(";");
 			expect(view.approvalPolicy).toMatchObject({
 				mode: "conditional",
 				approvalRequired: null,
+				browserApprovalRequired: false,
 			});
 
 			const got = await callTool(client, "get_quotum_change", { id: view.id });
@@ -2724,11 +3037,18 @@ describe("MCP workflow validation, authority and lifecycle", () => {
 				directEligible: true,
 				scope: view.scope,
 				approvalUrl: view.approvalUrl,
+				approvalPolicy: {
+					mode: "conditional",
+					approvalRequired: null,
+					browserApprovalRequired: false,
+				},
 			});
 			expect(listEntry).not.toHaveProperty("before");
 			expect(listEntry).not.toHaveProperty("after");
 			expect(listEntry).not.toHaveProperty("result");
 			expect(Array.isArray(listEntry.nextSteps)).toBe(true);
+			expect((listEntry.nextSteps as string[])[0]).toContain("execute_quotum_change");
+			expect((listEntry.nextSteps as string[])[0]).toContain(view.requestHash);
 
 			const executed = await callTool(client, "execute_quotum_change", {
 				id: view.id,

@@ -20,6 +20,8 @@ export interface McpWorkflowActionListInput {
 	readonly kind?: "mutation" | "read" | "browser";
 	readonly projectKey?: string;
 	readonly environment?: MerchantEnvironment;
+	readonly compact?: boolean;
+	readonly query?: string;
 }
 
 export interface McpWorkflowActionDetailInput {
@@ -325,9 +327,31 @@ export function prepareChangeSchemaForAction(
 function buildActionListInput() {
 	const schema = z
 		.strictObject({
-			kind: z.enum(["mutation", "read", "browser"]).optional(),
-			projectKey: mcpTargetSchema.shape.projectKey.optional(),
-			environment: mcpTargetSchema.shape.environment.optional(),
+			kind: z
+				.enum(["mutation", "read", "browser"])
+				.optional()
+				.describe("Optional action kind filter."),
+			projectKey: mcpTargetSchema.shape.projectKey
+				.optional()
+				.describe("Project key for an explicit environment target; pair with environment."),
+			environment: mcpTargetSchema.shape.environment
+				.optional()
+				.describe("Environment for an explicit environment target; pair with projectKey."),
+			compact: z
+				.boolean()
+				.optional()
+				.describe(
+					"Prefer true for initial discovery to return a concise action index without detailed policy. Defaults to false.",
+				),
+			query: z
+				.string()
+				.trim()
+				.min(1)
+				.max(120)
+				.optional()
+				.describe(
+					"Optional case-insensitive literal substring filter over available action ids, titles and short summaries. Trimmed, nonempty, at most 120 characters.",
+				),
 		})
 		.superRefine((value, context) => requireTargetPair(value, context));
 	return { schema, jsonSchema: withTargetPairJsonSchema(schema) };

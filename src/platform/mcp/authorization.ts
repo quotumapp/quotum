@@ -104,6 +104,20 @@ export function authorizationFingerprint(query: string | URLSearchParams): strin
 	);
 }
 
+/**
+ * Which provider reference binds this grant. New consents bind the provider record to the
+ * immutable grant id; a stored legacy grant (no explicit permission selection) may keep its
+ * existing organization reference as read-only.
+ */
+export function grantMatchesProviderReference(
+	grant: Pick<McpGrant, "id" | "organization_id" | "permissions">,
+	referenceId: string | undefined,
+): boolean {
+	if (typeof referenceId !== "string" || referenceId.length === 0) return false;
+	if (referenceId === grant.id) return true;
+	return grantPermissions(grant.permissions) === null && referenceId === grant.organization_id;
+}
+
 function sameStringList(left: readonly string[], right: readonly string[]): boolean {
 	return left.length === right.length && left.every((value, index) => value === right[index]);
 }

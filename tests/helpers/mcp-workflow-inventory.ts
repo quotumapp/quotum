@@ -330,6 +330,9 @@ export const PLATFORM_ROUTE_COVERAGE = {
 	"POST /api/platform/organizations": excluded(
 		"Organization creation establishes ownership membership outside an authorized organization context.",
 	),
+	"POST /api/platform/organizations/session-timeout": managementAction(
+		"organizations.session-timeout.update",
+	),
 	"POST /api/platform/projects": managementAction("projects.create"),
 	"GET /api/platform/provisioning/{id}": read("get_provisioning_operation"),
 	"POST /api/platform/provisioning/{id}/credential": handoff("provisioning.credential"),
@@ -509,6 +512,7 @@ export function captureGuidanceTools(): readonly McpGuidanceToolDescriptor[] {
 			name: "Owner",
 			slug: "acme",
 			member_limit: 5,
+			session_idle_timeout_minutes: 1440,
 		},
 	};
 	const store = createSyntheticMerchantStore(syntheticMerchantConfig());

@@ -44,6 +44,11 @@ export interface TeamMemberExpectation {
 	readonly role: MerchantRole;
 	readonly status: "active" | "suspended" | "removed";
 }
+/** Server-only reviewed prior timeout for an approved MCP session-timeout change. */
+export interface SessionTimeoutExpectation {
+	readonly organizationSlug: string;
+	readonly idleTimeoutMinutes: TeamView["idleTimeoutMinutes"];
+}
 /** True when the member loses any capability they held: a demotion, suspension or removal. */
 export function reducesAccess(before: MembershipAccess, after: MembershipAccess): boolean {
 	const held = (access: MembershipAccess) =>
@@ -301,7 +306,8 @@ export class MerchantTeam {
 		identity: MerchantIdentity,
 		key: string,
 		input: Pick<TeamView, "organizationSlug" | "idleTimeoutMinutes">,
-	) {
+		expectation?: SessionTimeoutExpectation,
+	): Promise<Pick<TeamView, "organizationSlug" | "idleTimeoutMinutes">> {
 		return this.store.idempotent(
 			identity,
 			key,
@@ -315,6 +321,16 @@ export class MerchantTeam {
 				);
 				requireCapability(member.role, "team.manage");
 				const previous = member.session_idle_timeout_minutes;
+				if (
+					expectation &&
+					(expectation.organizationSlug !== input.organizationSlug ||
+						expectation.idleTimeoutMinutes !== previous)
+				)
+					throw new MerchantError(
+						"MANAGEMENT_CHANGE_STALE",
+						"The reviewed state changed. Prepare a new proposal.",
+						409,
+					);
 				if (previous === input.idleTimeoutMinutes) return input;
 				const now = this.store.now();
 				await tx`UPDATE platform_organizations SET session_idle_timeout_minutes=${input.idleTimeoutMinutes},

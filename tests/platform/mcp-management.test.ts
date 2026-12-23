@@ -26,6 +26,7 @@ describe("MCP management action registry", () => {
 			"team.invitations.resend",
 			"team.invitations.revoke",
 			"team.members.update",
+			"organizations.session-timeout.update",
 			"credentials.rotate",
 			"credentials.revoke",
 			"connections.validate",
@@ -43,6 +44,7 @@ describe("MCP management action registry", () => {
 			"team.invitations.resend",
 			"team.invitations.revoke",
 			"team.members.update",
+			"organizations.session-timeout.update",
 		] as const) {
 			expect(managementAction(action).target).toBe("organization");
 			expect(managementStepUpAction(action, {})).toBeNull();
@@ -64,6 +66,8 @@ describe("MCP management action registry", () => {
 		expect(managementCapability("projects.retry")).toBe("project.create");
 		expect(managementPermission("team.invitations.create")).toBe("team.manage");
 		expect(managementCapability("team.members.update")).toBe("team.manage");
+		expect(managementPermission("organizations.session-timeout.update")).toBe("team.manage");
+		expect(managementCapability("organizations.session-timeout.update")).toBe("team.manage");
 		for (const action of ["credentials.rotate", "credentials.revoke"] as const) {
 			expect(managementPermission(action, "sandbox")).toBe("credentials.sandbox");
 			expect(managementPermission(action, "production")).toBe("credentials.production");
@@ -134,6 +138,38 @@ describe("MCP management action registry", () => {
 		expect(member.body.safeParse({}).success).toBe(false);
 		expect(member.body.safeParse({ status: "removed" }).success).toBe(true);
 		expect(member.body.safeParse({ role: "Owner" }).success).toBe(false);
+
+		const timeout = managementAction("organizations.session-timeout.update");
+		expect(timeout.parameters.safeParse([]).success).toBe(true);
+		expect(timeout.parameters.safeParse(["extra"]).success).toBe(false);
+		for (const minutes of [15, 30, 60, 240, 480, 720, 1440, 4320, 10080]) {
+			expect(timeout.body.safeParse({ idleTimeoutMinutes: minutes }).success).toBe(true);
+		}
+		for (const invalid of [0, 14, 16, 30.5, 10081, "15", null]) {
+			expect(timeout.body.safeParse({ idleTimeoutMinutes: invalid }).success).toBe(false);
+		}
+		for (const extra of [
+			{ organizationSlug: "acme" },
+			{ projectKey: "app" },
+			{ environment: "sandbox" },
+			{ parameters: [] },
+		]) {
+			expect(timeout.body.safeParse({ idleTimeoutMinutes: 60, ...extra }).success).toBe(false);
+		}
+		expect(
+			managementChangeInputSchema.safeParse({
+				action: "organizations.session-timeout.update",
+				parameters: [],
+				body: { idleTimeoutMinutes: 60 },
+			}).success,
+		).toBe(true);
+		expect(
+			managementChangeInputSchema.safeParse({
+				action: "organizations.session-timeout.update",
+				parameters: [],
+				body: { idleTimeoutMinutes: 16 },
+			}).success,
+		).toBe(false);
 
 		const credentials = managementAction("credentials.rotate");
 		expect(credentials.body.safeParse({}).success).toBe(false);
