@@ -30018,6 +30018,32 @@
                   "oauth_query": {
                     "type": "string"
                   },
+                  "permissions": {
+                    "description": "Explicitly selected organization permissions.",
+                    "items": {
+                      "enum": [
+                        "catalog.publish.sandbox",
+                        "catalog.publish.production",
+                        "operations.write",
+                        "operations.recover",
+                        "project.create",
+                        "integrations.sandbox",
+                        "integrations.production",
+                        "webhooks.sandbox",
+                        "webhooks.production",
+                        "credentials.sandbox",
+                        "credentials.production",
+                        "team.manage"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array",
+                    "uniqueItems": true
+                  },
+                  "sandboxExecution": {
+                    "description": "Explicit consent to direct sandbox execution.",
+                    "type": "boolean"
+                  },
                   "scope": {
                     "type": "string"
                   }
@@ -49782,6 +49808,9 @@
                         "createdAt": {
                           "type": "string"
                         },
+                        "directEligible": {
+                          "type": "boolean"
+                        },
                         "expiresAt": {
                           "type": "string"
                         },
@@ -49803,7 +49832,32 @@
                         },
                         "result": {},
                         "scope": {
-                          "$ref": "#/components/schemas/MerchantScope"
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/MerchantScope"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "organization"
+                                  ],
+                                  "type": "string"
+                                },
+                                "organizationSlug": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "organizationSlug"
+                              ],
+                              "type": "object"
+                            }
+                          ]
                         },
                         "status": {
                           "type": "string"
@@ -49838,7 +49892,8 @@
                         "expiresAt",
                         "createdAt",
                         "approvalUrl",
-                        "stepUp"
+                        "stepUp",
+                        "directEligible"
                       ],
                       "type": "object"
                     },
@@ -49982,6 +50037,29 @@
                         "createdAt": {
                           "type": "string"
                         },
+                        "directEligible": {
+                          "type": "boolean"
+                        },
+                        "disclosure": {
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "credential",
+                                "webhookSecret",
+                                "hostedUrl"
+                              ],
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
                         "expiresAt": {
                           "type": "string"
                         },
@@ -50003,7 +50081,32 @@
                         },
                         "result": {},
                         "scope": {
-                          "$ref": "#/components/schemas/MerchantScope"
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/MerchantScope"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "organization"
+                                  ],
+                                  "type": "string"
+                                },
+                                "organizationSlug": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "organizationSlug"
+                              ],
+                              "type": "object"
+                            }
+                          ]
                         },
                         "status": {
                           "type": "string"
@@ -50038,7 +50141,8 @@
                         "expiresAt",
                         "createdAt",
                         "approvalUrl",
-                        "stepUp"
+                        "stepUp",
+                        "directEligible"
                       ],
                       "type": "object"
                     },
@@ -50182,6 +50286,9 @@
                         "createdAt": {
                           "type": "string"
                         },
+                        "directEligible": {
+                          "type": "boolean"
+                        },
                         "expiresAt": {
                           "type": "string"
                         },
@@ -50203,7 +50310,32 @@
                         },
                         "result": {},
                         "scope": {
-                          "$ref": "#/components/schemas/MerchantScope"
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/MerchantScope"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "organization"
+                                  ],
+                                  "type": "string"
+                                },
+                                "organizationSlug": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "organizationSlug"
+                              ],
+                              "type": "object"
+                            }
+                          ]
                         },
                         "status": {
                           "type": "string"
@@ -50238,7 +50370,8 @@
                         "expiresAt",
                         "createdAt",
                         "approvalUrl",
-                        "stepUp"
+                        "stepUp",
+                        "directEligible"
                       ],
                       "type": "object"
                     },
@@ -50377,6 +50510,12 @@
                   "properties": {
                     "data": {
                       "properties": {
+                        "availableScopes": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "connections": {
                           "items": {
                             "properties": {
@@ -50389,12 +50528,61 @@
                               "createdAt": {
                                 "type": "string"
                               },
+                              "effectivePermissions": {
+                                "items": {
+                                  "enum": [
+                                    "catalog.publish.sandbox",
+                                    "catalog.publish.production",
+                                    "operations.write",
+                                    "operations.recover",
+                                    "project.create",
+                                    "integrations.sandbox",
+                                    "integrations.production",
+                                    "webhooks.sandbox",
+                                    "webhooks.production",
+                                    "credentials.sandbox",
+                                    "credentials.production",
+                                    "team.manage"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
                               "expiresAt": {
                                 "type": "string"
+                              },
+                              "grantedPermissions": {
+                                "items": {
+                                  "enum": [
+                                    "catalog.publish.sandbox",
+                                    "catalog.publish.production",
+                                    "operations.write",
+                                    "operations.recover",
+                                    "project.create",
+                                    "integrations.sandbox",
+                                    "integrations.production",
+                                    "webhooks.sandbox",
+                                    "webhooks.production",
+                                    "credentials.sandbox",
+                                    "credentials.production",
+                                    "team.manage"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": "array"
                               },
                               "id": {
                                 "format": "uuid",
                                 "type": "string"
+                              },
+                              "legacyWrite": {
+                                "type": "boolean"
+                              },
+                              "role": {
+                                "$ref": "#/components/schemas/MerchantRole"
+                              },
+                              "sandboxExecution": {
+                                "type": "boolean"
                               },
                               "scopes": {
                                 "items": {
@@ -50407,7 +50595,12 @@
                               "id",
                               "clientId",
                               "clientName",
+                              "role",
                               "scopes",
+                              "grantedPermissions",
+                              "effectivePermissions",
+                              "sandboxExecution",
+                              "legacyWrite",
                               "createdAt",
                               "expiresAt"
                             ],
@@ -50424,6 +50617,7 @@
                       },
                       "required": [
                         "mcpUrl",
+                        "availableScopes",
                         "connections"
                       ],
                       "type": "object"
@@ -50721,11 +50915,34 @@
                         "organizations": {
                           "items": {
                             "properties": {
+                              "availablePermissions": {
+                                "items": {
+                                  "enum": [
+                                    "catalog.publish.sandbox",
+                                    "catalog.publish.production",
+                                    "operations.write",
+                                    "operations.recover",
+                                    "project.create",
+                                    "integrations.sandbox",
+                                    "integrations.production",
+                                    "webhooks.sandbox",
+                                    "webhooks.production",
+                                    "credentials.sandbox",
+                                    "credentials.production",
+                                    "team.manage"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
                               "canPropose": {
                                 "type": "boolean"
                               },
                               "organizationName": {
                                 "type": "string"
+                              },
+                              "role": {
+                                "$ref": "#/components/schemas/MerchantRole"
                               },
                               "scope": {
                                 "additionalProperties": false,
@@ -50745,6 +50962,8 @@
                             "required": [
                               "scope",
                               "organizationName",
+                              "role",
+                              "availablePermissions",
                               "canPropose"
                             ],
                             "type": "object"

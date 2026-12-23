@@ -11,6 +11,7 @@ import {
 	type WebhookEndpointCreateResult,
 	type WebhookEndpointRecord,
 	type WebhookEndpointServiceLike,
+	type WebhookEndpointStore,
 	type WebhookEndpointUpdateInput,
 	type WebhookReplayInput,
 	type WebhookSecretRotationInput,
@@ -19,57 +20,10 @@ import {
 	webhookEndpointRequestHash,
 	webhookSecretOverlapHoursMax,
 } from "./endpoints";
-import type { SealedWebhookSecret, WebhookSecretSealer } from "./secret-sealer";
+import type { WebhookSecretSealer } from "./secret-sealer";
 import { generateWebhookSecret } from "./signing";
 
-/** The persistence the service needs; `WebhookEndpointRepository` implements it. */
-export interface WebhookEndpointStore {
-	insertEndpoint(
-		projectId: string,
-		input: {
-			id: string;
-			url: string;
-			description: string | null;
-			eventTypes: string[];
-			enabled: boolean;
-			secretEnvelope: SealedWebhookSecret;
-			createdBy: string;
-			idempotencyKey: string;
-			requestHash: string;
-		},
-	): Promise<{ duplicate: boolean; endpoint: WebhookEndpointRecord }>;
-	listEndpoints(projectId: string): Promise<WebhookEndpointRecord[]>;
-	getEndpoint(projectId: string, endpointId: string): Promise<WebhookEndpointRecord>;
-	updateEndpoint(
-		projectId: string,
-		endpointId: string,
-		input: WebhookEndpointUpdateInput,
-	): Promise<WebhookEndpointRecord>;
-	deleteEndpoint(projectId: string, endpointId: string): Promise<{ id: string }>;
-	rotateSecret(
-		projectId: string,
-		endpointId: string,
-		rotation: {
-			seal(generation: number): SealedWebhookSecret;
-			overlapHours: number;
-			idempotencyKey: string;
-		},
-	): Promise<{ duplicate: boolean; endpoint: WebhookEndpointRecord }>;
-	insertTestEvent(projectId: string, endpointId: string): Promise<WebhookTestEventResult>;
-	replay(
-		projectId: string,
-		endpointId: string,
-		query: { from: Date; to: Date; eventTypes: string[] },
-	): Promise<number>;
-	listDeliveries(
-		projectId: string,
-		options: WebhookDeliveryListOptions,
-	): Promise<AdjustmentList<WebhookDeliveryRecord>>;
-	retryDelivery(
-		projectId: string,
-		deliveryId: string,
-	): Promise<{ deliveryId: string; status: "pending" }>;
-}
+export type { WebhookEndpointStore } from "./endpoints";
 
 export interface WebhookEndpointServiceOptions {
 	store: WebhookEndpointStore;
@@ -100,6 +54,17 @@ export class WebhookEndpointService implements WebhookEndpointServiceLike {
 		this.allowInsecureHttp = allowInsecureHttp;
 		this.newId = newId;
 		this.generateSecret = generateSecret;
+	}
+
+	/** The same configured service over another store, e.g. one joined to an open transaction. */
+	withStore(store: WebhookEndpointStore): WebhookEndpointService {
+		return new WebhookEndpointService({
+			store,
+			sealer: this.sealer,
+			allowInsecureHttp: this.allowInsecureHttp,
+			newId: this.newId,
+			generateSecret: this.generateSecret,
+		});
 	}
 
 	async createEndpoint(

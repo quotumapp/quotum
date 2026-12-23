@@ -2,14 +2,21 @@ import type { Elysia } from "elysia";
 import { z } from "zod";
 import { operationDetail } from "../../shared/http";
 import type { MerchantAuth } from "../auth";
-import { MerchantScopeSchema } from "../schemas";
+import { MerchantRoleSchema, MerchantScopeSchema } from "../schemas";
 import { MERCHANT_JSON_PARSE, MerchantError } from "../security";
 import type { MerchantStore } from "../store";
 import { McpAuthorizations } from "./authorization";
+import { changeDisclosureKinds } from "./change-disclosure";
 import type { McpChanges } from "./changes";
+import { McpPermissionSchema } from "./permissions";
 
 const queryBody = z.strictObject({ oauth_query: z.string().min(1).max(8192) });
 const organizationScope = z.strictObject({ organizationSlug: z.string().min(1).max(100) });
+const organizationChangeScope = z.strictObject({
+	kind: z.literal("organization"),
+	organizationSlug: z.string().min(1).max(100),
+});
+const changeScope = z.union([MerchantScopeSchema, organizationChangeScope]);
 const selectionBody = queryBody.extend({ scope: organizationScope });
 const scopeBody = z.strictObject({ scope: organizationScope });
 const revokeBody = scopeBody.extend({ id: z.uuid() });
@@ -43,7 +50,7 @@ export function registerMcpRoutes(
 			parameters: z.array(z.string()),
 			reason: z.string(),
 			requestHash: z.string(),
-			scope: MerchantScopeSchema,
+			scope: changeScope,
 			status: z.string(),
 			before: z.unknown(),
 			after: z.unknown(),
@@ -55,6 +62,11 @@ export function registerMcpRoutes(
 			createdAt: z.string(),
 			approvalUrl: z.string(),
 			stepUp: z.object({ action: z.string(), target: z.string() }).nullable(),
+			directEligible: z.boolean(),
+		});
+		const disclosure = z.object({
+			kind: z.enum(changeDisclosureKinds),
+			value: z.string(),
 		});
 		app.get(
 			"/api/platform/mcp/changes/:id",
@@ -75,14 +87,13 @@ export function registerMcpRoutes(
 		for (const decision of ["approve", "reject"] as const) {
 			const path = `/api/platform/mcp/changes/:id/${decision}`;
 			const body = z.object({ requestHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
+			const response =
+				decision === "approve" ? view.extend({ disclosure: disclosure.optional() }) : view;
 			app.post(
 				path,
 				async ({ request, params, body: raw }) => {
 					const identity = await store.authenticate(request);
 					const input = body.parse(raw);
-					const current = await enabled().browserGet(identity, params.id);
-					if (current.requestHash !== input.requestHash)
-						throw new MerchantError("ACTION_MISMATCH", "The proposal changed.", 409);
 					return {
 						success: true,
 						data: await enabled().decide(
@@ -90,6 +101,7 @@ export function registerMcpRoutes(
 							params.id,
 							decision === "approve",
 							request.headers.get("x-quotum-step-up-grant"),
+							input.requestHash,
 						),
 					};
 				},
@@ -98,7 +110,7 @@ export function registerMcpRoutes(
 						decision === "approve" ? "approveMcpBillingChange" : "rejectMcpBillingChange",
 						path,
 						body,
-						view,
+						response,
 					),
 					params,
 				},
@@ -136,6 +148,8 @@ export function registerMcpRoutes(
 					z.object({
 						scope: organizationScope,
 						organizationName: z.string(),
+						role: MerchantRoleSchema,
+						availablePermissions: z.array(McpPermissionSchema),
 						canPropose: z.boolean(),
 					}),
 				),
@@ -174,12 +188,18 @@ export function registerMcpRoutes(
 			scopeBody,
 			z.object({
 				mcpUrl: z.string().nullable(),
+				availableScopes: z.array(z.string()),
 				connections: z.array(
 					z.object({
 						id: z.uuid(),
 						clientId: z.string(),
 						clientName: z.string(),
+						role: MerchantRoleSchema,
 						scopes: z.array(z.string()),
+						grantedPermissions: z.array(McpPermissionSchema),
+						effectivePermissions: z.array(McpPermissionSchema),
+						sandboxExecution: z.boolean(),
+						legacyWrite: z.boolean(),
 						createdAt: z.string(),
 						expiresAt: z.string(),
 					}),

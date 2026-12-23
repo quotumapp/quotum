@@ -209,6 +209,47 @@ export type {
 
 import { WebhookEndpointRepository } from "./repository/webhook-endpoints";
 
+/** The only durable shape an administration receipt persists or returns. */
+export interface AdministrationReceiptResponse {
+	readonly status: number;
+	readonly body: unknown;
+}
+
+/** Work result with an optional ephemeral value that is never persisted with the receipt. */
+export interface AdministrationReceiptAttempt<TTransient extends object = Record<string, never>> {
+	readonly response: AdministrationReceiptResponse;
+	readonly transient?: TTransient;
+}
+
+function explicitReceiptResponse(value: unknown): AdministrationReceiptResponse {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		throw new BillingError("Administration response is invalid", "IDEMPOTENCY_CONFLICT", 409);
+	const record = value as Record<string, unknown>;
+	if (
+		typeof record.status !== "number" ||
+		!Number.isInteger(record.status) ||
+		record.status < 100 ||
+		record.status > 599 ||
+		!Object.hasOwn(record, "body")
+	)
+		throw new BillingError("Administration response is invalid", "IDEMPOTENCY_CONFLICT", 409);
+	return { status: record.status, body: record.body };
+}
+
+function durableReceiptResponse(value: unknown): AdministrationReceiptResponse | null {
+	if (value === null || value === undefined) return null;
+	return explicitReceiptResponse(value);
+}
+
+function receiptTransient<TTransient extends object>(
+	value: TTransient | undefined,
+): TTransient | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value !== "object" || value === null || Array.isArray(value))
+		throw new BillingError("Administration transient data is invalid", "IDEMPOTENCY_CONFLICT", 409);
+	return value;
+}
+
 export class BillingRepository {
 	private readonly core: CoreBillingRepository;
 	private readonly projectionJobs: ProjectionJobBillingRepository;
@@ -310,11 +351,12 @@ export class BillingRepository {
 	}
 	async administrationReceipt(projectId: string, key: string) {
 		const [row] = await this.database.execute<{
-			response: { status: number; body: unknown } | null;
+			response: unknown;
 		}>(
 			administrationSql`SELECT response FROM billing_administration_receipts WHERE project_id=${projectId} AND operation_key=${key}`,
 		);
-		if (row?.response) return row.response;
+		const stored = durableReceiptResponse(row?.response);
+		if (stored !== null) return stored;
 		const [commercial] = await this.database.execute<{ execution_result: unknown }>(
 			administrationSql`SELECT execution_result FROM commercial_action_previews WHERE project_id=${projectId} AND execution_idempotency_key=${key} AND status='executed'`,
 		);
@@ -322,12 +364,12 @@ export class BillingRepository {
 			? { status: 200, body: { success: true, data: commercial.execution_result } }
 			: null;
 	}
-	async withAdministrationReceipt(
+	private async runAdministrationReceipt<TTransient extends object>(
 		projectId: string,
 		key: string,
 		hash: string,
-		work: (repo: BillingRepository) => Promise<{ status: number; body: unknown }>,
-	) {
+		work: (repo: BillingRepository) => Promise<AdministrationReceiptAttempt<TTransient>>,
+	): Promise<AdministrationReceiptAttempt<TTransient>> {
 		return await runTransaction(
 			this.database,
 			async (tx) => {
@@ -337,15 +379,18 @@ export class BillingRepository {
 				);
 				const [row] = await tx.execute<{
 					request_hash: string;
-					response: { status: number; body: unknown } | null;
+					response: unknown;
 				}>(
 					administrationSql`SELECT request_hash,response FROM billing_administration_receipts WHERE project_id=${projectId} AND operation_key=${key} FOR UPDATE`,
 				);
 				if (!row || row.request_hash !== hash)
 					throw new BillingError("Operation input changed", "IDEMPOTENCY_CONFLICT", 409);
-				if (row.response) return row.response;
+				const stored = durableReceiptResponse(row.response);
+				if (stored !== null) return { response: stored };
 				const bound = new BillingRepository(joinTransaction(tx));
-				const response = await work(bound);
+				const outcome = await work(bound);
+				const response = explicitReceiptResponse(outcome.response);
+				const transient = receiptTransient(outcome.transient);
 				if (response.status >= 400)
 					throw new BillingError(
 						"Billing change was rejected",
@@ -353,13 +398,60 @@ export class BillingRepository {
 						response.status,
 						{ details: { response } },
 					);
+				const durable = { status: response.status, body: response.body ?? null };
 				await tx.execute(
-					administrationSql`UPDATE billing_administration_receipts SET response=${JSON.stringify(response)}::text::jsonb WHERE project_id=${projectId} AND operation_key=${key}`,
+					administrationSql`UPDATE billing_administration_receipts SET response=${JSON.stringify(durable)}::text::jsonb WHERE project_id=${projectId} AND operation_key=${key}`,
 				);
-				return response;
+				return transient === undefined ? { response } : { response, transient };
 			},
 			{ sqlstates: serializableTransactionRetrySqlStates },
 		);
+	}
+	async withAdministrationReceipt(
+		projectId: string,
+		key: string,
+		hash: string,
+		work: (repo: BillingRepository) => Promise<AdministrationReceiptResponse>,
+	): Promise<AdministrationReceiptResponse>;
+	async withAdministrationReceipt<TTransient extends object>(
+		projectId: string,
+		key: string,
+		hash: string,
+		work: (repo: BillingRepository) => Promise<AdministrationReceiptAttempt<TTransient>>,
+		options: { readonly transient: true },
+	): Promise<AdministrationReceiptAttempt<TTransient>>;
+	async withAdministrationReceipt<TTransient extends object>(
+		projectId: string,
+		key: string,
+		hash: string,
+		work: (
+			repo: BillingRepository,
+		) => Promise<AdministrationReceiptResponse | AdministrationReceiptAttempt<TTransient>>,
+		options?: { readonly transient?: boolean },
+	): Promise<AdministrationReceiptResponse | AdministrationReceiptAttempt<TTransient>> {
+		const attempt = await this.runAdministrationReceipt(
+			projectId,
+			key,
+			hash,
+			async (repository) => {
+				const value = await work(repository);
+				if (options?.transient !== true) {
+					return { response: explicitReceiptResponse(value) };
+				}
+				if (
+					typeof value !== "object" ||
+					value === null ||
+					Array.isArray(value) ||
+					!("response" in value)
+				)
+					throw new BillingError("Administration response is invalid", "IDEMPOTENCY_CONFLICT", 409);
+				const wrapped = value as AdministrationReceiptAttempt<TTransient>;
+				const response = explicitReceiptResponse(wrapped.response);
+				const transient = receiptTransient(wrapped.transient);
+				return transient === undefined ? { response } : { response, transient };
+			},
+		);
+		return options?.transient === true ? attempt : attempt.response;
 	}
 
 	async renewAutoTopupJobLease(

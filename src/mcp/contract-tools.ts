@@ -1,6 +1,7 @@
 import { type McpServer, ResourceNotFoundError } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { type ContractStore, contractDocuments } from "./contracts";
+import type { RecordMcpRead } from "./read-inventory";
 import { type DiagnosticLog, runTool } from "./results";
 
 const readOnly = { readOnlyHint: true, openWorldHint: false } as const;
@@ -20,30 +21,49 @@ const documentDescriptions = {
 export function registerContractTools(
 	server: McpServer,
 	{ contracts, log }: { contracts: ContractStore; log: DiagnosticLog },
+	recordRead?: RecordMcpRead,
 ): void {
+	const findSchema = z.object({
+		query: z.string().max(200).optional(),
+		tag: z.string().min(1).max(64).optional(),
+		limit: z.number().int().min(1).max(100).default(25),
+	});
+	const findMetadata = {
+		title: "Find /v1 API operations",
+		description:
+			"Searches the generated OpenAPI contract for trusted-backend (/v1) operations by path or operationId substring, optionally by tag. Returns operationId, method, path and tags; pass an operationId to get_api_operation for the schemas.",
+	};
+	recordRead?.({
+		name: "find_api_operations",
+		...findMetadata,
+		inputSchema: findSchema,
+	});
 	server.registerTool(
 		"find_api_operations",
 		{
-			title: "Find /v1 API operations",
-			description:
-				"Searches the generated OpenAPI contract for trusted-backend (/v1) operations by path or operationId substring, optionally by tag. Returns operationId, method, path and tags; pass an operationId to get_api_operation for the schemas.",
-			inputSchema: z.object({
-				query: z.string().max(200).optional(),
-				tag: z.string().min(1).max(64).optional(),
-				limit: z.number().int().min(1).max(100).default(25),
-			}),
+			...findMetadata,
+			inputSchema: findSchema,
 			annotations: readOnly,
 		},
 		(filter) => runTool(() => contracts.findOperations(filter), log),
 	);
 
+	const getSchema = z.object({ operationId: z.string().min(1).max(200) });
+	const getMetadata = {
+		title: "One /v1 API operation",
+		description:
+			"The full OpenAPI operation for an operationId: parameters, required headers, request body and every response, plus each component they reference (schemas, shared error responses and parameters), keyed by `$ref`. Use this instead of reading the whole contract.",
+	};
+	recordRead?.({
+		name: "get_api_operation",
+		...getMetadata,
+		inputSchema: getSchema,
+	});
 	server.registerTool(
 		"get_api_operation",
 		{
-			title: "One /v1 API operation",
-			description:
-				"The full OpenAPI operation for an operationId: parameters, required headers, request body and every response, plus each component they reference (schemas, shared error responses and parameters), keyed by `$ref`. Use this instead of reading the whole contract.",
-			inputSchema: z.object({ operationId: z.string().min(1).max(200) }),
+			...getMetadata,
+			inputSchema: getSchema,
 			annotations: readOnly,
 		},
 		({ operationId }) =>

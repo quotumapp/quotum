@@ -3,23 +3,28 @@ import { resolve } from "node:path";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { type DocumentDecoration, Elysia } from "elysia";
 import { createLocalJWKSet, jwtVerify } from "jose";
-import { BillingError } from "../billing/errors";
 import { requestIp } from "../http/rate-limit";
 import { createContractStore } from "../mcp/contracts";
 import { createGuardedFetch } from "../mcp/guarded-fetch";
-import { omitKeys } from "../mcp/results";
+import { createMcpGuidanceToolSet } from "../mcp/guidance-tools";
+import type { McpReadToolDescriptor } from "../mcp/read-inventory";
 import { createQuotumMcpServer } from "../mcp/server";
-import { type McpTarget, mcpTargetSchema } from "../mcp/target";
+import type { McpTarget } from "../mcp/target";
 import type { MerchantBillingPort } from "../platform/application/billing-port";
 import type { MerchantAuth } from "../platform/auth";
 import {
 	MCP_GRANT_CLAIM,
 	MCP_ORGANIZATION_CLAIM,
-	MCP_SCOPES,
-	MCP_WRITE_SCOPE,
 	McpAuthorizations,
 } from "../platform/mcp/authorization";
 import { McpChanges } from "../platform/mcp/changes";
+import type { McpManagement } from "../platform/mcp/management";
+import {
+	effectivePermissionsForToken,
+	MCP_READ_SCOPE,
+	mcpEnabledScopes,
+	mcpResourceScopes,
+} from "../platform/mcp/permissions";
 import { authRateLimitError, MerchantError } from "../platform/security";
 import type { MerchantStore } from "../platform/store";
 import { BillingApiError, BillingClient } from "../sdk/client";
@@ -28,22 +33,53 @@ import { type ElysiaPluginLike, HTTP_APP_CONFIG } from "../shared/http";
 import { hasUnstorableText, urlHasEncodedNul } from "../shared/input-bounds";
 import { hasMediaType } from "../shared/media-type";
 import { routeMethodIndex } from "../shared/route-methods";
-import { prepareBillingChangeSchema } from "./billing-change-actions";
+import { createBillingMcpChangeTools } from "./mcp-billing-tools";
+import { createMcpGuidanceTools, type McpGuidanceManagement } from "./mcp-guidance";
 import { createMcpPortFetch } from "./mcp-port-fetch";
+import { createMcpWorkflowTools } from "./mcp-workflow";
+import { createMerchantMcpReads } from "./merchant-mcp-reads";
 import { remoteMcpOpenApi } from "./remote-mcp-openapi";
 
 export interface McpUnexpectedErrorReport {
+	/** Method and path only: no original body, query, headers or credentials. */
 	request: Request;
 	requestId: string;
+	method: string;
+	path: string;
 	route: string;
 	status: number;
 	code: string;
 }
 
+const managementDependentGuidance: ReadonlySet<string> = new Set([
+	"get_organization",
+	"get_environment_readiness",
+	"list_connections",
+	"get_credential_status",
+	"list_team",
+	"get_provisioning_operation",
+	"prepare_catalog_promotion",
+]);
+
+const unavailableManagementMethod = async (): Promise<never> => {
+	throw new MerchantError("NOT_CONFIGURED", "Management is not configured.", 503);
+};
+
+const unavailableGuidanceManagement: McpGuidanceManagement = {
+	listTeam: unavailableManagementMethod,
+	getProvisioning: unavailableManagementMethod,
+	listConnections: unavailableManagementMethod,
+	readiness: unavailableManagementMethod,
+	credentialStatus: unavailableManagementMethod,
+	preparePromotion: unavailableManagementMethod,
+};
+
 export function createRemoteMcpApp(options: {
 	auth: MerchantAuth;
 	store: MerchantStore;
 	port: MerchantBillingPort;
+	/** Native management port; when absent, only management-dependent tools are disabled. */
+	management?: McpManagement;
 	requestObservabilityMiddleware?: ElysiaPluginLike;
 	onUnexpectedError?: (error: unknown, report: McpUnexpectedErrorReport) => void;
 	/** `BILLING_TRUST_PROXY_HEADERS`: key the per-client limits on the forwarded client. */
@@ -74,20 +110,21 @@ export function createRemoteMcpApp(options: {
 	const app = new Elysia(HTTP_APP_CONFIG);
 	if (options.requestObservabilityMiddleware) app.use(options.requestObservabilityMiddleware);
 	const requestIds = new WeakMap<Request, string>();
-	const report = (
-		error: unknown,
-		request: Request,
-		route: string,
-		status: number,
-		code: string,
-	) => {
+	const report = (request: Request, route: string, status: number, code: string) => {
 		try {
-			options.onUnexpectedError?.(error, {
-				request,
-				route,
+			const url = new URL(request.url);
+			const path = url.pathname;
+			const safeRequest = new Request(`${url.origin}${path}`, { method: request.method });
+			const diagnostic = new Error(code);
+			diagnostic.name = "McpDiagnosticError";
+			options.onUnexpectedError?.(diagnostic, {
+				request: safeRequest,
+				requestId: requestIds.get(request) ?? crypto.randomUUID(),
+				method: request.method,
+				path,
+				route: route || path,
 				status,
 				code,
-				requestId: requestIds.get(request) ?? crypto.randomUUID(),
 			});
 		} catch {
 			// Reporting must not change the response or expose diagnostics to clients.
@@ -120,7 +157,7 @@ export function createRemoteMcpApp(options: {
 		set.status = known ? error.status : 503;
 		if (known && error.retryAfter !== undefined)
 			set.headers["retry-after"] = String(error.retryAfter);
-		if (!known) report(error, request, route, 503, "temporarily_unavailable");
+		if (!known) report(request, route, 503, "temporarily_unavailable");
 		return {
 			error: known ? error.code : "temporarily_unavailable",
 			error_description: known ? error.message : "Quotum is temporarily unavailable.",
@@ -167,12 +204,8 @@ export function createRemoteMcpApp(options: {
 				typeof claims[MCP_GRANT_CLAIM] !== "string"
 			)
 				return challenge();
-			if (
-				!String(claims.scope ?? "")
-					.split(" ")
-					.includes("quotum.read")
-			)
-				return challenge(403, "insufficient_scope");
+			const tokenScopes = String(claims.scope ?? "").split(" ");
+			if (!tokenScopes.includes(MCP_READ_SCOPE)) return challenge(403, "insufficient_scope");
 			let grant: Awaited<ReturnType<McpAuthorizations["byId"]>>;
 			try {
 				grant = await grants.byId(String(claims[MCP_GRANT_CLAIM]));
@@ -180,6 +213,7 @@ export function createRemoteMcpApp(options: {
 				if (error instanceof MerchantError) return challenge(error.status === 401 ? 401 : 403);
 				throw error;
 			}
+			if (!grant.scopes.includes(MCP_READ_SCOPE)) return challenge(403, "insufficient_scope");
 			if (
 				grant.userId !== claims.sub ||
 				grant.organization_id !== claims[MCP_ORGANIZATION_CLAIM] ||
@@ -195,15 +229,59 @@ export function createRemoteMcpApp(options: {
 							256 * 1024,
 							() => new MerchantError("REQUEST_TOO_LARGE", "The request is too large.", 413),
 						);
-			const changes =
-				port.changes &&
-				grant.scopes.includes(MCP_WRITE_SCOPE) &&
-				String(claims.scope ?? "")
-					.split(" ")
-					.includes(MCP_WRITE_SCOPE)
-					? new McpChanges(store, port.changes)
-					: undefined;
-			const scopedClient = async (target: McpTarget) => {
+			const effectivePermissions = effectivePermissionsForToken(
+				grant,
+				tokenScopes,
+				grant.member.role,
+				store.config,
+			);
+			const management = options.management;
+			const changes = port.changes
+				? new McpChanges(store, port.changes, tokenScopes, management)
+				: undefined;
+			const billingTools = changes
+				? createBillingMcpChangeTools({
+						authorizationId: grant.id,
+						changes,
+						effectivePermissions,
+					})
+				: undefined;
+			const guidance = createMcpGuidanceTools({
+				store,
+				port,
+				management: management ?? unavailableGuidanceManagement,
+				authorizations: grants,
+				authorizationId: grant.id,
+				tokenScopes,
+				grant,
+			});
+			const guidanceTools = management
+				? guidance
+				: createMcpGuidanceToolSet(
+						guidance.descriptors.filter(
+							(descriptor) => !managementDependentGuidance.has(descriptor.name),
+						),
+					);
+			const workflowActions = [...(port.changes?.actions ?? []), ...(management?.actions ?? [])];
+			const createWorkflowTools = (readTools: () => readonly McpReadToolDescriptor[]) =>
+				createMcpWorkflowTools({
+					store,
+					grant,
+					authorizations: grants,
+					tokenScopes,
+					managementEnabled: management !== undefined,
+					actions: workflowActions,
+					readTools,
+					...(changes === undefined ? {} : { changes }),
+				});
+			const reads = createMerchantMcpReads(
+				port,
+				async (target) => (await grants.target(grant.id, target)).context,
+			);
+			const scopedClient = async (
+				target: McpTarget,
+				options?: { includeEmail?: boolean; includeMetadata?: boolean },
+			) => {
 				try {
 					const access = await grants.target(grant.id, target);
 					return new BillingClient({
@@ -214,6 +292,8 @@ export function createRemoteMcpApp(options: {
 								port,
 								projectInstanceId: access.context.projectInstanceId,
 								principalId: grant.principal_id,
+								includeEmail: options?.includeEmail === true,
+								includeMetadata: options?.includeMetadata === true,
 							}),
 						}),
 					});
@@ -223,45 +303,19 @@ export function createRemoteMcpApp(options: {
 					throw error;
 				}
 			};
-			const proposalSchema = prepareBillingChangeSchema.extend(mcpTargetSchema.shape);
 			const handler = createMcpHandler(() =>
 				createQuotumMcpServer({
 					organization: {
 						client: scopedClient,
-						listProjects: () => changeResult(() => grants.projects(grant.id)),
+						listProjects: () => grants.projects(grant.id),
 					},
-					changes: changes
-						? {
-								schema: proposalSchema,
-								inspect: ({ resource, parameters, query: filters, ...target }) =>
-									changeResult(() =>
-										changes.inspect(grant.id, mcpTargetSchema.parse(target), {
-											resource,
-											parameters,
-											query: filters,
-										}),
-									),
-								capabilities: (input) =>
-									changeResult(() => changes.capabilities(grant.id, mcpTargetSchema.parse(input))),
-								prepare: async (value) => {
-									const input = proposalSchema.parse(value);
-									return changeResult(() =>
-										changes.prepare(grant.id, mcpTargetSchema.parse(input), {
-											...input.change,
-											requestKey: input.requestKey,
-											reason: input.reason,
-											replacesChangeId: input.replacesChangeId,
-										}),
-									);
-								},
-								get: (id) => changeResult(() => changes.get(grant.id, id)),
-								list: () => changeResult(() => changes.list(grant.id)),
-								cancel: (id) => changeResult(() => changes.cancel(grant.id, id)),
-							}
-						: undefined,
+					merchantReads: reads,
+					changes: billingTools,
+					guidanceTools,
+					workflowTools: createWorkflowTools,
 					contracts,
 					version: process.env.BUILD_VERSION ?? "0.0.0-dev",
-					log: (_line, error) => report(error, request, "/mcp", 200, "tool_failure"),
+					log: () => report(request, "/mcp", 200, "tool_failure"),
 				}),
 			);
 			return handler.fetch(
@@ -365,9 +419,7 @@ export function createRemoteMcpApp(options: {
 				// The authorization endpoint is on the UI origin, so clients that bind a callback to
 				// its issuer (RFC 9207) need this before they accept the split; every callback carries `iss`.
 				authorization_response_iss_parameter_supported: true,
-				scopes_supported: store.config.mcp?.writesEnabled
-					? [...MCP_SCOPES, MCP_WRITE_SCOPE]
-					: MCP_SCOPES,
+				scopes_supported: mcpEnabledScopes(store.config),
 				client_id_metadata_document_supported: true,
 			}),
 		{ detail: docs["/.well-known/oauth-authorization-server"]?.get },
@@ -382,22 +434,10 @@ export function createRemoteMcpApp(options: {
 				Response.json({
 					resource,
 					authorization_servers: [origin],
-					scopes_supported: store.config.mcp?.writesEnabled
-						? ["quotum.read", MCP_WRITE_SCOPE]
-						: ["quotum.read"],
+					scopes_supported: mcpResourceScopes(store.config),
 					bearer_methods_supported: ["header"],
 				}),
 			{ detail: docs[path]?.get },
 		);
 	return app;
-}
-
-async function changeResult(work: () => Promise<unknown>): Promise<unknown> {
-	try {
-		return omitKeys(await work(), new Set(["metadata", "rawPayload", "payload", "previewToken"]));
-	} catch (error) {
-		if (error instanceof MerchantError || error instanceof BillingError)
-			throw new BillingApiError(error.message, error.code, error.status);
-		throw error;
-	}
 }

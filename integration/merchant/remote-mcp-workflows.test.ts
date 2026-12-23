@@ -1,0 +1,1497 @@
+import { afterAll, beforeEach, describe, expect, it } from "bun:test";
+import Ajv from "ajv/dist/2020";
+import { createRemoteMcpApp } from "../../src/composition/remote-mcp";
+import { merchantMcpReadDescriptors } from "../../src/mcp/merchant-reads";
+import { MCP_WORKFLOW_TOOL_NAMES } from "../../src/mcp/workflow-tools";
+import {
+	MCP_PERMISSIONS,
+	MCP_SANDBOX_EXECUTE_SCOPE,
+	MCP_WRITE_SCOPE,
+} from "../../src/platform/mcp/permissions";
+import { merchantFixture, stubConnectionValidation, stubEnvironmentBilling } from "./fixture";
+import {
+	approvedGrantId,
+	callTool,
+	createBillingAccount,
+	createOwner,
+	type RemoteToolResult,
+	redeem,
+	remoteOrigin,
+	rpc,
+	token,
+	toolJson,
+	toolList,
+	toolNames,
+	toolText,
+} from "./remote-mcp-helpers";
+
+const origin = remoteOrigin;
+
+const f = merchantFixture({
+	mcp: { origin, writesEnabled: true, sandboxExecutionEnabled: true },
+	connectionValidation: stubConnectionValidation(),
+	environmentBilling: stubEnvironmentBilling(() => f.sql),
+});
+if (!f.management) throw new Error("Expected a genuine management port in the workflow fixture");
+const management = f.management;
+const remote = createRemoteMcpApp({
+	auth: f.auth,
+	store: f.store,
+	port: f.billingPort,
+	management,
+});
+
+beforeEach(async () => {
+	await f.reset();
+	const mcp = f.store.config.mcp;
+	if (!mcp) throw new Error("Missing MCP config");
+	mcp.writesEnabled = true;
+	mcp.sandboxExecutionEnabled = true;
+});
+afterAll(() => f.sql.close());
+
+const sandboxTarget = { projectKey: "example", environment: "sandbox" as const };
+const allScopes = [
+	"quotum.read",
+	"offline_access",
+	MCP_WRITE_SCOPE,
+	"quotum.management",
+	MCP_SANDBOX_EXECUTE_SCOPE,
+] as const;
+const allPermissions = [...MCP_PERMISSIONS];
+
+const coreToolNames = [
+	"list_projects",
+	"get_project_stats",
+	"find_customer",
+	"get_customer_overview",
+	"get_controls",
+	"get_balance",
+	"check_usage",
+	"get_usage_operation",
+	"list_usage_events",
+	"list_invoices",
+	"get_invoice",
+	"list_projection_jobs",
+	"list_store_events",
+	"get_store_event",
+	"get_catalog",
+	"get_stripe_catalog",
+	"get_provider_capabilities",
+	"get_available_actions",
+];
+const contractToolNames = ["find_api_operations", "get_api_operation"];
+const guidanceToolNames = [
+	"get_organization",
+	"get_environment_readiness",
+	"list_connections",
+	"get_credential_status",
+	"list_team",
+	"get_provisioning_operation",
+	"validate_catalog",
+	"compare_catalogs",
+	"prepare_catalog_promotion",
+	"get_quotum_browser_link",
+] as const;
+const legacyChangeToolNames = [
+	"get_mcp_capabilities",
+	"get_billing_configuration",
+	"prepare_billing_change",
+	"get_billing_change",
+	"list_billing_changes",
+	"cancel_billing_change",
+];
+const workflowToolNames = [...MCP_WORKFLOW_TOOL_NAMES];
+const fullOwnerToolNames = [
+	...coreToolNames,
+	...contractToolNames,
+	...merchantMcpReadDescriptors.map((descriptor) => descriptor.tool),
+	...guidanceToolNames,
+	...legacyChangeToolNames,
+	...workflowToolNames,
+].sort();
+
+const ajv = new Ajv({ strict: false, allErrors: true });
+
+function schemaRootErrors(schema: unknown, path = "$"): string[] {
+	if (Array.isArray(schema)) {
+		return schema.flatMap((item, index) => schemaRootErrors(item, `${path}[${index}]`));
+	}
+	if (typeof schema !== "object" || schema === null) return [];
+	const record = schema as Record<string, unknown>;
+	const errors: string[] = [];
+	if (Array.isArray(record.prefixItems) && record.prefixItems.length === 0)
+		errors.push(`${path}.prefixItems is empty`);
+	for (const [key, value] of Object.entries(record))
+		errors.push(...schemaRootErrors(value, `${path}.${key}`));
+	return errors;
+}
+
+function toolError(result: RemoteToolResult): string {
+	expect(result.isError, toolText(result)).toBe(true);
+	return toolText(result);
+}
+
+async function fullOwnerTokens(
+	options: {
+		scopes?: readonly string[];
+		permissions?: readonly string[];
+		sandboxExecution?: boolean;
+	} = {},
+) {
+	const browser = await createOwner(f);
+	const tokens = await redeem(f, remote, browser, {
+		scopes: options.scopes ?? [...allScopes],
+		permissions: options.permissions ?? allPermissions,
+		sandboxExecution: options.sandboxExecution ?? true,
+	});
+	return { browser, tokens };
+}
+
+async function instructionsFor(accessToken: string): Promise<string> {
+	const response = await rpc(
+		remote,
+		accessToken,
+		"initialize",
+		{
+			protocolVersion: "2025-11-25",
+			capabilities: {},
+			clientInfo: { name: "workflow-transport-test", version: "1" },
+		},
+		"2025-11-25",
+	);
+	const text = await response.text();
+	expect(response.status, text).toBe(200);
+	const payloads = [...text.matchAll(/^data:\s*(.+)$/gmu)].map((match) => match[1] ?? "");
+	const candidates = payloads.length > 0 ? payloads.reverse() : [text];
+	for (const candidate of candidates) {
+		try {
+			const parsed = JSON.parse(candidate) as { result?: { instructions?: string } };
+			if (parsed.result !== undefined) return parsed.result.instructions ?? "";
+		} catch {
+			// Try the next candidate or fall through to an empty instruction value.
+		}
+	}
+	return "";
+}
+
+describe("remote MCP workflow transport", () => {
+	it("serves exact registered tools, typed workflow discovery and guidance over real HTTP OAuth", async () => {
+		const { tokens } = await fullOwnerTokens();
+		expect(tokens.scope?.split(" ")).toEqual([...allScopes]);
+		const tools = await toolList(remote, tokens.access_token);
+		expect(tools.map((tool) => tool.name).sort()).toEqual(fullOwnerToolNames);
+		for (const tool of tools) {
+			expect(ajv.validateSchema(tool.inputSchema), tool.name).toBe(true);
+			expect(tool.inputSchema.type, tool.name).toBe("object");
+			expect(schemaRootErrors(tool.inputSchema), tool.name).toEqual([]);
+			expect(tool.name).not.toMatch(/approve|reject|mfa|otp|step.?up|dispatch|raw/i);
+		}
+		const instructions = await instructionsFor(tokens.access_token);
+		expect(instructions).not.toContain(";");
+		expect(instructions).toContain("list_quotum_actions");
+		expect(instructions).toContain("get_quotum_action");
+		expect(instructions).toContain("projectKey");
+		expect(instructions).toContain("environment");
+		expect(instructions).toContain("Read tools are read-only.");
+		expect(instructions).toContain("Prepared proposals are immutable.");
+		expect(instructions).toContain("Only the connected user can approve");
+		expect(instructions).toContain("Never approve a proposal yourself");
+		expect(instructions).toContain("open approval links automatically");
+		expect(instructions).toContain("Direct execution is available only");
+		expect(instructions).toContain("eligible sandbox proposal");
+		expect(instructions).toContain("id and requestHash");
+		expect(instructions).toContain("Legacy billing proposal tools");
+		expect(instructions).toContain("Browser handoff links");
+		const legacyTools = await rpc(remote, tokens.access_token, "tools/list", {}, "2025-11-25");
+		expect(legacyTools.status).toBe(200);
+		expect(await legacyTools.text()).toContain("list_quotum_actions");
+		const statelessTools = await rpc(remote, tokens.access_token, "tools/list", {});
+		expect(statelessTools.status).toBe(200);
+
+		const readNames = tools
+			.filter((tool) => tool.annotations?.readOnlyHint === true)
+			.map((tool) => tool.name);
+		expect(readNames.sort()).toEqual(
+			[
+				...coreToolNames,
+				...contractToolNames,
+				...merchantMcpReadDescriptors.map((descriptor) => descriptor.tool),
+				...guidanceToolNames,
+				"get_mcp_capabilities",
+				"get_billing_configuration",
+				"get_billing_change",
+				"list_billing_changes",
+				"list_quotum_actions",
+				"get_quotum_action",
+				"get_quotum_change",
+				"list_quotum_changes",
+			].sort(),
+		);
+
+		const listedResult = await callTool(remote, tokens.access_token, "list_quotum_actions", {});
+		expect(listedResult.isError).not.toBe(true);
+		expect(toolText(listedResult).length).toBeLessThan(100_000);
+		const listed = toolJson<{
+			organizationSlug: string;
+			counts: { mutation: number; read: number; browser: number };
+			total: number;
+			actions: Array<Record<string, unknown>>;
+		}>(listedResult);
+		expect(listed.organizationSlug).toBe("acme");
+		expect(listed.total).toBe(listed.actions.length);
+		expect(listed.counts.read).toBe(
+			listed.actions.filter((action) => action.kind === "read").length,
+		);
+		expect(listed.counts.mutation).toBe(
+			listed.actions.filter((action) => action.kind === "mutation").length,
+		);
+		expect(listed.counts.browser).toBe(
+			listed.actions.filter((action) => action.kind === "browser").length,
+		);
+		const readActions = listed.actions.filter((action) => action.kind === "read");
+		const readActionNames = readActions.map((action) => action.action);
+		for (const expected of [
+			...coreToolNames,
+			...contractToolNames,
+			...merchantMcpReadDescriptors.map((descriptor) => descriptor.tool),
+			"get_organization",
+			"list_team",
+			"get_billing_configuration",
+		])
+			expect(readActionNames).toContain(expected);
+		for (const forbidden of [
+			"list_quotum_actions",
+			"get_quotum_action",
+			"get_mcp_capabilities",
+			"get_billing_change",
+			"list_billing_changes",
+			"get_quotum_change",
+			"list_quotum_changes",
+			"prepare_quotum_change",
+			"cancel_quotum_change",
+			"execute_quotum_change",
+			"prepare_billing_change",
+			"cancel_billing_change",
+		])
+			expect(readActionNames).not.toContain(forbidden);
+		for (const action of readActions)
+			expect(action).toMatchObject({
+				kind: "read",
+				readOnly: true,
+				callingTool: action.action,
+			});
+
+		const mutations = listed.actions.filter((action) => action.kind === "mutation");
+		const mutationNames = mutations.map((action) => action.action);
+		for (const expected of [
+			"entities.write",
+			"catalog.publish",
+			"projects.create",
+			"team.invitations.create",
+			"credentials.rotate",
+			"webhooks.endpoints.create",
+		])
+			expect(mutationNames).toContain(expected);
+		expect(mutations.find((action) => action.action === "webhooks.endpoints.create")).toMatchObject(
+			{
+				kind: "mutation",
+				callingTool: "prepare_quotum_change",
+				scope: "environment",
+				scopeGroup: "quotum.management",
+				permissions: { sandbox: "webhooks.sandbox", production: "webhooks.production" },
+			},
+		);
+		const browsers = listed.actions.filter((action) => action.kind === "browser");
+		const browserIds = browsers.map((action) => action.action);
+		for (const expected of [
+			"account.sign_in",
+			"team.manage",
+			"integrations.setup",
+			"webhooks.manage",
+			"credentials.manage",
+			"provisioning.credential",
+			"payment_setup.open",
+		])
+			expect(browserIds).toContain(expected);
+		for (const entry of browsers) {
+			expect(entry).toMatchObject({
+				kind: "browser",
+				browserOnly: true,
+				callingTool: "get_quotum_browser_link",
+			});
+			expect(JSON.stringify(entry)).not.toMatch(/https?:\/\//u);
+			expect(entry).not.toHaveProperty("link");
+		}
+
+		const readDetailResult = await callTool(remote, tokens.access_token, "get_quotum_action", {
+			action: "get_customer_detail",
+			...sandboxTarget,
+		});
+		expect(readDetailResult.isError).not.toBe(true);
+		const readDetail = toolJson<{
+			kind: string;
+			callingTool: string;
+			inputSchema: { type?: string; properties?: Record<string, unknown>; required?: string[] };
+		}>(readDetailResult);
+		expect(readDetail).toMatchObject({
+			kind: "read",
+			readOnly: true,
+			callingTool: "get_customer_detail",
+		});
+		expect(readDetail.inputSchema.type).toBe("object");
+		expect(readDetail.inputSchema.properties).toMatchObject({
+			projectKey: expect.any(Object),
+			environment: expect.any(Object),
+			customerId: expect.any(Object),
+		});
+		expect(readDetail.inputSchema.required).toEqual(
+			expect.arrayContaining(["projectKey", "environment", "customerId"]),
+		);
+		expect(ajv.validateSchema(readDetail.inputSchema)).toBe(true);
+		expect(schemaRootErrors(readDetail.inputSchema)).toEqual([]);
+
+		const mutationDetailResult = await callTool(remote, tokens.access_token, "get_quotum_action", {
+			action: "entities.write",
+			...sandboxTarget,
+		});
+		expect(mutationDetailResult.isError).not.toBe(true);
+		const mutationDetail = toolJson<{
+			action: string;
+			kind: string;
+			scope: string;
+			permission: string;
+			callingTool: string;
+			policy: Record<string, unknown>;
+			permittedEnvironments: Array<Record<string, unknown>>;
+			approvalPolicy: Record<string, unknown>;
+			inputSchema: Record<string, unknown>;
+		}>(mutationDetailResult);
+		expect(mutationDetail).toMatchObject({
+			action: "entities.write",
+			kind: "mutation",
+			scope: "environment",
+			permissions: { sandbox: "operations.write", production: "operations.write" },
+			callingTool: "prepare_quotum_change",
+			policy: { writesEnabled: true, sandboxExecution: true },
+		});
+		expect(mutationDetail.permittedEnvironments).toEqual([
+			{
+				environment: "sandbox",
+				permission: "operations.write",
+				capability: "operations.write",
+				scope: "quotum.billing.write",
+				stepUpRequired: false,
+			},
+			{
+				environment: "production",
+				permission: "operations.write",
+				capability: "operations.write",
+				scope: "quotum.billing.write",
+				stepUpRequired: true,
+			},
+		]);
+		expect(mutationDetail.approvalPolicy).toEqual({
+			mode: "conditional",
+			approvalRequired: null,
+			browserApprovalRequired: null,
+			approver: "The connected user approves or rejects proposals in the Quotum browser console.",
+			mcpCanApprove: false,
+			description:
+				"A pending sandbox proposal can run directly when its directEligible value is true. Production proposals require browser approval and applicable step-up.",
+			directExecution: {
+				eligible: true,
+				eligibleEnvironments: ["sandbox"],
+				available: true,
+				tool: "execute_quotum_change",
+				requiresScopes: ["quotum.billing.write", "quotum.sandbox.execute"],
+				decidingField: "directEligible",
+			},
+			stepUp: {
+				bodyDependent: false,
+				action: "operations.write",
+				required: null,
+				requiredIn: ["production"],
+				byEnvironment: { sandbox: false, production: true },
+				description: "Step-up applies in production.",
+			},
+			byEnvironment: [
+				{
+					environment: "sandbox",
+					approvalRequired: null,
+					approvalMode: "conditional",
+					directExecutionAvailable: true,
+					stepUpRequired: false,
+				},
+				{
+					environment: "production",
+					approvalRequired: true,
+					approvalMode: "browser",
+					directExecutionAvailable: false,
+					stepUpRequired: true,
+				},
+			],
+		});
+		expect(JSON.stringify(mutationDetail.inputSchema)).toContain('"entities.write"');
+		expect(ajv.validateSchema(mutationDetail.inputSchema)).toBe(true);
+		expect(schemaRootErrors(mutationDetail.inputSchema)).toEqual([]);
+
+		const projectsDetail = await callTool(remote, tokens.access_token, "get_quotum_action", {
+			action: "list_projects",
+		});
+		expect(projectsDetail.isError).not.toBe(true);
+		const projectsSchema = toolJson<{
+			kind: string;
+			callingTool: string;
+			inputSchema: Record<string, unknown>;
+		}>(projectsDetail);
+		expect(projectsSchema).toMatchObject({
+			kind: "read",
+			callingTool: "list_projects",
+		});
+		expect(ajv.validateSchema(projectsSchema.inputSchema)).toBe(true);
+		expect(schemaRootErrors(projectsSchema.inputSchema)).toEqual([]);
+		const contractDetail = await callTool(remote, tokens.access_token, "get_quotum_action", {
+			action: "find_api_operations",
+		});
+		expect(contractDetail.isError).not.toBe(true);
+		const contractSchema = toolJson<{ inputSchema: Record<string, unknown> }>(contractDetail);
+		expect(ajv.validateSchema(contractSchema.inputSchema)).toBe(true);
+		expect(schemaRootErrors(contractSchema.inputSchema)).toEqual([]);
+		const configurationDetail = await callTool(remote, tokens.access_token, "get_quotum_action", {
+			action: "get_billing_configuration",
+			...sandboxTarget,
+		});
+		expect(configurationDetail.isError).not.toBe(true);
+		const configurationSchema = toolJson<{
+			kind: string;
+			inputSchema: { properties?: { resource?: { enum?: unknown } } };
+		}>(configurationDetail);
+		expect(configurationSchema.kind).toBe("read");
+		expect(configurationSchema.inputSchema.properties?.resource?.enum).toContain("entities");
+		expect(ajv.validateSchema(configurationSchema.inputSchema)).toBe(true);
+		expect(schemaRootErrors(configurationSchema.inputSchema)).toEqual([]);
+
+		const orgDetailResult = await callTool(remote, tokens.access_token, "get_quotum_action", {
+			action: "projects.create",
+		});
+		expect(orgDetailResult.isError).not.toBe(true);
+		const orgDetail = toolJson<{
+			action: string;
+			scope: string;
+			target: { kind: string };
+			approvalPolicy: { directExecution: { eligible: boolean } };
+			inputSchema: { properties?: Record<string, unknown> };
+		}>(orgDetailResult);
+		expect(orgDetail).toMatchObject({
+			action: "projects.create",
+			scope: "organization",
+			target: { kind: "organization" },
+			approvalPolicy: { directExecution: { eligible: false } },
+		});
+		expect(orgDetail.inputSchema.properties).toHaveProperty("change");
+		expect(ajv.validateSchema(orgDetail.inputSchema)).toBe(true);
+		expect(schemaRootErrors(orgDetail.inputSchema)).toEqual([]);
+
+		const browserDetailResult = await callTool(remote, tokens.access_token, "get_quotum_action", {
+			action: "webhooks.manage",
+			...sandboxTarget,
+		});
+		expect(browserDetailResult.isError).not.toBe(true);
+		const browserDetail = toolJson<Record<string, unknown> & { inputSchema: object }>(
+			browserDetailResult,
+		);
+		expect(browserDetail).toMatchObject({
+			action: "webhooks.manage",
+			kind: "browser",
+			browserOnly: true,
+			completed: false,
+			callingTool: "get_quotum_browser_link",
+		});
+		expect(browserDetail).not.toHaveProperty("link");
+		expect(browserDetail).not.toHaveProperty("approvalUrl");
+		expect(String(browserDetail.consolePathTemplate)).toMatch(/^\//u);
+		expect(JSON.stringify({ ...browserDetail, inputSchema: undefined })).not.toMatch(
+			/https?:\/\//u,
+		);
+		expect(ajv.validateSchema(browserDetail.inputSchema)).toBe(true);
+		expect(schemaRootErrors(browserDetail.inputSchema)).toEqual([]);
+		expect(browserDetail).not.toHaveProperty("disclosure");
+
+		const browserLink = await callTool(remote, tokens.access_token, "get_quotum_browser_link", {
+			action: "webhooks.manage",
+			...sandboxTarget,
+		});
+		expect(browserLink.isError).not.toBe(true);
+		const handoff = toolJson<{ handoff: Record<string, unknown> }>(browserLink);
+		expect(handoff.handoff).toMatchObject({
+			id: "webhooks.manage",
+			completed: false,
+			browserActionRequired: true,
+			requirements: { permission: "webhooks.sandbox", scope: "quotum.management" },
+		});
+		expect(String(handoff.handoff.link)).toMatch(
+			/^https:\/\/merchant\.example\.test\/orgs\/acme\/projects\/example\/sandbox\/credentials$/u,
+		);
+	});
+
+	it("denies read-only, attenuated, stale-role, disabled-flag, inactive and foreign workflow use", async () => {
+		const browser = await createOwner(f);
+		const readOnly = await redeem(f, remote, browser);
+		const readOnlyInstructions = await instructionsFor(readOnly.access_token);
+		expect(readOnlyInstructions).not.toContain(";");
+		expect(readOnlyInstructions).toContain("list_quotum_actions");
+		expect(readOnlyInstructions).toContain("get_quotum_action");
+		expect(readOnlyInstructions).toContain("Only read tools are available for this connection.");
+		expect(readOnlyInstructions).not.toMatch(
+			/prepare_quotum_change|prepare_billing_change|execute_quotum_change|Prepared proposals|Direct execution|Legacy billing proposal tools|propose/i,
+		);
+		const readOnlyTools = await toolNames(remote, readOnly.access_token);
+		for (const name of [
+			"prepare_quotum_change",
+			"get_quotum_change",
+			"list_quotum_changes",
+			"cancel_quotum_change",
+			"execute_quotum_change",
+			"prepare_billing_change",
+			"get_billing_configuration",
+		])
+			expect(readOnlyTools).not.toContain(name);
+		const readListed = toolJson<{ actions: Array<{ kind: string; action?: string }> }>(
+			await callTool(remote, readOnly.access_token, "list_quotum_actions", {}),
+		);
+		expect(readListed.actions.some((action) => action.kind === "mutation")).toBe(false);
+		expect(
+			readListed.actions.some(
+				(action) => action.kind === "read" && action.action === "get_customer_detail",
+			),
+		).toBe(true);
+		toolError(
+			await callTool(remote, readOnly.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "readonly-prepare",
+				reason: "Read-only must not prepare",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a"],
+					body: { externalId: "team-a", kind: "team" },
+				},
+			}),
+		);
+		expect(
+			toolError(
+				await callTool(remote, readOnly.access_token, "get_quotum_action", {
+					action: "entities.write",
+					...sandboxTarget,
+				}),
+			),
+		).toContain("NOT_FOUND");
+		toolError(
+			await callTool(remote, readOnly.access_token, "get_billing_configuration", {
+				...sandboxTarget,
+				resource: "entities",
+				parameters: ["customer-a"],
+				query: {},
+			}),
+		);
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+
+		// A refreshed token that drops optional scopes cannot keep workflow mutations or execute rights.
+		const full = await redeem(f, remote, browser, {
+			scopes: [...allScopes],
+			permissions: allPermissions,
+			sandboxExecution: true,
+		});
+		expect(full.scope?.split(" ")).toEqual([...allScopes]);
+		const attenuatedResponse = await token(remote, {
+			grant_type: "refresh_token",
+			refresh_token: full.refresh_token,
+			scope: "quotum.read offline_access",
+		});
+		expect(attenuatedResponse.status, await attenuatedResponse.clone().text()).toBe(200);
+		const attenuated = (await attenuatedResponse.json()) as { access_token: string };
+		const attenuatedTools = await toolNames(remote, attenuated.access_token);
+		expect(attenuatedTools).not.toContain("prepare_quotum_change");
+		expect(attenuatedTools).not.toContain("execute_quotum_change");
+		expect(attenuatedTools).not.toContain("get_billing_configuration");
+		expect(
+			toolJson<{ actions: Array<{ kind: string }> }>(
+				await callTool(remote, attenuated.access_token, "list_quotum_actions", {}),
+			).actions.some((action) => action.kind === "mutation"),
+		).toBe(false);
+
+		// Live role downgrade removes actions and direct execution without widening stored consent.
+		const roleTokens = await redeem(f, remote, browser, {
+			scopes: [...allScopes],
+			permissions: ["operations.write", "catalog.publish.sandbox", "project.create"],
+			sandboxExecution: true,
+		});
+		expect(await toolNames(remote, roleTokens.access_token)).toContain("execute_quotum_change");
+		await f.sql`UPDATE platform_memberships SET role='Viewer'`;
+		const viewerTools = await toolNames(remote, roleTokens.access_token);
+		expect(viewerTools).not.toContain("prepare_quotum_change");
+		expect(viewerTools).not.toContain("execute_quotum_change");
+		expect(viewerTools).not.toContain("get_billing_configuration");
+		const viewerInstructions = await instructionsFor(roleTokens.access_token);
+		expect(viewerInstructions).toContain("Only read tools are available for this connection.");
+		expect(viewerInstructions).not.toMatch(
+			/prepare_quotum_change|prepare_billing_change|execute_quotum_change|Prepared proposals|Direct execution|propose/i,
+		);
+		expect(
+			(await callTool(remote, roleTokens.access_token, "get_project_stats", sandboxTarget)).isError,
+		).not.toBe(true);
+		toolError(
+			await callTool(remote, roleTokens.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "viewer-prepare",
+				reason: "Viewer must not prepare",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a"],
+					body: { externalId: "team-a", kind: "team" },
+				},
+			}),
+		);
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+		await f.sql`UPDATE platform_memberships SET role='Owner'`;
+		const restored = await callTool(remote, roleTokens.access_token, "prepare_quotum_change", {
+			projectKey: "example",
+			environment: "sandbox",
+			requestKey: "restored-owner",
+			reason: "Owner consent stays narrowed",
+			change: {
+				action: "team.invitations.create",
+				parameters: [],
+				body: { email: "person@example.com", role: "Viewer" },
+			},
+		});
+		const restoredError = toolError(restored);
+		expect(restoredError).toContain("Invalid arguments");
+
+		// Deployment flags gate both mutations and conditional direct execution.
+		const flagTokens = await redeem(f, remote, browser, {
+			scopes: [...allScopes],
+			permissions: ["operations.write"],
+			sandboxExecution: true,
+		});
+		await createBillingAccount(f);
+		const mcp = f.store.config.mcp;
+		if (!mcp) throw new Error("Missing MCP config");
+		mcp.sandboxExecutionEnabled = false;
+		try {
+			const flagTools = await toolNames(remote, flagTokens.access_token);
+			expect(flagTools).toContain("prepare_quotum_change");
+			expect(flagTools).not.toContain("execute_quotum_change");
+			const flagInstructions = await instructionsFor(flagTokens.access_token);
+			expect(flagInstructions).toContain("Prepared proposals are immutable.");
+			expect(flagInstructions).not.toContain("execute_quotum_change");
+			expect(flagInstructions).not.toContain("Direct execution");
+			const flagListed = toolJson<{
+				actions: Array<{ action: string; directExecution?: { available: boolean } }>;
+			}>(await callTool(remote, flagTokens.access_token, "list_quotum_actions", sandboxTarget));
+			expect(
+				flagListed.actions.find((action) => action.action === "entities.write")?.directExecution
+					?.available,
+			).toBe(false);
+			toolError(
+				await callTool(remote, flagTokens.access_token, "execute_quotum_change", {
+					id: "11111111-1111-4111-8111-111111111111",
+					requestHash: "a".repeat(64),
+				}),
+			);
+		} finally {
+			mcp.sandboxExecutionEnabled = true;
+		}
+		mcp.writesEnabled = false;
+		try {
+			const disabledTools = await toolNames(remote, flagTokens.access_token);
+			expect(disabledTools).not.toContain("prepare_quotum_change");
+			expect(disabledTools).not.toContain("execute_quotum_change");
+			expect(disabledTools).not.toContain("get_billing_configuration");
+			expect(disabledTools).toContain("list_quotum_actions");
+			const disabledInstructions = await instructionsFor(flagTokens.access_token);
+			expect(disabledInstructions).toContain("Only read tools are available for this connection.");
+			expect(disabledInstructions).not.toMatch(
+				/prepare_quotum_change|prepare_billing_change|execute_quotum_change|Prepared proposals|Direct execution|propose/i,
+			);
+			const disabledList = toolJson<{ actions: Array<{ kind: string }> }>(
+				await callTool(remote, flagTokens.access_token, "list_quotum_actions", {}),
+			);
+			expect(disabledList.actions.some((action) => action.kind === "mutation")).toBe(false);
+			expect(
+				(await callTool(remote, flagTokens.access_token, "get_project_stats", sandboxTarget))
+					.isError,
+			).not.toBe(true);
+			toolError(
+				await callTool(remote, flagTokens.access_token, "prepare_quotum_change", {
+					...sandboxTarget,
+					requestKey: "disabled-writes",
+					reason: "Writes are disabled",
+					change: {
+						action: "entities.write",
+						parameters: ["customer-a"],
+						body: { externalId: "team-a", kind: "team" },
+					},
+				}),
+			);
+		} finally {
+			mcp.writesEnabled = true;
+		}
+
+		// Foreign and suspended targets are refused before preview or storage.
+		const targetTokens = await redeem(f, remote, browser, {
+			scopes: [...allScopes],
+			permissions: ["operations.write"],
+		});
+		const foreign = toolError(
+			await callTool(remote, targetTokens.access_token, "prepare_quotum_change", {
+				projectKey: "foreign",
+				environment: "sandbox",
+				requestKey: "foreign-target",
+				reason: "Foreign target",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a"],
+					body: { externalId: "team-foreign", kind: "team" },
+				},
+			}),
+		);
+		expect(foreign).toContain("CONTEXT_UNAVAILABLE");
+		await f.sql`UPDATE projects SET lifecycle_status='suspended' WHERE environment='sandbox'`;
+		const inactive = toolError(
+			await callTool(remote, targetTokens.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "inactive-target",
+				reason: "Inactive target",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a"],
+					body: { externalId: "team-inactive", kind: "team" },
+				},
+			}),
+		);
+		expect(inactive).toContain("CONTEXT_UNAVAILABLE");
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+	});
+
+	it("prepares, reads, cancels and directly executes eligible sandbox changes with immutable id and requestHash", async () => {
+		const browser = await createOwner(f);
+		const tokens = await redeem(f, remote, browser, {
+			scopes: [...allScopes],
+			permissions: ["operations.write", "catalog.publish.sandbox"],
+			sandboxExecution: true,
+		});
+		await createBillingAccount(f);
+		const secret = "synthetic-workflow-secret";
+		const prepared = await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+			...sandboxTarget,
+			requestKey: "direct-entity-a",
+			reason: "Create a team entity directly",
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: {
+					externalId: "team-direct",
+					kind: "team",
+					metadata: { note: secret, link: "https://checkout.example.com/session/live" },
+				},
+			},
+		});
+		expect(prepared.isError).not.toBe(true);
+		const preparedText = toolText(prepared);
+		expect(preparedText).not.toContain(secret);
+		expect(preparedText).not.toContain("checkout.example.com");
+		const view = toolJson<{
+			id: string;
+			requestHash: string;
+			status: string;
+			scope: Record<string, unknown>;
+			after: Record<string, unknown>;
+			approvalUrl: string;
+			directEligible: boolean;
+			approvalPolicy: {
+				approver: string;
+				mcpCanApprove: boolean;
+				directExecution: { eligible: boolean; available: boolean; tool?: string };
+			};
+		}>(prepared);
+		expect(view.status).toBe("pending");
+		expect(view.id).toMatch(/^[0-9a-f-]{36}$/u);
+		expect(view.requestHash).toMatch(/^[a-f0-9]{64}$/u);
+		expect(view.scope).toEqual({
+			kind: "merchant",
+			organizationSlug: "acme",
+			projectKey: "example",
+			environment: "sandbox",
+		});
+		expect(view.after).toEqual({ externalId: "team-direct", kind: "team" });
+		expect(view.approvalUrl).toBe(`https://merchant.example.test/mcp/changes/${view.id}`);
+		expect(view.directEligible).toBe(true);
+		expect(view.approvalPolicy).toMatchObject({
+			mcpCanApprove: false,
+			directExecution: { eligible: true, available: true, tool: "execute_quotum_change" },
+		});
+		expect(view.approvalPolicy.approver).toMatch(/connected user/iu);
+		expect(await f.sql`SELECT id FROM entities`).toHaveLength(0);
+		expect(await f.sql`SELECT * FROM billing_administration_receipts`).toHaveLength(0);
+
+		const fetched = toolJson<Record<string, unknown>>(
+			await callTool(remote, tokens.access_token, "get_quotum_change", { id: view.id }),
+		);
+		expect(fetched).toMatchObject({
+			id: view.id,
+			status: "pending",
+			requestHash: view.requestHash,
+		});
+		expect(JSON.stringify(fetched)).not.toContain(secret);
+		expect(fetched).not.toHaveProperty("body");
+		expect(fetched).not.toHaveProperty("disclosure");
+		const listed = toolJson<{ changes: Array<Record<string, unknown>>; count: number }>(
+			await callTool(remote, tokens.access_token, "list_quotum_changes", {}),
+		);
+		expect(listed.count).toBe(1);
+		expect(listed.changes[0]).toMatchObject({ id: view.id, status: "pending" });
+		expect(JSON.stringify(listed)).not.toContain(secret);
+
+		const wrongHash = toolError(
+			await callTool(remote, tokens.access_token, "execute_quotum_change", {
+				id: view.id,
+				requestHash: "0".repeat(64),
+			}),
+		);
+		expect(wrongHash).toContain("INVALID_REQUEST");
+		expect(await f.sql`SELECT id FROM entities`).toHaveLength(0);
+		expect(
+			toolError(
+				await callTool(remote, tokens.access_token, "execute_quotum_change", {
+					id: "11111111-1111-4111-8111-111111111111",
+					requestHash: view.requestHash,
+				}),
+			),
+		).toContain("NOT_FOUND");
+		expect(await f.sql`SELECT id FROM entities`).toHaveLength(0);
+
+		const executed = await callTool(remote, tokens.access_token, "execute_quotum_change", {
+			id: view.id,
+			requestHash: view.requestHash,
+		});
+		expect(executed.isError).not.toBe(true);
+		const executedView = toolJson<{ id: string; status: string; result?: unknown }>(executed);
+		expect(executedView.id).toBe(view.id);
+		expect(executedView.status).toBe("completed");
+		expect(JSON.parse(toolText(executed))).not.toHaveProperty("disclosure");
+		expect(await f.sql`SELECT external_id, kind FROM entities`).toEqual([
+			{ external_id: "team-direct", kind: "team" },
+		]);
+		expect(
+			await f.sql`SELECT operation_key FROM billing_administration_receipts WHERE operation_key=${`mcp:${view.id}`}`,
+		).toHaveLength(1);
+		expect(
+			await f.sql`SELECT id FROM platform_audit_events WHERE action='mcp.change_direct_executed' AND target=${view.id}`,
+		).toHaveLength(1);
+		expect(
+			await f.sql`SELECT id FROM platform_audit_events WHERE action='mcp.change_approved' AND target=${view.id}`,
+		).toHaveLength(0);
+
+		const completed = await callTool(remote, tokens.access_token, "get_quotum_change", {
+			id: view.id,
+		});
+		expect(completed.isError).not.toBe(true);
+		expect(toolJson<{ status: string }>(completed).status).toBe("completed");
+		expect(await f.sql`SELECT id FROM entities`).toHaveLength(1);
+		expect(
+			await f.sql`SELECT operation_key FROM billing_administration_receipts WHERE operation_key=${`mcp:${view.id}`}`,
+		).toHaveLength(1);
+
+		const directAuditsBefore = await f.sql<{ action: string; count: number }[]>`
+			SELECT action,count(*)::int AS count FROM platform_audit_events
+			WHERE target=${view.id} AND action IN ('mcp.change_direct_executed','mcp.change_result')
+			GROUP BY action ORDER BY action`;
+		expect(directAuditsBefore).toEqual([
+			{ action: "mcp.change_direct_executed", count: 1 },
+			{ action: "mcp.change_result", count: 1 },
+		]);
+		const repeated = await callTool(remote, tokens.access_token, "execute_quotum_change", {
+			id: view.id,
+			requestHash: view.requestHash,
+		});
+		expect(repeated.isError, toolText(repeated)).not.toBe(true);
+		const repeatedView = toolJson<{ id: string; status: string; result?: unknown }>(repeated);
+		expect(repeatedView).toMatchObject({ id: view.id, status: "completed" });
+		expect(repeatedView.result).toEqual(executedView.result);
+		expect(await f.sql`SELECT external_id FROM entities`).toEqual([{ external_id: "team-direct" }]);
+		expect(
+			await f.sql`SELECT operation_key FROM billing_administration_receipts WHERE operation_key=${`mcp:${view.id}`}`,
+		).toHaveLength(1);
+		expect(
+			await f.sql<{ action: string; count: number }[]>`
+				SELECT action,count(*)::int AS count FROM platform_audit_events
+				WHERE target=${view.id} AND action IN ('mcp.change_direct_executed','mcp.change_result')
+				GROUP BY action ORDER BY action`,
+		).toEqual(directAuditsBefore);
+
+		const ineligible = toolJson<{ id: string; requestHash: string; directEligible: boolean }>(
+			await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "direct-entity-ineligible",
+				reason: "Existing entity is not directly eligible",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a"],
+					body: { externalId: "team-direct", kind: "team" },
+				},
+			}),
+		);
+		expect(ineligible.directEligible).toBe(false);
+		const ineligibleDenied = toolError(
+			await callTool(remote, tokens.access_token, "execute_quotum_change", {
+				id: ineligible.id,
+				requestHash: ineligible.requestHash,
+			}),
+		);
+		expect(JSON.parse(ineligibleDenied)).toMatchObject({
+			error: { code: "ACTION_REJECTED" },
+		});
+		expect(await f.sql`SELECT external_id FROM entities`).toEqual([{ external_id: "team-direct" }]);
+
+		const second = toolJson<{ id: string; requestHash: string; directEligible: boolean }>(
+			await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "direct-entity-cancel",
+				reason: "Create a second team entity",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a"],
+					body: { externalId: "team-cancelled", kind: "team" },
+				},
+			}),
+		);
+		expect(second.directEligible).toBe(true);
+		const cancelled = await callTool(remote, tokens.access_token, "cancel_quotum_change", {
+			id: second.id,
+		});
+		expect(cancelled.isError).not.toBe(true);
+		expect(toolJson<{ status: string }>(cancelled).status).toBe("cancelled");
+		const cancelledDenied = toolError(
+			await callTool(remote, tokens.access_token, "execute_quotum_change", {
+				id: second.id,
+				requestHash: second.requestHash,
+			}),
+		);
+		expect(JSON.parse(cancelledDenied)).toMatchObject({
+			error: { code: "ACTION_REJECTED" },
+		});
+		expect(await f.sql`SELECT id FROM entities WHERE external_id='team-cancelled'`).toHaveLength(0);
+		expect(
+			await f.sql`SELECT operation_key FROM billing_administration_receipts WHERE operation_key=${`mcp:${second.id}`}`,
+		).toHaveLength(0);
+	});
+
+	it("prepares and approves organization and webhook management proposals through the real browser endpoint", async () => {
+		const browser = await createOwner(f);
+		const tokens = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", "offline_access", "quotum.management"],
+			permissions: ["project.create", "webhooks.sandbox", "team.manage"],
+		});
+		const tools = await toolNames(remote, tokens.access_token);
+		expect(tools).toContain("prepare_quotum_change");
+		expect(tools).toContain("get_quotum_change");
+		expect(tools).toContain("get_quotum_browser_link");
+		expect(tools).not.toContain("prepare_billing_change");
+		expect(tools).not.toContain("get_billing_configuration");
+		const managementInstructions = await instructionsFor(tokens.access_token);
+		expect(managementInstructions).not.toContain(";");
+		expect(managementInstructions).toContain("Prepared proposals are immutable.");
+		expect(managementInstructions).toContain("Only the connected user can approve a proposal");
+		expect(managementInstructions).not.toContain("execute_quotum_change");
+		expect(managementInstructions).not.toContain("Direct execution");
+		expect(managementInstructions).not.toContain("Legacy billing proposal tools");
+		const listed = toolJson<{ actions: Array<{ action: string; kind: string }> }>(
+			await callTool(remote, tokens.access_token, "list_quotum_actions", sandboxTarget),
+		);
+		expect(listed.actions).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					action: "projects.create",
+					kind: "mutation",
+					scope: "organization",
+				}),
+				expect.objectContaining({
+					action: "webhooks.endpoints.create",
+					kind: "mutation",
+					scope: "environment",
+				}),
+			]),
+		);
+		expect(listed.actions.some((action) => action.action === "entities.write")).toBe(false);
+
+		const preparedOrg = toolJson<{
+			id: string;
+			status: string;
+			scope: Record<string, unknown>;
+			requestHash: string;
+			directEligible: boolean;
+		}>(
+			await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+				requestKey: "org-project-create",
+				reason: "Create a workflow project",
+				change: {
+					action: "projects.create",
+					parameters: [],
+					body: { name: "Workflow Project", key: "workflow" },
+				},
+			}),
+		);
+		expect(preparedOrg).toMatchObject({
+			status: "pending",
+			scope: { kind: "organization", organizationSlug: "acme" },
+			directEligible: false,
+		});
+		expect(await f.sql`SELECT id FROM platform_projects WHERE key='workflow'`).toHaveLength(0);
+		const browserPending = await browser.json<{ status: string }>(
+			`/api/platform/mcp/changes/${preparedOrg.id}`,
+		);
+		expect(browserPending.status).toBe("pending");
+		const orgApproved = await browser.json<{ status: string }>(
+			`/api/platform/mcp/changes/${preparedOrg.id}/approve`,
+			{ requestHash: preparedOrg.requestHash },
+		);
+		expect(orgApproved.status).toBe("completed");
+		const [createdProject] = await f.sql<{ id: string }[]>`
+			SELECT id FROM platform_projects WHERE key='workflow'`;
+		expect(createdProject).toBeDefined();
+		expect(
+			await f.sql`SELECT environment, lifecycle_status FROM projects WHERE platform_project_id=${createdProject?.id} ORDER BY environment`,
+		).toEqual([
+			{ environment: "production", lifecycle_status: "active" },
+			{ environment: "sandbox", lifecycle_status: "active" },
+		]);
+		expect(
+			await f.sql`SELECT id FROM platform_audit_events WHERE action='mcp.change_approved' AND target=${preparedOrg.id}`,
+		).toHaveLength(1);
+
+		const preparedWebhook = await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+			...sandboxTarget,
+			requestKey: "webhook-endpoint-create",
+			reason: "Create a billing webhook endpoint",
+			change: {
+				action: "webhooks.endpoints.create",
+				parameters: [],
+				body: {
+					url: "https://hooks.example.test/events",
+					description: "Billing events",
+					eventTypes: ["invoice.paid"],
+				},
+			},
+		});
+		expect(preparedWebhook.isError).not.toBe(true);
+		const webhookText = toolText(preparedWebhook);
+		expect(webhookText).not.toContain("whsec_");
+		expect(webhookText).not.toContain("disclosure");
+		const webhookView = toolJson<{
+			id: string;
+			status: string;
+			requestHash: string;
+			scope: Record<string, unknown>;
+			directEligible: boolean;
+		}>(preparedWebhook);
+		expect(webhookView).toMatchObject({
+			status: "pending",
+			scope: {
+				kind: "merchant",
+				organizationSlug: "acme",
+				projectKey: "example",
+				environment: "sandbox",
+			},
+			directEligible: false,
+		});
+		expect(await f.sql`SELECT id FROM webhook_endpoints`).toHaveLength(0);
+		const webhookApproved = await browser.json<{
+			status: string;
+			disclosure?: { kind: string };
+		}>(`/api/platform/mcp/changes/${webhookView.id}/approve`, {
+			requestHash: webhookView.requestHash,
+		});
+		expect(webhookApproved.status).toBe("completed");
+		expect(webhookApproved.disclosure?.kind).toBe("webhookSecret");
+		expect(await f.sql`SELECT id FROM webhook_endpoints`).toHaveLength(1);
+		const webhookMCP = await callTool(remote, tokens.access_token, "get_quotum_change", {
+			id: webhookView.id,
+		});
+		expect(webhookMCP.isError).not.toBe(true);
+		const webhookMCPText = toolText(webhookMCP);
+		expect(webhookMCPText).not.toContain("whsec_");
+		expect(webhookMCPText).not.toContain("disclosure");
+		expect(toolJson<{ status: string }>(webhookMCP).status).toBe("completed");
+		const webhookRead = await callTool(remote, tokens.access_token, "list_webhook_endpoints", {
+			...sandboxTarget,
+		});
+		expect(webhookRead.isError).not.toBe(true);
+		expect(toolText(webhookRead)).not.toContain("whsec_");
+		expect(toolText(webhookRead)).not.toMatch(/secret/i);
+	});
+
+	it("keeps legacy billing aliases scoped to billing consent and gates billing configuration", async () => {
+		const browser = await createOwner(f);
+		const full = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", "offline_access", "quotum.billing.write", "quotum.management"],
+			permissions: ["operations.write", "project.create", "webhooks.sandbox"],
+		});
+		const organizationChange = toolJson<{ id: string; requestHash: string }>(
+			await callTool(remote, full.access_token, "prepare_quotum_change", {
+				requestKey: "legacy-org",
+				reason: "Create a management change",
+				change: {
+					action: "projects.create",
+					parameters: [],
+					body: { name: "Legacy Project", key: "legacy-project" },
+				},
+			}),
+		);
+		const webhookChange = toolJson<{ id: string; requestHash: string }>(
+			await callTool(remote, full.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "legacy-webhook",
+				reason: "Create a webhook change",
+				change: {
+					action: "webhooks.endpoints.create",
+					parameters: [],
+					body: { url: "https://hooks.example.test/legacy", eventTypes: ["invoice.paid"] },
+				},
+			}),
+		);
+		const attenuatedResponse = await token(remote, {
+			grant_type: "refresh_token",
+			refresh_token: full.refresh_token,
+			scope: "quotum.read offline_access quotum.billing.write",
+		});
+		expect(attenuatedResponse.status, await attenuatedResponse.clone().text()).toBe(200);
+		const attenuated = (await attenuatedResponse.json()) as {
+			access_token: string;
+			scope?: string;
+		};
+		expect(attenuated.scope?.split(" ")).toEqual([
+			"quotum.read",
+			"offline_access",
+			"quotum.billing.write",
+		]);
+		const attenuatedTools = await toolNames(remote, attenuated.access_token);
+		expect(attenuatedTools).toContain("get_billing_change");
+		expect(attenuatedTools).toContain("list_billing_changes");
+		expect(attenuatedTools).toContain("cancel_billing_change");
+		expect(attenuatedTools).toContain("prepare_billing_change");
+		expect(attenuatedTools).toContain("get_mcp_capabilities");
+		const attenuatedInstructions = await instructionsFor(attenuated.access_token);
+		expect(attenuatedInstructions).toContain("Prepared proposals are immutable.");
+		expect(attenuatedInstructions).toContain("Legacy billing proposal tools");
+		expect(attenuatedInstructions).not.toContain(";");
+		const listedWorkflow = toolJson<{ actions: Array<{ action: string; kind: string }> }>(
+			await callTool(remote, attenuated.access_token, "list_quotum_actions", sandboxTarget),
+		);
+		expect(
+			listedWorkflow.actions
+				.filter((action) => action.kind === "mutation")
+				.map((action) => action.action),
+		).toEqual(expect.arrayContaining(["entities.write"]));
+		expect(
+			listedWorkflow.actions.some((action) =>
+				["projects.create", "webhooks.endpoints.create", "team.invitations.create"].includes(
+					action.action,
+				),
+			),
+		).toBe(false);
+
+		for (const change of [organizationChange, webhookChange]) {
+			const fetched = await callTool(remote, attenuated.access_token, "get_billing_change", {
+				id: change.id,
+			});
+			expect(fetched.isError).toBe(true);
+			expect(toolJson<{ error: { code: string } }>(fetched).error.code).toBe("FORBIDDEN");
+			const cancelled = await callTool(remote, attenuated.access_token, "cancel_billing_change", {
+				id: change.id,
+			});
+			expect(cancelled.isError).toBe(true);
+			expect(toolJson<{ error: { code: string } }>(cancelled).error.code).toBe("FORBIDDEN");
+			expect(await f.sql`SELECT status FROM platform_mcp_changes WHERE id=${change.id}`).toEqual([
+				{ status: "pending" },
+			]);
+		}
+		const legacyList = toolJson<Array<{ id: string }>>(
+			await callTool(remote, attenuated.access_token, "list_billing_changes", {}),
+		);
+		expect(legacyList.map((entry) => entry.id)).not.toContain(organizationChange.id);
+		expect(legacyList.map((entry) => entry.id)).not.toContain(webhookChange.id);
+		const capabilities = toolJson<Array<Record<string, unknown>>>(
+			await callTool(remote, attenuated.access_token, "get_mcp_capabilities", sandboxTarget),
+		);
+		expect(capabilities.find((entry) => entry.action === "entities.write")).toMatchObject({
+			available: true,
+			capability: "operations.write",
+		});
+		expect(capabilities.some((entry) => entry.action === "project.create")).toBe(false);
+		const deniedLegacy = await callTool(remote, attenuated.access_token, "prepare_billing_change", {
+			...sandboxTarget,
+			requestKey: "legacy-unsupported-management",
+			reason: "Legacy alias must not prepare management",
+			change: {
+				action: "projects.create",
+				parameters: [],
+				body: { name: "Forbidden Project", key: "forbidden-project" },
+			},
+		});
+		expect(deniedLegacy.isError).toBe(true);
+		expect(toolText(deniedLegacy)).not.toContain("Forbidden Project");
+
+		await createBillingAccount(f);
+		const configuration = await callTool(
+			remote,
+			attenuated.access_token,
+			"get_billing_configuration",
+			{ ...sandboxTarget, resource: "entities", parameters: ["customer-a"], query: {} },
+		);
+		expect(configuration.isError).not.toBe(true);
+		const grantId = await approvedGrantId(f);
+		await f.sql`UPDATE platform_mcp_authorizations SET permissions=${JSON.stringify(["operations.recover"])}::text::jsonb WHERE id=${grantId}`;
+		expect(await toolNames(remote, attenuated.access_token)).not.toContain(
+			"get_billing_configuration",
+		);
+		toolError(
+			await callTool(remote, attenuated.access_token, "get_billing_configuration", {
+				...sandboxTarget,
+				resource: "entities",
+				parameters: ["customer-a"],
+				query: {},
+			}),
+		);
+
+		const recoverOnly = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", "offline_access", "quotum.billing.write"],
+			permissions: ["operations.recover"],
+		});
+		expect(await toolNames(remote, recoverOnly.access_token)).not.toContain(
+			"get_billing_configuration",
+		);
+		const recoverListed = toolJson<{ actions: Array<{ action: string; kind: string }> }>(
+			await callTool(remote, recoverOnly.access_token, "list_quotum_actions", sandboxTarget),
+		);
+		expect(
+			recoverListed.actions
+				.filter((action) => action.kind === "mutation")
+				.map((action) => action.action)
+				.sort(),
+		).toEqual(["events.replay", "projections.retry"]);
+	});
+
+	it("rejects malformed, injected, wrong-target and unavailable-management calls with safe errors", async () => {
+		const browser = await createOwner(f);
+		const tokens = await redeem(f, remote, browser, {
+			scopes: [...allScopes],
+			permissions: allPermissions,
+			sandboxExecution: true,
+		});
+		await createBillingAccount(f);
+		const secret = "synthetic-injected-secret";
+		const malformed = await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+			...sandboxTarget,
+			requestKey: "malformed-injection",
+			reason: "Injected",
+			authorizationId: secret,
+			principalId: secret,
+			approvalUrl: `https://evil.example/${secret}`,
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: { externalId: "team-a", kind: "team", injected: secret },
+			},
+		});
+		expect(malformed.isError).toBe(true);
+		const malformedText = toolText(malformed);
+		expect(malformedText.length).toBeLessThan(500);
+		expect(malformedText).not.toContain(secret);
+		expect(malformedText).toContain("Invalid arguments");
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+
+		const orgWithTarget = toolError(
+			await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "org-with-target",
+				reason: "Organization actions take no target",
+				change: {
+					action: "projects.create",
+					parameters: [],
+					body: { name: "Wrong Target", key: "wrong-target" },
+				},
+			}),
+		);
+		expect(orgWithTarget).toContain("Invalid arguments");
+		const envWithoutTarget = toolError(
+			await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+				requestKey: "env-without-target",
+				reason: "Environment actions need an explicit target",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a"],
+					body: { externalId: "team-no-target", kind: "team" },
+				},
+			}),
+		);
+		expect(envWithoutTarget).toContain("Invalid arguments");
+		const injectedParameters = toolError(
+			await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "parameter-injection",
+				reason: "Extra path parameters are rejected",
+				change: {
+					action: "entities.write",
+					parameters: ["customer-a", "extra"],
+					body: { externalId: "team-extra", kind: "team" },
+				},
+			}),
+		);
+		expect(injectedParameters).toContain("Invalid arguments");
+		const unknownAction = toolError(
+			await callTool(remote, tokens.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey: "unknown-action",
+				reason: "Unknown actions are rejected",
+				change: {
+					action: "catalog.delete-everything",
+					parameters: [],
+					body: {},
+				},
+			}),
+		);
+		expect(unknownAction).toContain("Invalid arguments");
+		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+		const unknownDetail = await callTool(remote, tokens.access_token, "get_quotum_action", {
+			action: "catalog.delete-everything",
+			...sandboxTarget,
+		});
+		expect(unknownDetail.isError).toBe(true);
+		expect(toolJson<{ error: { code: string } }>(unknownDetail).error.code).toBe("NOT_FOUND");
+		const partialTarget = toolError(
+			await callTool(remote, tokens.access_token, "list_quotum_actions", {
+				projectKey: "example",
+			}),
+		);
+		expect(partialTarget).toContain("Invalid arguments");
+		expect(
+			toolError(
+				await callTool(remote, tokens.access_token, "execute_quotum_change", {
+					id: "not-a-uuid",
+					requestHash: "a".repeat(64),
+				}),
+			),
+		).toContain("Invalid arguments");
+		expect(
+			toolError(
+				await callTool(remote, tokens.access_token, "execute_quotum_change", {
+					id: "11111111-1111-4111-8111-111111111111",
+					requestHash: "not-a-hash",
+				}),
+			),
+		).toContain("Invalid arguments");
+		toolError(
+			await callTool(remote, tokens.access_token, "get_quotum_browser_link", {
+				action: "open_url",
+				...sandboxTarget,
+			}),
+		);
+		const injectedBrowser = toolError(
+			await callTool(remote, tokens.access_token, "get_quotum_browser_link", {
+				action: "webhooks.manage",
+				...sandboxTarget,
+				redirectUrl: `https://evil.example/${secret}`,
+			}),
+		);
+		expect(injectedBrowser).not.toContain(secret);
+
+		// Without a genuine management port, only management-dependent tools and actions disappear.
+		const noManagement = createRemoteMcpApp({
+			auth: f.auth,
+			store: f.store,
+			port: f.billingPort,
+		});
+		const noManagementTools = await toolNames(noManagement, tokens.access_token);
+		expect(noManagementTools).toEqual(
+			expect.arrayContaining([
+				"get_project_stats",
+				"get_customer_detail",
+				"find_api_operations",
+				"compare_catalogs",
+				"validate_catalog",
+				"get_quotum_browser_link",
+				"list_quotum_actions",
+				"get_quotum_action",
+			]),
+		);
+		for (const removed of [
+			"get_organization",
+			"get_environment_readiness",
+			"list_connections",
+			"get_credential_status",
+			"list_team",
+			"get_provisioning_operation",
+			"prepare_catalog_promotion",
+		])
+			expect(noManagementTools).not.toContain(removed);
+		const noManagementList = toolJson<{
+			actions: Array<{ action: string; kind: string; callingTool?: string }>;
+		}>(await callTool(noManagement, tokens.access_token, "list_quotum_actions", sandboxTarget));
+		const noManagementMutations = noManagementList.actions
+			.filter((action) => action.kind === "mutation")
+			.map((action) => action.action);
+		expect(noManagementMutations).toContain("webhooks.endpoints.create");
+		expect(noManagementMutations).toContain("entities.write");
+		for (const removed of [
+			"projects.create",
+			"team.invitations.create",
+			"credentials.rotate",
+			"connections.validate",
+		])
+			expect(noManagementMutations).not.toContain(removed);
+		expect(
+			noManagementList.actions
+				.filter((action) => action.kind === "browser")
+				.every((action) => action.callingTool === "get_quotum_browser_link"),
+		).toBe(true);
+		expect(
+			toolError(
+				await callTool(noManagement, tokens.access_token, "prepare_quotum_change", {
+					requestKey: "no-management-project",
+					reason: "No management adapter",
+					change: {
+						action: "projects.create",
+						parameters: [],
+						body: { name: "No Management", key: "no-management" },
+					},
+				}),
+			),
+		).toContain("Invalid arguments");
+		expect(await f.sql`SELECT id FROM platform_projects WHERE key='no-management'`).toHaveLength(0);
+		const noManagementWebhook = await callTool(
+			noManagement,
+			tokens.access_token,
+			"prepare_quotum_change",
+			{
+				...sandboxTarget,
+				requestKey: "no-management-webhook",
+				reason: "Webhook descriptors are part of the billing port",
+				change: {
+					action: "webhooks.endpoints.create",
+					parameters: [],
+					body: { url: "https://hooks.example.test/no-management", eventTypes: ["invoice.paid"] },
+				},
+			},
+		);
+		expect(noManagementWebhook.isError).not.toBe(true);
+		const noManagementWebhookView = toolJson<{ id: string; status: string }>(noManagementWebhook);
+		expect(noManagementWebhookView.status).toBe("pending");
+		const cancelled = await callTool(noManagement, tokens.access_token, "cancel_quotum_change", {
+			id: noManagementWebhookView.id,
+		});
+		expect(cancelled.isError).not.toBe(true);
+		expect(toolJson<{ status: string }>(cancelled).status).toBe("cancelled");
+		expect(await f.sql`SELECT id FROM webhook_endpoints`).toHaveLength(0);
+	});
+});

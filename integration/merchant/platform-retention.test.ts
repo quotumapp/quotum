@@ -29,25 +29,44 @@ function sweep(options: { batchSize?: number; maxBatchesPerTable?: number } = {}
 }
 
 interface Actor {
+	userId: string;
 	principalId: string;
 	organizationId: string;
 	sessionId: string;
 }
 
-async function actor(): Promise<Actor> {
+async function actor(label = "owner"): Promise<Actor> {
+	const suffix = label === "owner" ? "" : `-${label}`;
 	const [user] = await sql<{ id: string }[]>`
 		INSERT INTO platform_auth_users(name,email,email_verified)
-		VALUES('Retention Owner','retention-owner@example.com',true) RETURNING id`;
+		VALUES(${`Retention Owner${suffix}`},${`retention-owner${suffix}@example.com`},true) RETURNING id`;
 	const [principal] = await sql<{ id: string }[]>`
 		INSERT INTO platform_principals(auth_user_id) VALUES(${user?.id ?? ""}) RETURNING id`;
 	const [organization] = await sql<{ id: string }[]>`
-		INSERT INTO platform_organizations(slug,name) VALUES('acme','Acme') RETURNING id`;
+		INSERT INTO platform_organizations(slug,name) VALUES(${`acme${suffix}`},${`Acme${suffix}`}) RETURNING id`;
 	const [session] = await sql<{ id: string }[]>`
 		INSERT INTO platform_merchant_sessions(principal_id,token_hash,csrf_hash,auth_method,issuer,subject,absolute_expires_at)
-		VALUES(${principal?.id ?? ""},'session-token','session-csrf','password','issuer','subject',${ago(-DAY)})
+		VALUES(${principal?.id ?? ""},${`session-token${suffix}`},${`session-csrf${suffix}`},'password','issuer','subject',${ago(-DAY)})
 		RETURNING id`;
-	if (!principal || !organization || !session) throw new Error("Seed failed");
-	return { principalId: principal.id, organizationId: organization.id, sessionId: session.id };
+	if (!user || !principal || !organization || !session) throw new Error("Seed failed");
+	return {
+		userId: user.id,
+		principalId: principal.id,
+		organizationId: organization.id,
+		sessionId: session.id,
+	};
+}
+
+async function consent(
+	who: Actor,
+	input: { clientId?: string; referenceId: string | null },
+): Promise<string> {
+	const [row] = await sql<{ id: string }[]>`
+		INSERT INTO platform_auth_oauth_consents(client_id,user_id,reference_id,scopes,created_at,updated_at)
+		VALUES(${input.clientId ?? "quotum-claude-code"},${who.userId},${input.referenceId},ARRAY['quotum.read','offline_access'],${ago(40 * DAY)},${ago(40 * DAY)})
+		RETURNING id`;
+	if (!row) throw new Error("Seed failed");
+	return row.id;
 }
 
 async function rateLimit(key: string, resetAt: Date) {
@@ -76,11 +95,16 @@ async function grant(
 async function authorization(
 	who: Actor,
 	label: string,
-	input: { createdAt: Date; expiresAt: Date; revokedAt?: Date | null },
+	input: {
+		createdAt: Date;
+		expiresAt: Date;
+		revokedAt?: Date | null;
+		clientId?: string;
+	},
 ): Promise<string> {
 	const [row] = await sql<{ id: string }[]>`
 		INSERT INTO platform_mcp_authorizations(principal_id,organization_id,client_id,client_name,created_at,expires_at,revoked_at)
-		VALUES(${who.principalId},${who.organizationId},'quotum-claude-code',${label},${input.createdAt},${input.expiresAt},${input.revokedAt ?? null})
+		VALUES(${who.principalId},${who.organizationId},${input.clientId ?? "quotum-claude-code"},${label},${input.createdAt},${input.expiresAt},${input.revokedAt ?? null})
 		RETURNING id`;
 	if (!row) throw new Error("Seed failed");
 	return row.id;
@@ -93,7 +117,7 @@ async function change(
 	input: { status: string; createdAt: Date; expiresAt?: Date },
 ) {
 	await sql`INSERT INTO platform_mcp_changes(authorization_id,principal_id,project_instance_id,request_key,request_hash,action,parameters,body,reason,preview,capability,step_up_action,sensitive,scope,status,created_at,expires_at)
-		VALUES(${authorizationId},${who.principalId},gen_random_uuid(),${label},'hash','catalog.publish','[]'::jsonb,'{}'::jsonb,'Retention test','{}'::jsonb,'catalog.publish','catalog.publish',false,'{}'::jsonb,${input.status},${input.createdAt},${input.expiresAt ?? new Date(input.createdAt.getTime() + 15 * 60_000)})`;
+		VALUES(${authorizationId},${who.principalId},gen_random_uuid(),${label},'hash','catalog.publish','[]'::jsonb,'{}'::jsonb,'Retention test','{}'::jsonb,'catalog.publish','catalog.publish',false,'{"kind":"merchant","organizationSlug":"acme","projectKey":"example","environment":"sandbox"}'::jsonb,${input.status},${input.createdAt},${input.expiresAt ?? new Date(input.createdAt.getTime() + 15 * 60_000)})`;
 }
 
 async function labels(query: Promise<readonly object[]>, column: string) {
@@ -213,6 +237,7 @@ describe("platform retention sweep", () => {
 			platform_step_up_grants: 2,
 			platform_mcp_changes: 8,
 			platform_mcp_authorizations: 3,
+			platform_auth_oauth_consents: 0,
 		});
 		expect(await labels(sql`SELECT key_hash FROM platform_rate_limits`, "key_hash")).toEqual([
 			"rate-expired-boundary",
@@ -257,6 +282,7 @@ describe("platform retention sweep", () => {
 			createdAt: ago(70 * DAY),
 			expiresAt: ago(40 * DAY),
 		});
+		const consentId = await consent(who, { referenceId: grantId });
 		await change(who, grantId, "change-completed-old", {
 			status: "completed",
 			createdAt: ago(40 * DAY),
@@ -267,8 +293,135 @@ describe("platform retention sweep", () => {
 		expect(first.failures).toEqual([]);
 		expect(first.deleted.platform_mcp_changes).toBe(1);
 		expect(first.deleted.platform_mcp_authorizations).toBe(1);
+		expect(first.deleted.platform_auth_oauth_consents).toBe(1);
 		expect(await sql`SELECT id FROM platform_mcp_authorizations`).toHaveLength(0);
+		expect(
+			await sql`SELECT id FROM platform_auth_oauth_consents WHERE id=${consentId}`,
+		).toHaveLength(0);
 		expect(await sweep().runOnce()).toMatchObject({ failures: [], capped: [] });
+	});
+
+	it("removes only a pruned grant's own grant-specific consents", async () => {
+		const who = await actor();
+		const other = await actor("other");
+		const keptConsents: string[] = [];
+
+		const expired = await authorization(who, "consent-expired-old", {
+			createdAt: ago(70 * DAY),
+			expiresAt: ago(40 * DAY),
+		});
+		const revoked = await authorization(who, "consent-revoked-old", {
+			createdAt: ago(70 * DAY),
+			expiresAt: ago(-DAY),
+			revokedAt: ago(40 * DAY),
+			clientId: "quotum-cursor",
+		});
+		const legacyGrant = await authorization(who, "consent-legacy-old", {
+			createdAt: ago(70 * DAY),
+			expiresAt: ago(40 * DAY),
+		});
+		await consent(who, { referenceId: expired });
+		await consent(who, { clientId: "quotum-cursor", referenceId: revoked });
+		await consent(who, { referenceId: legacyGrant });
+
+		keptConsents.push(
+			await consent(who, { referenceId: who.organizationId }),
+			await consent(who, { referenceId: null }),
+			await consent(other, { referenceId: expired }),
+			await consent(who, { clientId: "quotum-cursor", referenceId: expired }),
+			await consent(who, { referenceId: "11111111-1111-4111-8111-111111111111" }),
+		);
+
+		const active = await authorization(who, "consent-active", {
+			createdAt: ago(5 * DAY),
+			expiresAt: ago(-25 * DAY),
+		});
+		keptConsents.push(await consent(who, { referenceId: active }));
+
+		const recentExpired = await authorization(who, "consent-recent-expired", {
+			createdAt: ago(60 * DAY),
+			expiresAt: ago(29 * DAY),
+		});
+		keptConsents.push(await consent(who, { referenceId: recentExpired }));
+
+		const recentRevoked = await authorization(who, "consent-recent-revoked", {
+			createdAt: ago(60 * DAY),
+			expiresAt: ago(-DAY),
+			revokedAt: ago(29 * DAY),
+		});
+		keptConsents.push(await consent(who, { referenceId: recentRevoked }));
+
+		const proposalKept = await authorization(who, "consent-proposal-kept", {
+			createdAt: ago(70 * DAY),
+			expiresAt: ago(40 * DAY),
+		});
+		keptConsents.push(await consent(who, { referenceId: proposalKept }));
+		await change(who, proposalKept, "change-failed-recent", {
+			status: "failed",
+			createdAt: ago(5 * DAY),
+		});
+
+		const result = await sweep().runOnce();
+
+		expect(result.failures).toEqual([]);
+		expect(result.capped).toEqual([]);
+		expect(result.deleted.platform_mcp_authorizations).toBe(3);
+		expect(result.deleted.platform_auth_oauth_consents).toBe(3);
+		const expectedGrants = [
+			"consent-active",
+			"consent-proposal-kept",
+			"consent-recent-expired",
+			"consent-recent-revoked",
+		];
+		expect(
+			await labels(sql`SELECT client_name FROM platform_mcp_authorizations`, "client_name"),
+		).toEqual(expectedGrants);
+		expect(await labels(sql`SELECT id FROM platform_auth_oauth_consents`, "id")).toEqual(
+			[...keptConsents].sort(),
+		);
+
+		const again = await sweep().runOnce();
+		expect(again.failures).toEqual([]);
+		expect(again.deleted.platform_mcp_authorizations).toBe(0);
+		expect(again.deleted.platform_auth_oauth_consents).toBe(0);
+		expect(
+			await labels(sql`SELECT client_name FROM platform_mcp_authorizations`, "client_name"),
+		).toEqual(expectedGrants);
+		expect(await labels(sql`SELECT id FROM platform_auth_oauth_consents`, "id")).toEqual(
+			[...keptConsents].sort(),
+		);
+	});
+
+	it("bounds grant and consent pairs per batch and drains the rest on the next sweep", async () => {
+		const who = await actor();
+		for (let index = 0; index < 3; index += 1) {
+			const grantId = await authorization(who, `consent-batch-${index}`, {
+				createdAt: ago(70 * DAY),
+				expiresAt: ago(40 * DAY),
+			});
+			await consent(who, { referenceId: grantId });
+		}
+
+		const first = await sweep({ batchSize: 2, maxBatchesPerTable: 1 }).runOnce();
+
+		expect(first.failures).toEqual([]);
+		expect(first.capped).toContain("platform_mcp_authorizations");
+		expect(first.deleted.platform_mcp_authorizations).toBe(2);
+		expect(first.deleted.platform_auth_oauth_consents).toBe(2);
+		const [remainingGrant] = await sql<{ id: string }[]>`
+			SELECT id FROM platform_mcp_authorizations`;
+		const [remainingConsent] = await sql<{ reference_id: string }[]>`
+			SELECT reference_id FROM platform_auth_oauth_consents`;
+		expect(remainingConsent?.reference_id).toBe(remainingGrant?.id ?? "");
+
+		const second = await sweep({ batchSize: 2, maxBatchesPerTable: 1 }).runOnce();
+
+		expect(second.failures).toEqual([]);
+		expect(second.capped).toEqual([]);
+		expect(second.deleted.platform_mcp_authorizations).toBe(1);
+		expect(second.deleted.platform_auth_oauth_consents).toBe(1);
+		expect(await sql`SELECT id FROM platform_mcp_authorizations`).toHaveLength(0);
+		expect(await sql`SELECT id FROM platform_auth_oauth_consents`).toHaveLength(0);
 	});
 
 	it("leaves audit events, memberships, sessions and every unlisted table alone", async () => {
@@ -351,6 +504,7 @@ describe("platform retention sweep", () => {
 			createdAt: ago(70 * DAY),
 			expiresAt: ago(40 * DAY),
 		});
+		const consentId = await consent(who, { referenceId: grantId });
 		await rateLimit("rate-old", ago(2 * DAY));
 		await rateLimit("rate-locked", ago(2 * DAY));
 
@@ -362,11 +516,54 @@ describe("platform retention sweep", () => {
 			expect(result.failures).toEqual([]);
 			expect(result.deleted.platform_rate_limits).toBe(1);
 			expect(result.deleted.platform_mcp_authorizations).toBe(0);
+			expect(result.deleted.platform_auth_oauth_consents).toBe(0);
 		});
 
 		const after = await sweep().runOnce();
 		expect(after.deleted.platform_rate_limits).toBe(1);
 		expect(after.deleted.platform_mcp_authorizations).toBe(1);
+		expect(after.deleted.platform_auth_oauth_consents).toBe(1);
+		expect(
+			await sql`SELECT id FROM platform_auth_oauth_consents WHERE id=${consentId}`,
+		).toHaveLength(0);
+	});
+
+	it("keeps a grant and consent together while a request locks the consent", async () => {
+		const who = await actor();
+		const grantId = await authorization(who, "consent-locked-old", {
+			createdAt: ago(70 * DAY),
+			expiresAt: ago(40 * DAY),
+		});
+		const consentId = await consent(who, { referenceId: grantId });
+
+		await sql.begin(async (request) => {
+			await request`SELECT id FROM platform_auth_oauth_consents WHERE id=${consentId} FOR UPDATE`;
+			const result = await sweep().runOnce();
+			expect(result.failures).toEqual([]);
+			expect(result.capped).toEqual([]);
+			expect(result.deleted.platform_mcp_authorizations).toBe(0);
+			expect(result.deleted.platform_auth_oauth_consents).toBe(0);
+			expect(
+				await request`SELECT id FROM platform_mcp_authorizations WHERE id=${grantId}`,
+			).toHaveLength(1);
+			expect(
+				await request`SELECT id FROM platform_auth_oauth_consents WHERE id=${consentId}`,
+			).toHaveLength(1);
+		});
+
+		const after = await sweep().runOnce();
+		expect(after.failures).toEqual([]);
+		expect(after.deleted.platform_mcp_authorizations).toBe(1);
+		expect(after.deleted.platform_auth_oauth_consents).toBe(1);
+		expect(await sql`SELECT id FROM platform_mcp_authorizations WHERE id=${grantId}`).toHaveLength(
+			0,
+		);
+		expect(
+			await sql`SELECT id FROM platform_auth_oauth_consents WHERE id=${consentId}`,
+		).toHaveLength(0);
+		const again = await sweep().runOnce();
+		expect(again.deleted.platform_mcp_authorizations).toBe(0);
+		expect(again.deleted.platform_auth_oauth_consents).toBe(0);
 	});
 
 	it("is a no-op on empty tables and on a second run", async () => {
@@ -414,19 +611,26 @@ describe("platform retention plans", () => {
 			SELECT ${who.principalId}, ${who.organizationId}, 'quotum-claude-code', 'grant-' || n,
 				${recent}::timestamptz, ${live}::timestamptz, CASE WHEN n % 2 = 0 THEN ${recent}::timestamptz END
 			FROM generate_series(1, 300) n`;
+		await sql`INSERT INTO platform_auth_oauth_consents(client_id,user_id,reference_id,scopes,created_at,updated_at)
+			SELECT 'quotum-claude-code', ${who.userId}, a.id::text, ARRAY['quotum.read','offline_access'],
+				${recent}::timestamptz, ${recent}::timestamptz
+			FROM platform_mcp_authorizations a`;
+		await sql`INSERT INTO platform_auth_oauth_consents(client_id,user_id,reference_id,scopes,created_at,updated_at)
+			VALUES('quotum-claude-code',${who.userId},${who.organizationId},ARRAY['quotum.read'],${recent},${recent})`;
 		await sql`INSERT INTO platform_mcp_changes(authorization_id,principal_id,project_instance_id,request_key,request_hash,action,parameters,body,reason,preview,capability,step_up_action,sensitive,scope,status,created_at,expires_at)
 			SELECT a.id, a.principal_id, gen_random_uuid(), 'change-' || a.client_name, 'hash', 'catalog.publish', '[]'::jsonb, '{}'::jsonb,
-				'Retention test', '{}'::jsonb, 'catalog.publish', 'catalog.publish', false, '{}'::jsonb, 'completed',
+				'Retention test', '{}'::jsonb, 'catalog.publish', 'catalog.publish', false, '{"kind":"merchant","organizationSlug":"acme","projectKey":"example","environment":"sandbox"}'::jsonb, 'completed',
 				${recent}::timestamptz, ${live}::timestamptz
 			FROM platform_mcp_authorizations a`;
 		await sql`ANALYZE platform_rate_limits, platform_auth_links, platform_idempotency,
-			platform_step_up_grants, platform_mcp_authorizations, platform_mcp_changes`;
+			platform_step_up_grants, platform_mcp_authorizations, platform_auth_oauth_consents,
+			platform_mcp_changes`;
 	}
 
 	it("reads every table through the indexes on its window columns", async () => {
 		await seedLiveRows();
 		const statements = await sweepStatements();
-		expect(statements).toHaveLength(PLATFORM_RETENTION_TABLES.length - 1);
+		expect(statements).toHaveLength(PLATFORM_RETENTION_TABLES.length - 2);
 
 		// With sequential scans off, a plan names an index only when the statement can use one.
 		const plans = await sql.begin(async (transaction) => {
@@ -464,6 +668,7 @@ describe("platform retention plans", () => {
 				"platform_mcp_authorizations_expiry_idx",
 				"platform_mcp_authorizations_revoked_idx",
 			],
+			platform_auth_oauth_consents: ["platform_auth_oauth_consents_user_id_idx"],
 		};
 		for (const table of PLATFORM_RETENTION_TABLES) {
 			const index = statements.findIndex((statement) =>

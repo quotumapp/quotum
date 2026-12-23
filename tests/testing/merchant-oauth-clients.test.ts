@@ -33,7 +33,9 @@ describe("the test runtime's MCP clients", () => {
 				scopes: [...merchantOAuthClientScopes],
 			})),
 		);
-		// Without it a reset would leave clients that can only ever connect read-only.
+		// Without them a reset would leave clients that can only ever connect read-only.
 		expect(merchantOAuthClientScopes).toContain("quotum.billing.write");
+		expect(merchantOAuthClientScopes).toContain("quotum.management");
+		expect(merchantOAuthClientScopes).toContain("quotum.sandbox.execute");
 	});
 });

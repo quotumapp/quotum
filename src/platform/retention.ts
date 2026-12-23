@@ -23,7 +23,10 @@ export const PLATFORM_RETENTION = {
 	stepUpGrantsMs: 7 * DAY_MS,
 	/** `platform_mcp_changes`: after `created_at`, terminal and abandoned proposals only. */
 	mcpChangesMs: 30 * DAY_MS,
-	/** `platform_mcp_authorizations`: after `revoked_at` or `expires_at`, once no change refers to it. */
+	/**
+	 * `platform_mcp_authorizations`: after `revoked_at` or `expires_at`; its matching
+	 * grant-specific `platform_auth_oauth_consents` rows are removed with it.
+	 */
 	mcpAuthorizationsMs: 30 * DAY_MS,
 	/** Rows removed by one statement; each statement is its own short transaction. */
 	batchSize: 1_000,
@@ -41,6 +44,7 @@ export const PLATFORM_RETENTION_TABLES = [
 	"platform_mcp_proposal_admissions",
 	"platform_mcp_proposal_days",
 	"platform_mcp_authorizations",
+	"platform_auth_oauth_consents",
 	"platform_connection_versions",
 	"platform_connection_secrets",
 	"platform_connection_operations",
@@ -69,6 +73,7 @@ export interface PlatformRetentionOptions {
 interface DeletedCount {
 	deleted: number;
 	secrets_deleted?: number;
+	consents_deleted?: number;
 }
 
 type DeleteBatch = (before: Date, limit: number) => Promise<readonly DeletedCount[]>;
@@ -76,8 +81,11 @@ type DeleteBatch = (before: Date, limit: number) => Promise<readonly DeletedCoun
 /**
  * Deletes expired operational rows from the platform tables that nothing else prunes. Each batch
  * locks candidates with `FOR UPDATE SKIP LOCKED`, so replicas split the work. Draft secrets are
- * removed with their parent version in one statement, respecting the restrictive foreign key. Proposals are
- * removed before the grants they belong to, because a grant that a proposal still names is kept.
+ * removed with their parent version in one statement, respecting the restrictive foreign key.
+ * Grant-specific provider consents are removed with their grant in one statement only when their
+ * own row locks are free; a grant whose matching consent is locked stays for a later sweep.
+ * Proposals are removed before the grants they belong to, because a grant that a proposal still
+ * names is kept.
  */
 export class PlatformRetentionSweep {
 	private readonly now?: () => Date;
@@ -131,6 +139,8 @@ export class PlatformRetentionSweep {
 				result.deleted[step.table] = outcome.deleted;
 				if (step.table === "platform_connection_versions")
 					result.deleted.platform_connection_secrets = outcome.secretsDeleted;
+				if (step.table === "platform_mcp_authorizations")
+					result.deleted.platform_auth_oauth_consents = outcome.consentsDeleted;
 				if (outcome.capped) result.capped.push(step.table);
 			} catch (error) {
 				result.failures.push({ table: step.table, error });
@@ -142,17 +152,25 @@ export class PlatformRetentionSweep {
 	private async drain(
 		deleteBatch: DeleteBatch,
 		before: Date,
-	): Promise<{ deleted: number; secretsDeleted: number; capped: boolean }> {
+	): Promise<{
+		deleted: number;
+		secretsDeleted: number;
+		consentsDeleted: number;
+		capped: boolean;
+	}> {
 		let deleted = 0;
 		let secretsDeleted = 0;
+		let consentsDeleted = 0;
 		for (let batch = 0; batch < this.maxBatches; batch += 1) {
 			const [row] = await deleteBatch(before, this.batchSize);
 			const count = Number(row?.deleted ?? 0);
 			deleted += count;
 			secretsDeleted += Number(row?.secrets_deleted ?? 0);
-			if (count < this.batchSize) return { deleted, secretsDeleted, capped: false };
+			consentsDeleted += Number(row?.consents_deleted ?? 0);
+			if (count < this.batchSize)
+				return { deleted, secretsDeleted, consentsDeleted, capped: false };
 		}
-		return { deleted, secretsDeleted, capped: true };
+		return { deleted, secretsDeleted, consentsDeleted, capped: true };
 	}
 
 	private steps(): Array<{
@@ -300,24 +318,50 @@ export class PlatformRetentionSweep {
 				table: "platform_mcp_authorizations",
 				windowMs: PLATFORM_RETENTION.mcpAuthorizationsMs,
 				// A proposal references its grant without a cascade, so a grant that still has one stays.
+				// Only consents naming this grant id with its client and principal are removed with it;
+				// legacy organization-reference consents stay. A locked matching consent keeps both.
 				deleteBatch: (before, limit) =>
 					this.executor.query<DeletedCount>({
 						text: `
-							WITH removed AS (
-								DELETE FROM platform_mcp_authorizations
-								WHERE ctid = ANY(ARRAY(
-									SELECT a.ctid FROM platform_mcp_authorizations a
-									WHERE (a.expires_at < $1 OR a.revoked_at < $1)
-										AND NOT EXISTS (
-											SELECT 1 FROM platform_mcp_changes c WHERE c.authorization_id = a.id
-										)
-									LIMIT $2
-									FOR UPDATE OF a SKIP LOCKED
-								))
-								RETURNING 1
-							)
-							SELECT count(*)::int AS deleted FROM removed
-						`,
+ -- retention: platform_mcp_authorizations
+ WITH candidates AS (
+ SELECT a.id, a.client_id, p.auth_user_id FROM platform_mcp_authorizations a
+ JOIN platform_principals p ON p.id = a.principal_id
+ WHERE (a.expires_at < $1 OR a.revoked_at < $1)
+ AND NOT EXISTS (SELECT 1 FROM platform_mcp_changes c WHERE c.authorization_id = a.id)
+ LIMIT $2 FOR UPDATE OF a SKIP LOCKED
+ ), matching_consents AS (
+ SELECT s.id AS consent_id, s.client_id, s.user_id, s.reference_id,
+ c.id AS authorization_id FROM candidates c
+ JOIN platform_auth_oauth_consents s ON s.client_id = c.client_id
+ AND s.reference_id = c.id::text AND s.user_id = c.auth_user_id
+ ), locked_consents AS (
+ SELECT s.id, m.authorization_id FROM matching_consents m
+ JOIN platform_auth_oauth_consents s ON s.id = m.consent_id
+ AND s.client_id = m.client_id AND s.user_id = m.user_id
+ AND s.reference_id = m.reference_id
+ FOR UPDATE OF s SKIP LOCKED
+ ), ready AS (
+ SELECT c.id FROM candidates c
+ WHERE NOT EXISTS (
+ SELECT 1 FROM matching_consents m
+ WHERE m.authorization_id = c.id
+ AND NOT EXISTS (
+ SELECT 1 FROM locked_consents l WHERE l.id = m.consent_id
+ AND l.authorization_id = c.id
+ )
+ )
+ ), removed AS (
+ DELETE FROM platform_mcp_authorizations a USING ready r
+ WHERE a.id = r.id RETURNING 1
+ ), removed_consents AS (
+ DELETE FROM platform_auth_oauth_consents s USING locked_consents l
+ WHERE s.id = l.id AND EXISTS (SELECT 1 FROM ready r WHERE r.id = l.authorization_id)
+ RETURNING 1
+ )
+ SELECT count(*)::int AS deleted,
+ (SELECT count(*)::int FROM removed_consents) AS consents_deleted FROM removed
+ `,
 						values: [before, limit],
 					}),
 			},

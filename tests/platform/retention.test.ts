@@ -85,13 +85,16 @@ describe("platform retention windows", () => {
 });
 
 describe("platform retention statements", () => {
-	it("touch only the six listed tables, each bounded and non-blocking", async () => {
+	it("touch only the listed tables, each bounded and non-blocking", async () => {
 		const executor = new RecordingExecutor();
 
 		await sweep(executor).runOnce();
 
 		expect(executor.calls.map(tableOf)).toEqual(
-			PLATFORM_RETENTION_TABLES.filter((table) => table !== "platform_connection_secrets"),
+			PLATFORM_RETENTION_TABLES.filter(
+				(table) =>
+					table !== "platform_connection_secrets" && table !== "platform_auth_oauth_consents",
+			),
 		);
 		for (const call of executor.calls) {
 			const references = [...call.text.matchAll(/\b(?:FROM|JOIN)\s+([a-z_]+)/g)].map(
@@ -101,8 +104,13 @@ describe("platform retention statements", () => {
 				expect([
 					...PLATFORM_RETENTION_TABLES,
 					"platform_connections",
+					"platform_principals",
 					"candidates",
+					"matching_consents",
+					"locked_consents",
+					"ready",
 					"removed_secrets",
+					"removed_consents",
 					"removed",
 				]).toContain(reference ?? "");
 			expect(call.text).toContain("LIMIT $2");
@@ -110,6 +118,50 @@ describe("platform retention statements", () => {
 			expect(call.text).toContain("SKIP LOCKED");
 			expect(call.text).not.toMatch(/\b(?:UPDATE\s+platform_|TRUNCATE|DROP)\b/i);
 		}
+	});
+
+	it("locks matching grant-specific consents before removing them with their grant", async () => {
+		const executor = new RecordingExecutor();
+
+		await sweep(executor).runOnce();
+
+		const authorizations = executor.calls.find(
+			(call) => tableOf(call) === "platform_mcp_authorizations",
+		);
+		const sql = (authorizations?.text ?? "").replace(/\s+/g, " ");
+		expect(sql).toContain(
+			"matching_consents AS ( SELECT s.id AS consent_id, s.client_id, s.user_id, s.reference_id, c.id AS authorization_id FROM candidates c JOIN platform_auth_oauth_consents s ON s.client_id = c.client_id AND s.reference_id = c.id::text AND s.user_id = c.auth_user_id )",
+		);
+		expect(sql).toContain(
+			"locked_consents AS ( SELECT s.id, m.authorization_id FROM matching_consents m JOIN platform_auth_oauth_consents s ON s.id = m.consent_id",
+		);
+		expect(sql).toContain("FOR UPDATE OF s SKIP LOCKED");
+		expect(sql).toContain(
+			"DELETE FROM platform_auth_oauth_consents s USING locked_consents l WHERE s.id = l.id AND EXISTS (SELECT 1 FROM ready r WHERE r.id = l.authorization_id)",
+		);
+		expect(sql).toContain("consents_deleted");
+	});
+
+	it("reports consent rows deleted with MCP authorizations", async () => {
+		let authorizationBatches = 0;
+		const executor: PlatformQueryExecutor = {
+			async query<Row>(query: PlatformQuery) {
+				if (tableOf(query) !== "platform_mcp_authorizations")
+					return [{ deleted: 0 }] as unknown as readonly Row[];
+				authorizationBatches += 1;
+				return [
+					authorizationBatches === 1
+						? { deleted: 2, consents_deleted: 3 }
+						: { deleted: 1, consents_deleted: 1 },
+				] as unknown as readonly Row[];
+			},
+		};
+
+		const result = await sweep(executor, { batchSize: 2 }).runOnce();
+
+		expect(result.failures).toEqual([]);
+		expect(result.deleted.platform_mcp_authorizations).toBe(3);
+		expect(result.deleted.platform_auth_oauth_consents).toBe(4);
 	});
 
 	it("sweep proposals before the grants they belong to", async () => {
@@ -188,7 +240,10 @@ describe("platform retention batching", () => {
 		expect(result.deleted.platform_rate_limits).toBe(0);
 		expect(result.deleted.platform_mcp_changes).toBe(2);
 		expect(executor.calls.map(tableOf)).toEqual(
-			PLATFORM_RETENTION_TABLES.filter((table) => table !== "platform_connection_secrets"),
+			PLATFORM_RETENTION_TABLES.filter(
+				(table) =>
+					table !== "platform_connection_secrets" && table !== "platform_auth_oauth_consents",
+			),
 		);
 	});
 

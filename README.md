@@ -37,7 +37,8 @@ your own [merchant proxy](docs/deployment.md#merchant-proxy-service-principal). 
   workers; [upgrade transitions](docs/upgrade-transitions.md) for populated databases.
 - [Releasing](docs/releasing.md): release verification, support policy and container publishing;
   [load testing](docs/load-testing.md) for the load lane.
-- [MCP server](docs/mcp.md): read-only browser authorization or stdio access for coding agents.
+- [MCP server](docs/mcp.md): permission-scoped remote merchant MCP with explicit browser consent
+  and change review, plus the read-only stdio server for coding agents.
 - [Architecture](docs/architecture.md): module boundaries and source map.
 - [Releases](https://github.com/quotumapp/quotum/releases), [SECURITY.md](SECURITY.md),
   [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -100,8 +101,9 @@ a database from them rather than migrating it.
 - `src/billing/`, `src/catalog/`, `src/db/`: billing domain, catalog and persistence.
 - `src/platform/`: organization, identity, onboarding, connections and audit.
 - `src/providers/`, `src/workers/`, `src/projections/`: external providers and durable delivery.
-- `src/mcp/`: read-only MCP tools and stdio server; the remote transport is
-  `src/composition/remote-mcp.ts`, with browser authorization in `src/platform/mcp/`.
+- `src/mcp/`: shared read-only MCP tools and stdio server, remote merchant read descriptors, and
+  workflow and guidance tool definitions. The remote transport is `src/composition/remote-mcp.ts`,
+  with browser authorization, permission scoping and change records in `src/platform/mcp/`.
 - `migrations/`: ordered schema authority; `tests/`: mirrored unit/integration/E2E coverage.
 
 Current requirements live in the guides under [docs/](docs/). Update them in place with behavior

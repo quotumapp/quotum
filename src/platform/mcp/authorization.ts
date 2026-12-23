@@ -3,9 +3,26 @@ import type { MerchantRole, MerchantScope } from "../contracts";
 import type { MerchantSql } from "../database";
 import { canProposeBillingChanges, digest, MerchantError, requireCapability } from "../security";
 import type { MerchantStore } from "../store";
+import { EMPTY_MCP_CONSENT_SELECTION } from "./consent-context";
+import {
+	availableMcpPermissions,
+	availableMcpScopes,
+	effectiveGrantScopes,
+	effectivePermissionsForGrant,
+	effectiveSandboxExecutionForGrant,
+	grantPermissions,
+	grantScopes,
+	isLegacyWriteGrant,
+	MCP_READ_SCOPE,
+	type McpConsentDecision,
+	type McpConsentSelection,
+	resolveMcpConsentSelection,
+	scopeList,
+	validateMcpRequestedScopes,
+} from "./permissions";
 
-export const MCP_WRITE_SCOPE = "quotum.billing.write";
-export const MCP_SCOPES = ["quotum.read", "offline_access"];
+export { MCP_WRITE_SCOPE } from "./permissions";
+
 export const MCP_ORGANIZATION_CLAIM = "https://quotum.dev/organization";
 export const MCP_GRANT_CLAIM = "https://quotum.dev/mcp_authorization";
 export const MCP_GRANT_MS = 30 * 24 * 60 * 60_000;
@@ -37,52 +54,14 @@ export interface McpGrant {
 	client_id: string;
 	client_name: string;
 	scopes: string[];
+	permissions: unknown;
+	sandbox_execution: boolean;
 	proof_session_id: string | null;
 	code_hash: string | null;
 	created_at: Date;
 	expires_at: Date;
 	approved_at: Date | null;
 	revoked_at: Date | null;
-}
-
-/**
- * A grant's scopes as a list. Grants written before the JSON was bound as text hold them as a JSON
- * string, because the driver encoded the bound text again; they stay valid for up to 30 days.
- */
-export function grantScopes(stored: unknown): string[] {
-	let scopes = stored;
-	if (typeof stored === "string") {
-		try {
-			scopes = JSON.parse(stored);
-		} catch {
-			return [];
-		}
-	}
-	return Array.isArray(scopes)
-		? scopes.filter((scope): scope is string => typeof scope === "string")
-		: [];
-}
-
-/**
- * What a consent may grant: everything the client requested, or that minus the proposal scope.
- * The rest stays because every tool needs `quotum.read` and refreshing needs `offline_access`.
- * `granted` is the scope list the consent ended with; null accepts the request as made.
- */
-export function consentedScopes(
-	requested: readonly string[],
-	granted: readonly string[] | null,
-): string[] {
-	if (granted === null) return [...requested];
-	const kept = new Set(granted);
-	if (
-		granted.some((scope) => !requested.includes(scope)) ||
-		requested.some((scope) => scope !== MCP_WRITE_SCOPE && !kept.has(scope))
-	)
-		throw new MerchantError(
-			"INVALID_REQUEST",
-			"Only change proposals can be left out of a consent.",
-		);
-	return requested.filter((scope) => kept.has(scope));
 }
 
 /** Remote tools target active environments only; setup completeness does not affect access. */
@@ -105,11 +84,6 @@ export function environmentStatus(): McpEnvironmentStatus {
 	return "active";
 }
 
-/** A space-separated OAuth `scope` value as a list, or null when it is absent. */
-export function scopeList(value: unknown): string[] | null {
-	return typeof value === "string" ? value.split(" ").filter(Boolean) : null;
-}
-
 /**
  * Continuation signatures/timestamps change between steps; authorization parameters do not. The
  * scope is left out: a consent may narrow it, and the grant row holds what was requested.
@@ -128,6 +102,24 @@ export function authorizationFingerprint(query: string | URLSearchParams): strin
 			].map((key) => [key, params.getAll(key).sort()]),
 		),
 	);
+}
+
+/**
+ * Which provider reference binds this grant. New consents bind the provider record to the
+ * immutable grant id; a stored legacy grant (no explicit permission selection) may keep its
+ * existing organization reference as read-only.
+ */
+export function grantMatchesProviderReference(
+	grant: Pick<McpGrant, "id" | "organization_id" | "permissions">,
+	referenceId: string | undefined,
+): boolean {
+	if (typeof referenceId !== "string" || referenceId.length === 0) return false;
+	if (referenceId === grant.id) return true;
+	return grantPermissions(grant.permissions) === null && referenceId === grant.organization_id;
+}
+
+function sameStringList(left: readonly string[], right: readonly string[]): boolean {
+	return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 export class McpAuthorizations {
@@ -175,11 +167,18 @@ export class McpAuthorizations {
 		if (!client)
 			throw new MerchantError("INVALID_REQUEST", "Restart authorization in your AI client.");
 		const memberships = await this.store.memberships(principal.id);
+		const scopes = this.requestedScopes(query);
 		const organizations = memberships
 			.filter((membership) => membership.capabilities.includes("billing.read"))
 			.map((membership) => ({
 				scope: { organizationSlug: membership.organizationSlug },
 				organizationName: membership.organizationName,
+				role: membership.role,
+				availablePermissions: availableMcpPermissions({
+					role: membership.role,
+					requestedScopes: scopes,
+					config: this.store.config,
+				}),
 				canPropose: canProposeBillingChanges(membership.role),
 			}));
 		const selected = await this.selection(sessionId);
@@ -189,7 +188,7 @@ export class McpAuthorizations {
 		return {
 			principal,
 			client,
-			scopes: this.requestedScopes(query),
+			scopes,
 			organizations,
 			selection:
 				organizations.find((item) => item.scope.organizationSlug === organization?.organizationSlug)
@@ -207,11 +206,10 @@ export class McpAuthorizations {
 	requestedScopes(query: string): string[] {
 		const scopes = [
 			...new Set(
-				(new URLSearchParams(query).get("scope") ?? "quotum.read").split(" ").filter(Boolean),
+				(new URLSearchParams(query).get("scope") ?? MCP_READ_SCOPE).split(" ").filter(Boolean),
 			),
 		];
-		if (scopes.includes(MCP_WRITE_SCOPE) && !this.store.config.mcp?.writesEnabled)
-			throw new MerchantError("FORBIDDEN", "MCP writes are disabled.", 403);
+		validateMcpRequestedScopes(scopes, this.store.config);
 		return scopes;
 	}
 
@@ -246,9 +244,14 @@ export class McpAuthorizations {
 	}
 
 	/** Resolve a call's explicit target only inside its browser-authorized organization. */
-	async target(authorizationId: string, target: McpTarget) {
-		const grant = await this.byId(authorizationId);
-		const projects = await this.store.sql.instances.forPrincipal(grant.principal_id);
+	async target(
+		authorizationId: string,
+		target: McpTarget,
+		verified?: Awaited<ReturnType<McpAuthorizations["validate"]>>,
+		executor: MerchantSql = this.store.sql,
+	) {
+		const grant = verified ?? (await this.byId(authorizationId, executor));
+		const projects = await executor.instances.forPrincipal(grant.principal_id);
 		const project = projects.find(
 			(item) => item.organizationSlug === grant.organizationSlug && item.key === target.projectKey,
 		);
@@ -294,7 +297,11 @@ export class McpAuthorizations {
 		};
 	}
 
-	async validate(grant: McpGrant | undefined, approved = true) {
+	async validate(
+		grant: McpGrant | undefined,
+		approved = true,
+		executor: MerchantSql = this.store.sql,
+	) {
 		if (
 			!grant ||
 			grant.revoked_at ||
@@ -306,35 +313,40 @@ export class McpAuthorizations {
 				"Reconnect Quotum to authorize access.",
 				401,
 			);
-		const [principal] = await this.store.sql<
+		const [principal] = await executor<
 			{ auth_user_id: string }[]
 		>`SELECT p.auth_user_id FROM platform_principals p JOIN platform_auth_oauth_clients c ON c.client_id=${grant.client_id} WHERE p.id=${grant.principal_id} AND p.status='active' AND c.disabled IS NOT TRUE`;
 		if (!principal) throw new MerchantError("FORBIDDEN", "This account cannot access Quotum.", 403);
-		const [organization] = await this.store.sql<
+		const [organization] = await executor<
 			{ slug: string }[]
 		>`SELECT slug FROM platform_organizations WHERE id=${grant.organization_id} AND status='active'`;
 		if (!organization)
 			throw new MerchantError("FORBIDDEN", "The organization is unavailable.", 403);
-		const member = await this.store.membership(
-			this.store.sql,
-			grant.principal_id,
-			organization.slug,
-		);
+		const member = await this.store.membership(executor, grant.principal_id, organization.slug);
 		requireCapability(member.role, "billing.read");
+		const scopes = effectiveGrantScopes(grant, this.store.config);
+		if (!scopes.includes(MCP_READ_SCOPE))
+			throw new MerchantError(
+				"MCP_AUTHORIZATION_REVOKED",
+				"Reconnect Quotum to authorize access.",
+				401,
+			);
+		const permissions = grantPermissions(grant.permissions);
 		return {
 			...grant,
-			scopes: grantScopes(grant.scopes),
+			scopes,
+			permissions,
+			legacyWrite: isLegacyWriteGrant(grant),
 			userId: principal.auth_user_id,
 			organizationSlug: organization.slug,
 			member,
 		};
 	}
 
-	async byId(id: string) {
-		const [grant] = await this.store.sql<
-			McpGrant[]
-		>`SELECT * FROM platform_mcp_authorizations WHERE id=${id}`;
-		return this.validate(grant);
+	async byId(id: string, executor: MerchantSql = this.store.sql) {
+		const [grant] = await executor<McpGrant[]>`
+			SELECT * FROM platform_mcp_authorizations WHERE id=${id}`;
+		return this.validate(grant, true, executor);
 	}
 
 	async revokeCode(code: string, clientId: string) {
@@ -344,42 +356,84 @@ export class McpAuthorizations {
 		if (grant) await this.revoke(grant.id, grant.principal_id, "code_replay");
 	}
 
-	/**
-	 * The scopes a consent may grant this sign-in's selected organization, or an error. The grant row
-	 * holds what the client requested; only a role that can propose may keep the proposal scope.
-	 */
-	async consentScopes(
-		sessionId: string,
-		granted: string[] | null,
-		tx: MerchantSql = this.store.sql,
-	): Promise<string[]> {
+	private async consentRow(sessionId: string, tx: MerchantSql = this.store.sql) {
 		const [row] = await tx<
-			{ scopes: unknown; role: MerchantRole | null }[]
-		>`SELECT g.scopes,m.role FROM platform_mcp_authorizations g LEFT JOIN platform_memberships m ON m.principal_id=g.principal_id AND m.organization_id=g.organization_id AND m.status='active' WHERE g.proof_session_id=${sessionId} FOR UPDATE OF g`;
+			{
+				scopes: unknown;
+				permissions: unknown;
+				sandbox_execution: boolean;
+				code_hash: string | null;
+				role: MerchantRole | null;
+			}[]
+		>`SELECT g.scopes,g.permissions,g.sandbox_execution,g.code_hash,m.role FROM platform_mcp_authorizations g LEFT JOIN platform_memberships m ON m.principal_id=g.principal_id AND m.organization_id=g.organization_id AND m.status='active' WHERE g.proof_session_id=${sessionId} FOR UPDATE OF g`;
 		if (!row)
 			throw new MerchantError("INVALID_REQUEST", "Restart authorization in your AI client.");
-		const scopes = consentedScopes(grantScopes(row.scopes), granted);
-		if (scopes.includes(MCP_WRITE_SCOPE) && !(row.role && canProposeBillingChanges(row.role)))
-			throw new MerchantError(
-				"FORBIDDEN",
-				"Your role cannot connect with change proposals. Connect with read-only access.",
-				403,
-			);
-		return scopes;
+		return row;
+	}
+
+	/**
+	 * Resolve and validate the consent's saved selections against this sign-in's selected
+	 * organization, its original requested scopes and the member's live role.
+	 */
+	async consentDecision(
+		sessionId: string,
+		granted: string[] | null,
+		selection: McpConsentSelection = EMPTY_MCP_CONSENT_SELECTION,
+		tx: MerchantSql = this.store.sql,
+	): Promise<McpConsentDecision> {
+		const row = await this.consentRow(sessionId, tx);
+		return resolveMcpConsentSelection({
+			role: row.role,
+			requestedScopes: grantScopes(row.scopes),
+			grantedScopes: granted,
+			selection,
+			config: this.store.config,
+		});
 	}
 
 	/** Seal consent while the browser proof is fresh; the code then owns its own lifetime. */
-	async issueCode(code: string, sessionId: string, query: string, expiresAt: Date) {
+	async issueCode(
+		code: string,
+		sessionId: string,
+		query: string,
+		expiresAt: Date,
+		selection: McpConsentSelection = EMPTY_MCP_CONSENT_SELECTION,
+	) {
 		await this.store.sql.begin(async (tx) => {
 			await this.proof(sessionId, query, tx);
-			const scopes = await this.consentScopes(
-				sessionId,
-				scopeList(new URLSearchParams(query).get("scope")),
-				tx,
-			);
+			const queryScopes = scopeList(new URLSearchParams(query).get("scope"));
+			const row = await this.consentRow(sessionId, tx);
+			const decision = resolveMcpConsentSelection({
+				role: row.role,
+				requestedScopes: grantScopes(row.scopes),
+				grantedScopes: queryScopes,
+				selection,
+				config: this.store.config,
+			});
+			if (queryScopes !== null && !sameStringList(queryScopes, decision.scopes))
+				throw new MerchantError("INVALID_REQUEST", "Restart authorization in your AI client.");
 			const hash = this.tokenHash(code);
+			if (row.code_hash !== null) {
+				if (row.code_hash !== hash)
+					throw new MerchantError("INVALID_REQUEST", "Restart authorization in your AI client.");
+				const storedPermissions = grantPermissions(row.permissions);
+				if (
+					!sameStringList(grantScopes(row.scopes), decision.scopes) ||
+					storedPermissions === null ||
+					!sameStringList(storedPermissions, decision.permissions) ||
+					(row.sandbox_execution === true) !== decision.sandboxExecution
+				)
+					throw new MerchantError(
+						"INVALID_REQUEST",
+						"Consent was already recorded. Restart authorization in your AI client.",
+					);
+				// The provider requires the session row during code redemption. Its browser
+				// proof still expires through proof_at; this extends only code redemption.
+				await tx`UPDATE platform_auth_sessions SET expires_at=${expiresAt} WHERE id=${sessionId}`;
+				return;
+			}
 			const rows =
-				await tx`UPDATE platform_mcp_authorizations SET code_hash=${hash},scopes=${JSON.stringify(scopes)}::text::jsonb WHERE proof_session_id=${sessionId} AND (code_hash IS NULL OR code_hash=${hash}) RETURNING id`;
+				await tx`UPDATE platform_mcp_authorizations SET code_hash=${hash},scopes=${JSON.stringify(decision.scopes)}::text::jsonb,permissions=${JSON.stringify(decision.permissions)}::text::jsonb,sandbox_execution=${decision.sandboxExecution} WHERE proof_session_id=${sessionId} AND code_hash IS NULL RETURNING id`;
 			if (!rows.length)
 				throw new MerchantError("INVALID_REQUEST", "Restart authorization in your AI client.");
 			// The provider requires the session row during code redemption. Its browser proof
@@ -441,8 +495,9 @@ export class McpAuthorizations {
 				rotated_at: Date | null;
 				rotation_replay_expires_at: Date | null;
 				expires_at: Date;
+				scopes: string[];
 			}[]
-		>`SELECT revoked,rotated_at,rotation_replay_expires_at,expires_at FROM platform_auth_oauth_refresh_tokens WHERE token=${this.tokenHash(token)}`;
+		>`SELECT revoked,rotated_at,rotation_replay_expires_at,expires_at,scopes FROM platform_auth_oauth_refresh_tokens WHERE token=${this.tokenHash(token)}`;
 		if (!row || row.expires_at <= this.store.now())
 			throw new MerchantError("INVALID_REQUEST", "Invalid refresh token.");
 		if (
@@ -458,7 +513,13 @@ export class McpAuthorizations {
 				401,
 			);
 		}
-		return grant;
+		const liveScopes = new Set(grant.scopes);
+		return {
+			...grant,
+			scopes: (Array.isArray(row.scopes) ? row.scopes : []).filter((scope) =>
+				liveScopes.has(scope),
+			),
+		};
 	}
 
 	/** RFC 7009: unknown tokens are a non-enumerating no-op, including expired grants. */
@@ -480,7 +541,13 @@ export class McpAuthorizations {
 					grant.organization_id,
 					"mcp.authorized",
 					grant.id,
-					{ clientId: grant.client_id, organizationId: grant.organization_id },
+					{
+						clientId: grant.client_id,
+						organizationId: grant.organization_id,
+						scopes: grantScopes(grant.scopes),
+						permissions: grantPermissions(grant.permissions) ?? [],
+						sandboxExecution: grant.sandbox_execution === true,
+					},
 				);
 		});
 		return this.byId(grant.id);
@@ -488,19 +555,32 @@ export class McpAuthorizations {
 
 	async list(principalId: string, scope: McpOrganizationScope) {
 		const access = await this.authorizeOrganization(principalId, scope);
+		const role = access.member.role;
 		const rows = await this.store.sql<
 			McpGrant[]
 		>`SELECT * FROM platform_mcp_authorizations WHERE principal_id=${principalId} AND organization_id=${access.organizationId} AND approved_at IS NOT NULL AND revoked_at IS NULL AND expires_at>${this.store.now()} ORDER BY created_at DESC`;
+		const connections = rows.flatMap((r) => {
+			if (!effectiveGrantScopes(r, this.store.config).includes(MCP_READ_SCOPE)) return [];
+			return [
+				{
+					id: r.id,
+					clientId: r.client_id,
+					clientName: r.client_name,
+					role,
+					scopes: grantScopes(r.scopes),
+					grantedPermissions: grantPermissions(r.permissions) ?? [],
+					effectivePermissions: effectivePermissionsForGrant(r, role, this.store.config),
+					sandboxExecution: effectiveSandboxExecutionForGrant(r, role, this.store.config),
+					legacyWrite: isLegacyWriteGrant(r),
+					createdAt: r.created_at.toISOString(),
+					expiresAt: r.expires_at.toISOString(),
+				},
+			];
+		});
 		return {
-			connections: rows.map((r) => ({
-				id: r.id,
-				clientId: r.client_id,
-				clientName: r.client_name,
-				scopes: grantScopes(r.scopes),
-				createdAt: r.created_at.toISOString(),
-				expiresAt: r.expires_at.toISOString(),
-			})),
+			connections,
 			mcpUrl: this.store.config.mcp ? `${this.store.config.mcp.origin}/mcp` : null,
+			availableScopes: availableMcpScopes({ role, config: this.store.config }),
 		};
 	}
 

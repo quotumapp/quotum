@@ -67,13 +67,17 @@ The policy is deny-by-default:
   event contract; persistence is in `src/db/repository/domain-events.ts` and
   `webhook-endpoints.ts`, delivery in `src/workers/domain-event-delivery.ts`.
 - `src/mcp/`: shared read-only [MCP tools and stdio server](mcp.md), a client of `/v1` through
-  `src/sdk/`, plus separately enabled remote proposal tools. The remote transport in
+  `src/sdk/`, plus remote tool descriptors, input schemas, redaction and bounds used by
+  composition. Stdio uses a single-instance project API key. The remote transport in
   `composition/remote-mcp.ts` dispatches read tools through guarded SDK requests and
-  `MerchantBillingPort`; proposal tools use an injected change port. `platform/mcp/` owns browser
-  authorization, immutable organization grants, proposal review and live access checks. Remote tools
-  resolve explicit project/environment targets through the platform instance port; proposals retain
-  an immutable instance target. Stdio uses a single-instance API key. Only browser decision
-  routes execute approved billing changes. The tools never import platform or database code.
+  `MerchantBillingPort`, while proposal tools use an injected change port. `platform/mcp/` owns
+  browser authorization, immutable organization grants, proposal review, live access checks and
+  role gates. Composition builds role-filtered remote tools from fresh grants. Remote tools resolve
+  explicit project and environment targets through the platform instance port. Environment
+  proposals retain an immutable project instance target, while organization-only proposals keep an
+  organization target and no project instance. Only browser decision routes, or the explicitly
+  opted-in sandbox direct-execution path for an eligible prepared proposal, execute approved
+  changes. The tools never import platform or database code.
 - `migrations/`: ordered schema authority.
 - `tests/`: unit, integration, and end-to-end coverage mirroring the source layout.
 - `contracts/v1/`: generated OpenAPI contract, error inventory and provider capability declarations.

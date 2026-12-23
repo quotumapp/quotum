@@ -189,7 +189,7 @@ from the account-scoped preview. See [fixed-plan scope and examples](subscriptio
 `POST /v1/billing-accounts/:billingAccountId/providers/paddle/checkout-sessions`. It requires a full
 project credential and `Idempotency-Key`. `email` is required until a Paddle customer is linked.
 Example body: `{"productKey":"pro-monthly","email":"buyer@example.com"}`. A successful response
-is `{"success":true,"data":{"sessionId":"txn_<id>","url":"https://merchant.example/pay?_ptxn=txn_<id>"}}`.
+is `{"success":true,"data":{"sessionId":"txn_<id>","url":"https://merchant.example/pay?_ptxn=txn_<id>","duplicate":false}}`.
 An unresolved write returns `409 PROVIDER_OPERATION_PENDING` with its operation ID; a definitive
 rejection returns `409 PROVIDER_OPERATION_FAILED`. Read the receipt and retain the same key.
 Checkout creation is not payment confirmation. Access follows verified server events; see the
@@ -246,6 +246,8 @@ Operator routes:
 - `POST /v1/admin/auto-topups/:billingAccountId/:policyId/reset`.
 - Promotion management under `/v1/admin/promotions` and
   `POST /v1/admin/promotion-redemptions/:redemptionId/revoke`; see [Promotions](promotions.md).
+- Referral programs under `/v1/admin/referral-programs`, including program reads, creation, archive
+  and referral listings. See [Referral programs](referrals.md).
 - Operator grants under `/v1/admin/operator-grants` and administrative debits under
   `/v1/admin/administrative-debits`; see
   [Operator grants and administrative debits](grants.md#operator-grants-and-administrative-debits).

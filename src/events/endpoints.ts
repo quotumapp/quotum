@@ -2,6 +2,7 @@ import type { AdjustmentList, AdjustmentListOptions } from "../billing/balance-a
 import { sha256Hex, stableJson } from "../billing/decimal";
 import { BillingError, InvalidRequestError } from "../billing/errors";
 import type { ProjectInstanceContext } from "../projects/context";
+import type { SealedWebhookSecret } from "./secret-sealer";
 import { isSubscribableEventType, subscribableEventTypes } from "./types";
 
 /** Bounds the fan-out of one event and the deliveries one fact can cause. */
@@ -115,7 +116,58 @@ export interface WebhookDeliveryListOptions extends AdjustmentListOptions {
 	billingAccountId: string | null;
 }
 
+/** The persistence the webhook service needs; `WebhookEndpointRepository` implements it. */
+export interface WebhookEndpointStore {
+	insertEndpoint(
+		projectId: string,
+		input: {
+			id: string;
+			url: string;
+			description: string | null;
+			eventTypes: string[];
+			enabled: boolean;
+			secretEnvelope: SealedWebhookSecret;
+			createdBy: string;
+			idempotencyKey: string;
+			requestHash: string;
+		},
+	): Promise<{ duplicate: boolean; endpoint: WebhookEndpointRecord }>;
+	listEndpoints(projectId: string): Promise<WebhookEndpointRecord[]>;
+	getEndpoint(projectId: string, endpointId: string): Promise<WebhookEndpointRecord>;
+	updateEndpoint(
+		projectId: string,
+		endpointId: string,
+		input: WebhookEndpointUpdateInput,
+	): Promise<WebhookEndpointRecord>;
+	deleteEndpoint(projectId: string, endpointId: string): Promise<{ id: string }>;
+	rotateSecret(
+		projectId: string,
+		endpointId: string,
+		rotation: {
+			seal(generation: number): SealedWebhookSecret;
+			overlapHours: number;
+			idempotencyKey: string;
+		},
+	): Promise<{ duplicate: boolean; endpoint: WebhookEndpointRecord }>;
+	insertTestEvent(projectId: string, endpointId: string): Promise<WebhookTestEventResult>;
+	replay(
+		projectId: string,
+		endpointId: string,
+		query: { from: Date; to: Date; eventTypes: string[] },
+	): Promise<number>;
+	listDeliveries(
+		projectId: string,
+		options: WebhookDeliveryListOptions,
+	): Promise<AdjustmentList<WebhookDeliveryRecord>>;
+	retryDelivery(
+		projectId: string,
+		deliveryId: string,
+	): Promise<{ deliveryId: string; status: "pending" }>;
+}
+
 export interface WebhookEndpointServiceLike {
+	/** Rebinds the same configured service to a transaction's webhook store. */
+	withStore?(store: WebhookEndpointStore): WebhookEndpointServiceLike;
 	createEndpoint(
 		project: ProjectInstanceContext,
 		input: WebhookEndpointCreateInput,

@@ -455,8 +455,8 @@ CREATE INDEX platform_auth_oauth_clients_user_id_idx ON platform_auth_oauth_clie
 
 INSERT INTO platform_auth_oauth_clients(client_id,name,redirect_uris,scopes,grant_types,response_types,token_endpoint_auth_method,require_p_k_c_e,skip_consent,created_at,updated_at)
 VALUES
-('quotum-claude-code','Claude Code',ARRAY['http://localhost:8788/callback'],ARRAY['quotum.read','quotum.billing.write','offline_access'],ARRAY['authorization_code','refresh_token'],ARRAY['code'],'none',true,false,now(),now()),
-('quotum-cursor','Cursor',ARRAY['http://localhost:8787/callback'],ARRAY['quotum.read','quotum.billing.write','offline_access'],ARRAY['authorization_code','refresh_token'],ARRAY['code'],'none',true,false,now(),now());
+('quotum-claude-code','Claude Code',ARRAY['http://localhost:8788/callback'],ARRAY['quotum.read','quotum.billing.write','offline_access','quotum.management','quotum.sandbox.execute'],ARRAY['authorization_code','refresh_token'],ARRAY['code'],'none',true,false,now(),now()),
+('quotum-cursor','Cursor',ARRAY['http://localhost:8787/callback'],ARRAY['quotum.read','quotum.billing.write','offline_access','quotum.management','quotum.sandbox.execute'],ARRAY['authorization_code','refresh_token'],ARRAY['code'],'none',true,false,now(),now());
 
 CREATE TABLE platform_auth_oauth_resources (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -573,6 +573,8 @@ CREATE TABLE platform_mcp_authorizations (
 	client_id text NOT NULL,
 	client_name text NOT NULL,
 	scopes jsonb NOT NULL DEFAULT '["quotum.read","offline_access"]'::jsonb,
+	permissions jsonb,
+	sandbox_execution boolean NOT NULL DEFAULT false,
 	proof_session_id uuid UNIQUE REFERENCES platform_auth_sessions(id) ON DELETE SET NULL,
 	code_hash text UNIQUE,
 	created_at timestamptz NOT NULL DEFAULT now(),
@@ -616,14 +618,15 @@ FOR EACH ROW EXECUTE FUNCTION platform_revoke_mcp_authorizations();
 CREATE TRIGGER platform_memberships_revoke_mcp AFTER UPDATE OF status ON platform_memberships
 FOR EACH ROW EXECUTE FUNCTION platform_revoke_mcp_authorizations();
 
--- An immutable proposal never carries browser credentials or an operator key.
+-- An immutable proposal never carries browser credentials or an operator key. A merchant proposal
+-- targets one project environment; an organization proposal has no project or environment target.
 CREATE TABLE platform_mcp_changes (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
- organization_id uuid NOT NULL REFERENCES platform_organizations(id),
+ organization_id uuid NOT NULL REFERENCES platform_organizations(id) ON DELETE RESTRICT,
  storage_bytes bigint NOT NULL DEFAULT 0 CHECK (storage_bytes >= 0),
  authorization_id uuid NOT NULL REFERENCES platform_mcp_authorizations(id),
  principal_id uuid NOT NULL REFERENCES platform_principals(id),
- project_instance_id uuid NOT NULL,
+ project_instance_id uuid,
  request_key text NOT NULL,
  request_hash text NOT NULL,
  action text NOT NULL,
@@ -632,17 +635,57 @@ CREATE TABLE platform_mcp_changes (
  reason text NOT NULL,
  preview jsonb NOT NULL,
  capability text NOT NULL,
- step_up_action text NOT NULL,
+ step_up_action text,
  sensitive boolean NOT NULL,
  scope jsonb NOT NULL,
+ direct_eligible boolean NOT NULL DEFAULT false,
  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','applying','completed','rejected','cancelled','expired','stale','failed','needs_review')),
  result jsonb,
  created_at timestamptz NOT NULL DEFAULT now(),
  expires_at timestamptz NOT NULL,
  applied_at timestamptz,
- UNIQUE (authorization_id, request_key)
+ UNIQUE (authorization_id, request_key),
+ CONSTRAINT platform_mcp_changes_scope_shape CHECK (
+  (
+   CASE
+    WHEN jsonb_typeof(scope) = 'object' THEN (
+     (
+      scope->>'kind' = 'merchant'
+      AND jsonb_typeof(scope->'kind') = 'string'
+      AND jsonb_typeof(scope->'organizationSlug') = 'string'
+      AND (scope->>'organizationSlug') ~ '[^[:space:]]'
+      AND jsonb_typeof(scope->'projectKey') = 'string'
+      AND (scope->>'projectKey') ~ '[^[:space:]]'
+      AND jsonb_typeof(scope->'environment') = 'string'
+      AND scope->>'environment' IN ('sandbox','production')
+      AND project_instance_id IS NOT NULL
+      AND (scope - 'kind' - 'organizationSlug' - 'projectKey' - 'environment') = '{}'::jsonb
+     )
+     OR
+     (
+      scope->>'kind' = 'organization'
+      AND jsonb_typeof(scope->'kind') = 'string'
+      AND jsonb_typeof(scope->'organizationSlug') = 'string'
+      AND (scope->>'organizationSlug') ~ '[^[:space:]]'
+      AND project_instance_id IS NULL
+      AND (scope - 'kind' - 'organizationSlug') = '{}'::jsonb
+     )
+    ) AND (
+     direct_eligible = false
+     OR (
+      scope->>'kind' = 'merchant'
+      AND scope->>'environment' = 'sandbox'
+      AND jsonb_typeof(scope->'kind') = 'string'
+      AND jsonb_typeof(scope->'environment') = 'string'
+     )
+    )
+    ELSE false
+   END
+  ) IS TRUE
+ )
 );
 CREATE INDEX platform_mcp_changes_owner_idx ON platform_mcp_changes(principal_id, project_instance_id, created_at DESC);
+CREATE INDEX platform_mcp_changes_list_idx ON platform_mcp_changes(authorization_id, principal_id, created_at DESC, id DESC);
 CREATE INDEX platform_mcp_changes_created_idx ON platform_mcp_changes(created_at);
 
 CREATE INDEX platform_connection_oauth_consumed_idx ON platform_connection_oauth_states(consumed_at) WHERE consumed_at IS NOT NULL;
@@ -657,12 +700,12 @@ BEGIN
  RETURN NEW;
 END;
 $$;
-CREATE TRIGGER platform_mcp_change_storage_trigger BEFORE INSERT OR UPDATE OF parameters,body,preview,result,status,scope,reason,authorization_id ON platform_mcp_changes
+CREATE TRIGGER platform_mcp_change_storage_trigger BEFORE INSERT OR UPDATE OF parameters,body,preview,result,status,scope,reason,authorization_id,direct_eligible ON platform_mcp_changes
  FOR EACH ROW EXECUTE FUNCTION platform_mcp_change_storage();
 CREATE INDEX platform_mcp_changes_org_idx ON platform_mcp_changes(organization_id,status,expires_at) INCLUDE(storage_bytes);
 CREATE TABLE platform_mcp_proposal_admissions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
- organization_id uuid NOT NULL REFERENCES platform_organizations(id),
+ organization_id uuid NOT NULL REFERENCES platform_organizations(id) ON DELETE RESTRICT,
  authorization_id uuid NOT NULL REFERENCES platform_mcp_authorizations(id),
  request_key text NOT NULL,
  request_hash text NOT NULL,
@@ -673,7 +716,7 @@ CREATE TABLE platform_mcp_proposal_admissions (
 CREATE INDEX platform_mcp_proposal_admissions_org_idx ON platform_mcp_proposal_admissions(organization_id);
 CREATE INDEX platform_mcp_proposal_admissions_expiry_idx ON platform_mcp_proposal_admissions(expires_at);
 CREATE TABLE platform_mcp_proposal_days (
- organization_id uuid NOT NULL REFERENCES platform_organizations(id),
+ organization_id uuid NOT NULL REFERENCES platform_organizations(id) ON DELETE RESTRICT,
  day date NOT NULL,
  attempts integer NOT NULL CHECK(attempts > 0),
  PRIMARY KEY(organization_id,day)

@@ -250,29 +250,50 @@ are filenames in the host's private directory; generated secrets stay in exclusi
 JSON catalogs never execute agent-authored modules. Preserve CLI revision checks, actor attribution,
 request-key replay and member override rules. See [docs/mcp.md](docs/mcp.md#local-operator-mcp-for-self-hosted-setup).
 
-`src/mcp/` holds the read-only tools, remote proposal tools, contract tools and the read-only stdio
-entrypoint (`bun run mcp`). Read tools send API requests through `createGuardedFetch`
-(`src/mcp/guarded-fetch.ts`), whose `allowedRequests` list remains read-only. The optional
-remote transport (`QUOTUM_MCP_ENABLED`, `QUOTUM_MCP_PUBLIC_ORIGIN`) is
-`src/composition/remote-mcp.ts`: it serves `/mcp` and the OAuth endpoints in the API process,
-verifies grants issued by `src/platform/mcp/`, and dispatches the same guarded requests through
-`MerchantBillingPort` (`src/composition/mcp-port-fetch.ts`) without a project key. Remote grants authorize one organization; environment-specific tools require
-explicit `projectKey` and `environment`, resolved within that organization on every call. Proposals
-retain their own immutable instance target. A new read tool
-needs its route in `allowedRequests` (`tests/mcp/inventory.test.ts` pins tools against the
-allowlist), a `/v1` route that opts into read-only credentials
-(`tests/mcp/contract-allowlist.test.ts`), and a `merchantBillingOperations` entry handled by
-`src/composition/merchant-billing.ts` (`tests/mcp/port-fetch.test.ts`). Never add a write to this
-allowlist. Remote proposal tools are separately gated by `QUOTUM_MCP_WRITES_ENABLED` (default
-false), explicit `quotum.billing.write` consent and current permissions. They use the injected
-change port to prepare immutable proposals; execution requires the merchant browser decision
-routes and applicable step-up authentication. `QUOTUM_MCP_PROPOSAL_TTL_SECONDS` defaults to 3600
-and sets the review window for new proposals and fresh MCP domain previews; saved proposals and
-reused previews retain their stored expiry. Direct API and ordinary console preview defaults stay
-unchanged. Deploy matching merchant UI before enabling them. Proposal preparation reserves organization-wide
-capacity before expensive previews: live count, UTC daily attempts, whole-envelope bytes and
-retained JSON are bounded by the `QUOTUM_MCP_MAX_*` settings. Preserve immutable review snapshots;
-oversized execution responses use explicit bounded receipts after the operation commits.
+`src/mcp/` holds shared read-only tools and stdio (`bun run mcp`), merchant read descriptors,
+workflow/guidance/change schemas and redaction/bounds. Read tools use `createGuardedFetch`
+(`src/mcp/guarded-fetch.ts`) with read-only `allowedRequests`. Keep stdio and the local operator
+MCP independent. Shared read tools need an allowed route (`tests/mcp/inventory.test.ts`), `/v1`
+read-only route (`tests/mcp/contract-allowlist.test.ts`) and `merchantBillingOperations` entry
+(`tests/mcp/port-fetch.test.ts`). Never add a write. New merchant-only reads, browser handoffs and
+management adapters use typed merchant/native services through composition, never direct SQL.
+`validate_catalog` and `prepare_catalog_promotion` require `catalog.author`, while
+`get_billing_configuration` requires `operations.write`.
+
+Optional remote transport (`QUOTUM_MCP_ENABLED`, `QUOTUM_MCP_PUBLIC_ORIGIN`) in
+`src/composition/remote-mcp.ts` dispatches via `MerchantBillingPort` without a project key.
+Grants authorize one organization, environment tools need explicit `projectKey` and `environment`
+every call, proposals keep immutable scope and target. `src/platform/mcp/permissions.ts` owns
+scopes, ordered IDs and effective checks. Role eligibility reuses `capabilitiesFor(role)` from
+`src/platform/security.ts`. Consent, discovery, preparation, approval and execution cap each
+permission by saved grant, token scopes, deployment flags, live role and target separately.
+Extra rights need explicit consent with no prechecked groups. Grants without saved selections
+stay read-only across refresh, never regain writes, pending approvals are refused. Only
+`operations.write` unlocks `get_billing_configuration`. Reads cannot execute billing operations,
+expose secrets, credentials or authorization material. Browser secret workflows stay browser-only.
+
+`src/platform/mcp/` owns browser authorization, consent, connection contracts, grants, change
+policy/access/records and management actions/receipts. Composition derives role-capped
+registration, discovery schemas and execution checks from the same descriptors. Discovery lists
+allowed descriptors only and execution rechecks live grant, token, role and target.
+`QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` defaults off and requires writes. Only opt-in authorized
+execution of strictly additive sandbox `catalog.publish` and create-only sandbox `entities.write`
+can proceed unattended, after immutable permission-checked preparation with proposal ID and
+`requestHash` from the stored snapshot and validated input. All other changes need same-user
+browser approval and applicable step-up.
+
+Keep workflow inventory, metadata, registration and tests together. Add reads and actions to the
+descriptor registry, role-filtered discovery schemas, handlers, redaction/bounds and
+`tests/composition/mcp-workflow-inventory.test.ts` with `tests/helpers/mcp-workflow-inventory.ts`.
+Preserve hard app isolation. `src/mcp` imports only `src/mcp`, `src/shared` and `src/sdk`.
+Platform never imports billing modules or Drizzle except auth schema. Composition owns typed
+bridges. Remote change tools need `QUOTUM_MCP_WRITES_ENABLED` (default false), explicit scope
+consent and current permissions, preparing immutable proposals through injected change/management
+ports. Keep `QUOTUM_MCP_PROPOSAL_TTL_SECONDS` (default 3600, stored expiry retained), preview
+defaults, preparation capacity (`QUOTUM_MCP_MAX_*`), immutable snapshots and bounded post-commit
+receipts. Enable flags only on a matching build after smoke tests. See
+[docs/mcp.md](docs/mcp.md), [deployment](docs/deployment.md#remote-mcp) and
+[upgrade transitions](docs/upgrade-transitions.md#role-based-remote-mcp-access).
 
 ### Test entrypoints
 

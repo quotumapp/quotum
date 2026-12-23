@@ -19,6 +19,8 @@ export const merchantOAuthClientScopes = [
 	"quotum.read",
 	"quotum.billing.write",
 	"offline_access",
+	"quotum.management",
+	"quotum.sandbox.execute",
 ] as const;
 
 /** Registers the clients in an emptied `platform_auth_oauth_clients`. */

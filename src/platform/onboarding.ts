@@ -353,7 +353,7 @@ export class MerchantOnboarding {
 		return { id: operation.id };
 	}
 	private async record(
-		identity: MerchantIdentity,
+		identity: Pick<MerchantIdentity, "principalId">,
 		id: string,
 		tx: MerchantSql = this.store.sql,
 	): Promise<OperationRow> {
@@ -368,7 +368,10 @@ export class MerchantOnboarding {
 		});
 		return row;
 	}
-	async view(identity: MerchantIdentity, id: string): Promise<ProvisioningOperationView> {
+	async view(
+		identity: Pick<MerchantIdentity, "principalId">,
+		id: string,
+	): Promise<ProvisioningOperationView> {
 		const op = await this.record(identity, id);
 		const steps = await this.store.sql<
 			ProvisioningOperationView["steps"]

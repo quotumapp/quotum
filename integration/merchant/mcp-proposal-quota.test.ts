@@ -84,7 +84,7 @@ async function grant() {
 	);
 	const [row] = await f.sql<
 		{ id: string; organization_id: string }[]
-	>`INSERT INTO platform_mcp_authorizations(principal_id,organization_id,client_id,client_name,scopes,expires_at,approved_at) SELECT principal_id,organization_id,'quotum-claude-code','Quota test','["quotum.read","quotum.billing.write"]'::jsonb,now()+interval '30 days',now() FROM platform_memberships LIMIT 1 RETURNING id,organization_id`;
+	>`INSERT INTO platform_mcp_authorizations(principal_id,organization_id,client_id,client_name,scopes,permissions,expires_at,approved_at) SELECT principal_id,organization_id,'quotum-claude-code','Quota test','["quotum.read","quotum.billing.write"]'::jsonb,'["catalog.publish.sandbox","catalog.publish.production","operations.write","operations.recover"]'::jsonb,now()+interval '30 days',now() FROM platform_memberships LIMIT 1 RETURNING id,organization_id`;
 	if (!row) throw new Error("Missing grant");
 	return { ...row, identity };
 }

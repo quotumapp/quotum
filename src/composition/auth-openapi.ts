@@ -5,6 +5,7 @@ import { z } from "zod";
 import { MERCHANT_AUTH_POST_PATHS, resetPasswordBodySchema, userNameSchema } from "../platform/app";
 import { createMerchantAuth } from "../platform/auth";
 import { createMcpAuthProvider } from "../platform/mcp/auth-provider";
+import { MCP_PERMISSIONS } from "../platform/mcp/permissions";
 import { MerchantStore } from "../platform/store";
 import { MERCHANT_IDEMPOTENCY_KEY_SCHEMA } from "./openapi-shared";
 
@@ -197,6 +198,27 @@ export async function generateAuthOpenApi(): Promise<OpenAPIObject> {
 								description: "Signed OAuth authorization continuation",
 							},
 						};
+				}
+			}
+			if (suffix === "/oauth2/consent") {
+				const body = operation.requestBody;
+				if (body && "content" in body) {
+					const schema = body.content["application/json"]?.schema;
+					if (schema && !("$ref" in schema) && "properties" in schema) {
+						schema.properties = {
+							...schema.properties,
+							permissions: {
+								type: "array",
+								items: { type: "string", enum: [...MCP_PERMISSIONS] },
+								uniqueItems: true,
+								description: "Explicitly selected organization permissions.",
+							},
+							sandboxExecution: {
+								type: "boolean",
+								description: "Explicit consent to direct sandbox execution.",
+							},
+						};
+					}
 				}
 			}
 			if (

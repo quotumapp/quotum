@@ -47,6 +47,63 @@ export interface ConnectionGate {
 	admitDraft?(tx: MerchantSql): Promise<void>;
 }
 
+/** Read-only lifecycle operations resolve the target instance and never lock, confirm or write. */
+export type ConnectionReadGate = Pick<ConnectionGate, "instance">;
+
+/** Opaque server-side fingerprint of the exact live credential version, or its absence. */
+export interface CredentialStateExpectation {
+	readonly access: CredentialAccess;
+	/** Fingerprint from `credentialStateFingerprint`; never key material. */
+	readonly fingerprint: string;
+}
+export interface CredentialStateRow {
+	id: string;
+	access: CredentialAccess;
+	created_at: Date;
+	expires_at: Date | null;
+}
+export function credentialStateFingerprint(
+	hash: (value: string) => string,
+	row: CredentialStateRow | null,
+): string {
+	return hash(
+		canonicalJson(
+			row
+				? [
+						"credential",
+						row.id,
+						row.access,
+						row.created_at.toISOString(),
+						row.expires_at?.toISOString() ?? null,
+					]
+				: ["credential", "absent"],
+		),
+	);
+}
+/** Reads the exact live credential version without exposing or reviving any secret material. */
+export async function currentCredentialStateFingerprint(
+	sql: MerchantSql,
+	hash: (value: string) => string,
+	instanceId: string,
+	access: CredentialAccess,
+	now: Date,
+	lock = false,
+): Promise<string> {
+	const rows = lock
+		? await sql<CredentialStateRow[]>`
+			SELECT id,access,created_at,expires_at
+			FROM platform_project_api_credentials
+			WHERE project_instance_id=${instanceId} AND access=${access}
+				AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>${now})
+			FOR UPDATE`
+		: await sql<CredentialStateRow[]>`
+			SELECT id,access,created_at,expires_at
+			FROM platform_project_api_credentials
+			WHERE project_instance_id=${instanceId} AND access=${access}
+				AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>${now})`;
+	return credentialStateFingerprint(hash, rows[0] ?? null);
+}
+
 export interface ConnectionLifecycleDependencies {
 	readonly sql: MerchantSql;
 	readonly repository: ConnectionRepository;
@@ -66,7 +123,7 @@ export interface ConnectionLifecycleDependencies {
 export class ConnectionLifecycle {
 	constructor(private readonly deps: ConnectionLifecycleDependencies) {}
 
-	async list(gate: ConnectionGate) {
+	async list(gate: ConnectionReadGate) {
 		const instance = await gate.instance(this.deps.sql, false);
 		return { connections: await this.deps.repository.list(instance.id) };
 	}
@@ -273,7 +330,13 @@ export class ConnectionLifecycle {
 		key: string,
 		access: CredentialAccess = "full",
 		deliver?: (credential: string) => Promise<void>,
+		expectation?: CredentialStateExpectation,
 	) {
+		if (expectation && expectation.access !== access)
+			throw new MerchantError(
+				"INVALID_REQUEST",
+				"Credential state expectation does not match the access level.",
+			);
 		const receiptAction = access === "full" ? "credential.rotate" : `credential.rotate:${access}`;
 		const confirmAction = access === "full" ? "credentials.rotate" : "credentials.rotate_read_only";
 		let credential: string | null = null;
@@ -287,6 +350,7 @@ export class ConnectionLifecycle {
 			);
 			const saved = await this.receipt(tx, instance.id, key, receiptAction);
 			if (saved) return saved;
+			if (expectation) await this.assertCredentialState(tx, instance.id, expectation);
 			if (instance.lifecycleStatus !== "active")
 				throw new MerchantError("ENVIRONMENT_INACTIVE", "This environment is not active.", 409);
 			await gate.confirm(tx, confirmAction, key);
@@ -317,7 +381,7 @@ export class ConnectionLifecycle {
 	}
 
 	/** Whether the environment holds a live key of each kind, and since when. Never any key material. */
-	async credentialStatus(gate: ConnectionGate) {
+	async credentialStatus(gate: ConnectionReadGate) {
 		const instance = await gate.instance(this.deps.sql, false);
 		const rows = await this.deps.sql<
 			{ access: CredentialAccess; created_at: Date }[]
@@ -333,7 +397,16 @@ export class ConnectionLifecycle {
 	 * Withdraws the read-only key without minting a replacement. The full key has no such operation:
 	 * a backend without a key is an outage, so it is only ever replaced by `rotateCredential`.
 	 */
-	async revokeCredential(gate: ConnectionGate, key: string) {
+	async revokeCredential(
+		gate: ConnectionGate,
+		key: string,
+		expectation?: CredentialStateExpectation,
+	) {
+		if (expectation && expectation.access !== "read_only")
+			throw new MerchantError(
+				"INVALID_REQUEST",
+				"Credential state expectation does not match the access level.",
+			);
 		const access: CredentialAccess = "read_only";
 		const receiptAction = `credential.revoke:${access}`;
 		return await this.deps.sql.begin(async (tx) => {
@@ -346,6 +419,7 @@ export class ConnectionLifecycle {
 			);
 			const saved = await this.receipt(tx, instance.id, key, receiptAction);
 			if (saved) return saved;
+			if (expectation) await this.assertCredentialState(tx, instance.id, expectation);
 			if (instance.lifecycleStatus !== "active")
 				throw new MerchantError("ENVIRONMENT_INACTIVE", "Activate the environment first.", 409);
 			await gate.confirm(tx, "credentials.revoke_read_only", key);
@@ -367,7 +441,7 @@ export class ConnectionLifecycle {
 	 * Informational setup diagnostics. Neither these findings nor `ready` gate environment access.
 	 * Connection commits and individual billing operations enforce their own prerequisites.
 	 */
-	async readiness(gate: ConnectionGate, billing: EnvironmentBillingPort) {
+	async readiness(gate: ConnectionReadGate, billing: EnvironmentBillingPort) {
 		const instance = await gate.instance(this.deps.sql, false);
 		const connections = await this.deps.repository.list(instance.id);
 		const catalog = await billing.catalogReadiness(instance.id, connections);
@@ -429,6 +503,28 @@ export class ConnectionLifecycle {
 				}),
 			),
 		};
+	}
+
+	/** Confirms the exact reviewed live credential version under the existing locked transaction. */
+	private async assertCredentialState(
+		tx: MerchantSql,
+		instanceId: string,
+		expectation: CredentialStateExpectation,
+	): Promise<void> {
+		const current = await currentCredentialStateFingerprint(
+			tx,
+			this.deps.hash,
+			instanceId,
+			expectation.access,
+			this.deps.now(),
+			true,
+		);
+		if (current !== expectation.fingerprint)
+			throw new MerchantError(
+				"MANAGEMENT_CHANGE_STALE",
+				"The reviewed state changed. Prepare a new proposal.",
+				409,
+			);
 	}
 
 	private assertDraft(version: ConnectionVersion) {

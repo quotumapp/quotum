@@ -14,10 +14,10 @@ import {
 	postV1BillingAccountsByBillingAccountIdLicenseAssignmentsBodySchema as licenseBody,
 	migrationBody,
 } from "../app/controls-routes";
-import { commercialActionPreviewBodySchema } from "../app/customer-routes";
 import { correctionBodySchema } from "../app/metering-routes";
 import {
 	addPromotionCodesBodySchema,
+	appleOfferBodySchema,
 	createPromotionBodySchema,
 	promotionTermsBodySchema,
 	redeemPromotionCodeBodySchema,
@@ -27,6 +27,11 @@ import { endTrialBodySchema, startTrialBodySchema } from "../app/trial-routes";
 import type { BillingChangeDescriptor } from "../platform/application/billing-changes";
 import type { MerchantBillingOperation } from "../platform/application/billing-port";
 import { bigintIdSchema, hasUnstorableText } from "../shared/input-bounds";
+import { merchantCommercialActionBodySchema } from "./billing-change-commercial";
+import { type WebhookChangeAction, webhookChangeActions } from "./billing-change-webhooks";
+
+export type { WebhookChangeAction };
+export { webhookChangeActions };
 
 const text = z.string().trim().min(1).max(200);
 // Not z.tuple([]): it emits `prefixItems: []`, which the 2020-12 meta-schema forbids, so clients
@@ -36,7 +41,7 @@ const account = z.tuple([text]);
 const accountUuid = z.tuple([text, z.uuid()]);
 const accountId = z.tuple([text, bigintIdSchema()]);
 const empty = z.object({}).strict();
-interface Action extends BillingChangeDescriptor {
+export interface Action extends BillingChangeDescriptor {
 	action: MerchantBillingOperation;
 	parameters: z.ZodType<string[]>;
 	body: z.ZodType;
@@ -70,7 +75,7 @@ export const billingChangeActions: readonly Action[] = [
 	operation("migrations.publish", none, migrationBody, "catalog", {
 		preview: "migrations.preview",
 	}),
-	operation("commercial.execute", account, commercialActionPreviewBodySchema, "account.summary", {
+	operation("commercial.execute", account, merchantCommercialActionBodySchema, "account.summary", {
 		preview: "commercial.preview",
 		external: true,
 	}),
@@ -88,6 +93,8 @@ export const billingChangeActions: readonly Action[] = [
 	operation("licenses.release", accountId, empty, "licenses"),
 	operation("contracts.terminate", accountId, empty, "contracts"),
 	operation("promotions.create", none, createPromotionBodySchema, "promotions"),
+	operation("promotions.apple-offers.link", account, appleOfferBodySchema, "promotions.detail"),
+	operation("promotions.apple-offers.retire", accountUuid, empty, "promotions.detail"),
 	operation("promotions.archive", account, empty, "promotions.detail"),
 	operation("promotions.terms.update", account, promotionTermsBodySchema, "promotions.detail"),
 	operation("promotions.sync", account, empty, "promotions.detail"),
@@ -119,6 +126,11 @@ export const billingChangeActions: readonly Action[] = [
 		stepUpAction: "operations.recover",
 		alwaysSensitive: true,
 	}),
+];
+/** The billing actions plus webhook proposal actions, in descriptor order. */
+export const billingChangeDescriptors: readonly (Action | WebhookChangeAction)[] = [
+	...billingChangeActions,
+	...webhookChangeActions,
 ];
 export const prepareBillingChangeSchema = z
 	.object({
