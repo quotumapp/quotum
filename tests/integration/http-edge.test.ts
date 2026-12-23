@@ -1,4 +1,13 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import {
+	afterAll,
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	setSystemTime,
+} from "bun:test";
 import type { SQL } from "bun";
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
@@ -20,7 +29,11 @@ localDescribe("HTTP edge integration", () => {
 
 	beforeEach(async () => {
 		await resetAndSeedIntegrationData(context.sql);
+		// Keep each request burst in one fixed window, even if CI crosses a minute boundary.
+		setSystemTime(new Date());
 	});
+
+	afterEach(() => setSystemTime());
 
 	afterAll(async () => {
 		await context.sql.close();
@@ -78,6 +91,11 @@ localDescribe("HTTP edge integration", () => {
 		expect((await invalidVerify(fixture)).status).toBe(429);
 		expect((await invalidAppleWebhook(fixture)).status).toBe(429);
 		expect((await adminMetrics(fixture)).status).toBe(429);
+
+		const nextMinute = new Date();
+		nextMinute.setUTCSeconds(60, 0);
+		setSystemTime(nextMinute);
+		expect((await adminMetrics(fixture)).status).toBe(200);
 	});
 
 	it("uses X-Forwarded-For only when trusted for rate limit buckets", async () => {
