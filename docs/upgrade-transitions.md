@@ -14,6 +14,42 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Organization session timeouts
+
+`migrations/001_platform.sql` adds `platform_organizations.session_idle_timeout_minutes`.
+`migrations/004_merchant.sql` adds the principal's idle cutoff and pending timeout, the policy
+view and triggers. The pending timeout holds the previous limit until the transaction commits.
+Populated databases require a backup and restore. Disposable databases can be recreated.
+
+Follow steps 1, 2, 4 and 6 of [stored job provider identity](#stored-job-provider-identity)
+when upgrading from the 30-minute policy. Keep public traffic blocked through the readiness
+check. Restored organizations default to 1440 minutes. Keep the stored absolute deadlines.
+A live session still ends within its original 12 hours. New sign-ins get the seven-day maximum.
+
+Immediately before reopening traffic, run and commit the following statement on the restored
+database. It preserves the 30-minute cutoff through the returned activation deadline. A session
+that would expire in the next minute may need to sign in again.
+
+```sql
+WITH cutover AS (
+  SELECT statement_timestamp() + interval '1 minute' AS activate_by
+), preserved AS (
+  UPDATE platform_principals
+  SET session_idle_expired_through = greatest(
+    session_idle_expired_through, cutover.activate_by - interval '30 minutes'
+  )
+  FROM cutover
+  RETURNING id
+)
+SELECT activate_by, (SELECT count(*) FROM preserved) AS principals FROM cutover;
+```
+
+Reopen traffic by `activate_by`. If the deadline passes, keep traffic blocked and rerun the
+statement with enough time for the update and the traffic switch. A longer allowance signs out
+more idle sessions. Deploy the matching console after the API. Check the [session limits](operations.md#merchant-session-timeout)
+on an existing organization and a fresh sign-in. Rollback requires the old backup and matching
+binary and keys. Reconcile any writes since the backup before restoring traffic.
+
 ## Usage invoice recovery and authenticator enrolment
 
 Upgrading from v0.41.0 changes two baseline checksums. Existing databases require a backup

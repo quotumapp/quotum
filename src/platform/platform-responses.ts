@@ -66,6 +66,11 @@ export const createOrganizationResponse200Schema = z.object({
 	data: MerchantMembershipViewSchema,
 });
 
+export const setOrganizationSessionTimeoutResponse200Schema = z.object({
+	success: z.literal(true),
+	data: TeamViewSchema.pick({ organizationSlug: true, idleTimeoutMinutes: true }),
+});
+
 export const createProjectResponse200Schema = z.object({
 	success: z.literal(true),
 	data: ProvisioningOperationViewSchema,

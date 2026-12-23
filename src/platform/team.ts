@@ -29,6 +29,11 @@ interface InviteRow {
 }
 /** Invitations the inbox lists at once, newest first; each costs a few reads to judge. */
 const INBOX_LIMIT = 10;
+
+// Synchronize after the writes. The deferred expiry check must keep ticking until commit.
+async function syncPolicyClock(tx: MerchantSql, now: Date) {
+	await tx`SELECT set_config('quotum.policy_clock_offset', (${now}::timestamptz - clock_timestamp())::text, true)`;
+}
 interface MembershipAccess {
 	role: MerchantRole;
 	status: string;
@@ -195,6 +200,7 @@ export class MerchantTeam {
 			row.id,
 			{ role: row.role },
 		);
+		await syncPolicyClock(tx, this.store.now());
 		return { organizationSlug: row.slug };
 	}
 	/**
@@ -272,6 +278,7 @@ export class MerchantTeam {
 		);
 		return {
 			organizationSlug: slug,
+			idleTimeoutMinutes: member.session_idle_timeout_minutes,
 			roleDefinitions: MerchantRoleSchema.options.map((role) => ({
 				role,
 				capabilities: capabilitiesFor(role),
@@ -280,6 +287,41 @@ export class MerchantTeam {
 			members,
 			invitations,
 		};
+	}
+	async setSessionTimeout(
+		identity: MerchantIdentity,
+		key: string,
+		input: Pick<TeamView, "organizationSlug" | "idleTimeoutMinutes">,
+	) {
+		return this.store.idempotent(
+			identity,
+			key,
+			["organization.session_timeout", input],
+			async (tx) => {
+				const member = await this.store.membership(
+					tx,
+					identity.principalId,
+					input.organizationSlug,
+					true,
+				);
+				requireCapability(member.role, "team.manage");
+				const previous = member.session_idle_timeout_minutes;
+				if (previous === input.idleTimeoutMinutes) return input;
+				const now = this.store.now();
+				await tx`UPDATE platform_organizations SET session_idle_timeout_minutes=${input.idleTimeoutMinutes},
+				updated_at=${now} WHERE id=${member.organization_id}`;
+				await this.store.audit(
+					tx,
+					identity.principalId,
+					member.organization_id,
+					"organization.session_timeout_updated",
+					member.organization_id,
+					{ previousIdleTimeoutMinutes: previous, idleTimeoutMinutes: input.idleTimeoutMinutes },
+				);
+				await syncPolicyClock(tx, this.store.now());
+				return input;
+			},
+		);
 	}
 	async invite(
 		identity: MerchantIdentity,
@@ -507,6 +549,7 @@ export class MerchantTeam {
 				id,
 				{ role: nextRole, status: nextStatus },
 			);
+			if (target.status !== nextStatus) await syncPolicyClock(tx, this.store.now());
 			return { status: "updated" };
 		});
 	}

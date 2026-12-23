@@ -18168,6 +18168,20 @@
         ],
         "type": "object"
       },
+      "IdleTimeoutMinutes": {
+        "enum": [
+          15,
+          30,
+          60,
+          240,
+          480,
+          720,
+          1440,
+          4320,
+          10080
+        ],
+        "type": "number"
+      },
       "InvitationView": {
         "properties": {
           "email": {
@@ -18496,6 +18510,9 @@
           "idleExpiresAt": {
             "type": "string"
           },
+          "idleTimeoutMinutes": {
+            "$ref": "#/components/schemas/IdleTimeoutMinutes"
+          },
           "memberships": {
             "items": {
               "$ref": "#/components/schemas/MerchantMembershipView"
@@ -18560,6 +18577,7 @@
           "pendingInvitation",
           "principal",
           "authMethod",
+          "idleTimeoutMinutes",
           "idleExpiresAt",
           "absoluteExpiresAt",
           "memberships",
@@ -28755,6 +28773,36 @@
         ],
         "type": "object"
       },
+      "setOrganizationSessionTimeoutResponse200": {
+        "properties": {
+          "data": {
+            "properties": {
+              "idleTimeoutMinutes": {
+                "$ref": "#/components/schemas/IdleTimeoutMinutes"
+              },
+              "organizationSlug": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "organizationSlug",
+              "idleTimeoutMinutes"
+            ],
+            "type": "object"
+          },
+          "success": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data"
+        ],
+        "type": "object"
+      },
       "StepUpChallengeView": {
         "properties": {
           "action": {
@@ -29131,6 +29179,9 @@
           "canManage": {
             "type": "boolean"
           },
+          "idleTimeoutMinutes": {
+            "$ref": "#/components/schemas/IdleTimeoutMinutes"
+          },
           "invitations": {
             "items": {
               "$ref": "#/components/schemas/InvitationView"
@@ -29198,6 +29249,7 @@
           }
         },
         "required": [
+          "idleTimeoutMinutes",
           "roleDefinitions",
           "organizationSlug",
           "members",
@@ -29987,14 +30039,22 @@
                   "anyOf": [
                     {
                       "properties": {
-                        "redirect_uri": {
-                          "description": "The URI to redirect to, either with an authorization code or an error",
-                          "format": "uri",
+                        "redirect": {
+                          "description": "Always true. Indicates the caller should redirect to `url`.",
+                          "enum": [
+                            true
+                          ],
+                          "type": "boolean"
+                        },
+                        "url": {
+                          "description": "The absolute or relative URI to redirect to next.",
+                          "format": "uri-reference",
                           "type": "string"
                         }
                       },
                       "required": [
-                        "redirect_uri"
+                        "redirect",
+                        "url"
                       ],
                       "type": "object"
                     },
@@ -30586,14 +30646,22 @@
                   "anyOf": [
                     {
                       "properties": {
-                        "redirect_uri": {
-                          "description": "The URI to redirect to, either with an authorization code or an error",
-                          "format": "uri",
+                        "redirect": {
+                          "description": "Always true. Indicates the caller should redirect to `url`.",
+                          "enum": [
+                            true
+                          ],
+                          "type": "boolean"
+                        },
+                        "url": {
+                          "description": "The absolute or relative URI to redirect to next.",
+                          "format": "uri-reference",
                           "type": "string"
                         }
                       },
                       "required": [
-                        "redirect_uri"
+                        "redirect",
+                        "url"
                       ],
                       "type": "object"
                     },
@@ -30616,7 +30684,7 @@
                 }
               }
             },
-            "description": "Consent processed successfully",
+            "description": "Authorization flow continued successfully",
             "headers": {
               "X-Request-Id": {
                 "description": "Request identifier, also repeated in the error body as error.requestId.",
@@ -51526,6 +51594,121 @@
         ]
       }
     },
+    "/api/platform/organizations/session-timeout": {
+      "post": {
+        "operationId": "setOrganizationSessionTimeout",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HeaderXCSRFToken"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderOrigin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "idleTimeoutMinutes": {
+                    "$ref": "#/components/schemas/IdleTimeoutMinutes"
+                  },
+                  "organizationSlug": {
+                    "pattern": "^[a-z0-9][a-z0-9-]{1,46}[a-z0-9]$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "organizationSlug",
+                  "idleTimeoutMinutes"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/setOrganizationSessionTimeoutResponse200"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "POST /api/platform/organizations/session-timeout",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
     "/api/platform/projects": {
       "post": {
         "operationId": "createProject",
@@ -52439,6 +52622,17 @@
       "get": {
         "operationId": "getApiPlatformSession",
         "parameters": [
+          {
+            "in": "query",
+            "name": "activity",
+            "required": false,
+            "schema": {
+              "enum": [
+                "passive"
+              ],
+              "type": "string"
+            }
+          },
           {
             "$ref": "#/components/parameters/HeaderXCSRFToken2"
           },

@@ -7,9 +7,9 @@ import type {
 } from "../application/billing-changes";
 import type { MerchantCapability, MerchantScope } from "../contracts";
 import type { MerchantSql } from "../database";
-import { digest, IDLE_MS, MerchantError, requireCapability } from "../security";
+import { digest, MerchantError, requireCapability } from "../security";
 import { canonicalJson, consumeStepUpGrant, mutationTarget } from "../step-up";
-import type { MerchantIdentity, MerchantStore } from "../store";
+import { lockValidSession, type MerchantIdentity, type MerchantStore } from "../store";
 import { MCP_WRITE_SCOPE, McpAuthorizations, type McpGrant, type McpTarget } from "./authorization";
 import {
 	boundedChangeResult,
@@ -430,9 +430,8 @@ export class McpChanges {
 				await tx`UPDATE platform_mcp_changes SET status='expired' WHERE id=${id}`;
 				return false;
 			}
-			const sessions =
-				await tx`SELECT id FROM platform_merchant_sessions WHERE id=${identity.sessionId} AND principal_id=${identity.principalId} AND revoked_at IS NULL AND absolute_expires_at>${this.store.now()} AND last_seen_at>${new Date(this.store.now().getTime() - IDLE_MS)} FOR UPDATE`;
-			if (!sessions.length) throw new MerchantError("UNAUTHORIZED", "Sign in again.", 401);
+			if (!(await lockValidSession(tx, identity, this.store.now())))
+				throw new MerchantError("UNAUTHORIZED", "Sign in again.", 401);
 			const member = await this.store.membership(
 				tx,
 				identity.principalId,

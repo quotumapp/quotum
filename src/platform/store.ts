@@ -17,7 +17,6 @@ import {
 	capabilitiesFor,
 	cookieValue,
 	digest,
-	IDLE_MS,
 	MerchantError,
 	randomToken,
 	SESSION_COOKIE,
@@ -36,6 +35,7 @@ export interface MerchantIdentity {
 	subject: string;
 	createdAt: Date;
 	lastSeenAt: Date;
+	idleTimeoutMinutes: MerchantSessionView["idleTimeoutMinutes"];
 	absoluteExpiresAt: Date;
 }
 interface MerchantSessionRow {
@@ -49,6 +49,7 @@ interface MerchantSessionRow {
 	subject: string;
 	created_at: Date;
 	last_seen_at: Date;
+	idle_timeout_minutes: MerchantSessionView["idleTimeoutMinutes"];
 	absolute_expires_at: Date;
 	csrf_hash: string;
 }
@@ -61,6 +62,7 @@ export interface MembershipRecord {
 	name: string;
 	slug: string;
 	member_limit: number;
+	session_idle_timeout_minutes: MerchantSessionView["idleTimeoutMinutes"];
 }
 /** A billing dispatch outcome, stored so an idempotent repeat can be answered without re-running. */
 export interface StoredDispatchResponse {
@@ -70,6 +72,22 @@ export interface StoredDispatchResponse {
 type StoredDispatch =
 	| { state: "pending" }
 	| { state: "completed"; response: StoredDispatchResponse };
+/** Recheck the session while claiming a write, including the current membership policy. */
+export async function lockValidSession(
+	tx: MerchantSql,
+	identity: MerchantIdentity,
+	now: Date,
+): Promise<boolean> {
+	const sessions = await tx`SELECT id FROM platform_merchant_sessions s
+		WHERE id=${identity.sessionId} AND principal_id=${identity.principalId}
+			AND revoked_at IS NULL AND absolute_expires_at>${now}
+			AND EXISTS (SELECT 1 FROM platform_session_policies p
+				WHERE p.principal_id=s.principal_id AND p.status='active' AND s.last_seen_at>p.session_idle_expired_through
+					AND s.last_seen_at+p.idle_timeout_minutes*interval '1 minute'>${now})
+		FOR UPDATE`;
+	return sessions.length > 0;
+}
+
 export class MerchantStore {
 	readonly sql: MerchantSql;
 	constructor(
@@ -172,14 +190,17 @@ export class MerchantStore {
 		>`SELECT payload FROM platform_auth_links WHERE token_hash=${this.hash(token)} AND kind=${kind} AND consumed_at IS NULL AND expires_at>${this.now()}`;
 		return row?.payload ?? null;
 	}
-	async authenticate(request: Request): Promise<MerchantIdentity> {
+	async authenticate(request: Request, activity = true): Promise<MerchantIdentity> {
 		const raw = cookieValue(request.headers, SESSION_COOKIE);
 		if (!raw) throw new MerchantError("SESSION_REQUIRED", "Sign in to continue.", 401);
-		const row = await this.touchSession(this.hash(raw), this.now());
+		const hash = this.hash(raw);
+		const row = activity
+			? await this.touchSession(hash, this.now())
+			: await this.readValidSession(hash, this.now());
 		if (!row)
 			throw new MerchantError(
 				"SESSION_EXPIRED",
-				"Your session expired after 30 minutes of inactivity or 12 hours. Sign in again.",
+				"Your session has expired. Sign in again to continue.",
 				401,
 			);
 		if (request.method !== "GET" && request.method !== "HEAD") {
@@ -198,13 +219,28 @@ export class MerchantStore {
 			subject: row.subject,
 			createdAt: row.created_at,
 			lastSeenAt: row.last_seen_at,
+			idleTimeoutMinutes: row.idle_timeout_minutes,
 			absoluteExpiresAt: row.absolute_expires_at,
 		};
 	}
 	private async readValidSession(hash: string, now: Date): Promise<MerchantSessionRow | undefined> {
 		const [row] = await this.sql<
-			MerchantSessionRow[]
-		>`SELECT s.*,p.auth_user_id,u.name,u.email FROM platform_merchant_sessions s JOIN platform_principals p ON s.principal_id=p.id JOIN platform_auth_users u ON p.auth_user_id=u.id WHERE s.token_hash=${hash} AND p.status='active' AND s.revoked_at IS NULL AND s.absolute_expires_at>${now} AND s.last_seen_at>${new Date(now.getTime() - IDLE_MS)}`;
+			(MerchantSessionRow & { idle_expired: boolean })[]
+		>`SELECT s.*,p.auth_user_id,p.idle_timeout_minutes,u.name,u.email,
+				s.last_seen_at+p.idle_timeout_minutes*interval '1 minute'<=${now} AS idle_expired
+			FROM platform_merchant_sessions s
+			JOIN platform_session_policies p ON p.principal_id=s.principal_id
+			JOIN platform_auth_users u ON p.auth_user_id=u.id
+			WHERE s.token_hash=${hash} AND p.status='active' AND s.revoked_at IS NULL AND s.absolute_expires_at>${now}
+				AND s.last_seen_at>p.session_idle_expired_through`;
+		if (row?.idle_expired) {
+			// A policy increase can commit just after this read. Preserve the observed expiry
+			// unless a concurrent request has already rotated or refreshed the session.
+			await this.sql`UPDATE platform_merchant_sessions SET revoked_at=${now}
+				WHERE id=${row.id} AND token_hash=${hash} AND revoked_at IS NULL
+					AND last_seen_at<=${new Date(now.getTime() - row.idle_timeout_minutes * 60_000)}`;
+			return undefined;
+		}
 		return row;
 	}
 	private async touchSession(hash: string, now: Date): Promise<MerchantSessionRow | undefined> {
@@ -215,7 +251,14 @@ export class MerchantStore {
 		// can read the same old timestamp, but only one must write at this boundary.
 		const [updated] = await this.sql<
 			MerchantSessionRow[]
-		>`UPDATE platform_merchant_sessions s SET last_seen_at=${now} FROM platform_principals p,platform_auth_users u WHERE s.token_hash=${hash} AND s.principal_id=p.id AND p.auth_user_id=u.id AND p.status='active' AND s.revoked_at IS NULL AND s.absolute_expires_at>${now} AND s.last_seen_at>${new Date(now.getTime() - IDLE_MS)} AND s.last_seen_at<=${cutoff} RETURNING s.*,p.auth_user_id,u.name,u.email`;
+		>`UPDATE platform_merchant_sessions s SET last_seen_at=${now}
+			FROM platform_session_policies p,platform_auth_users u
+			WHERE s.token_hash=${hash} AND s.principal_id=p.principal_id AND p.status='active' AND p.auth_user_id=u.id
+				AND s.revoked_at IS NULL AND s.absolute_expires_at>${now}
+				AND s.last_seen_at>p.session_idle_expired_through
+				AND s.last_seen_at+p.idle_timeout_minutes*interval '1 minute'>${now}
+				AND s.last_seen_at<=${cutoff}
+			RETURNING s.*,p.auth_user_id,p.idle_timeout_minutes,u.name,u.email`;
 		// A missed update can mean a concurrent touch, revocation, rotation or deactivation.
 		// Never authorize from the stale first read. Re-read through the same validity checks.
 		return updated ?? this.readValidSession(hash, this.now());
@@ -297,7 +340,7 @@ export class MerchantStore {
 		const rows = lock
 			? await executor.query<MembershipRecord>({
 					text: `
-						SELECT m.*, o.name, o.slug, o.member_limit
+						SELECT m.*, o.name, o.slug, o.member_limit, o.session_idle_timeout_minutes
 						FROM platform_memberships m
 						JOIN platform_organizations o ON o.id = m.organization_id
 						WHERE m.principal_id = $1
@@ -310,7 +353,7 @@ export class MerchantStore {
 				})
 			: await executor.query<MembershipRecord>({
 					text: `
-						SELECT m.*, o.name, o.slug, o.member_limit
+						SELECT m.*, o.name, o.slug, o.member_limit, o.session_idle_timeout_minutes
 						FROM platform_memberships m
 						JOIN platform_organizations o ON o.id = m.organization_id
 						WHERE m.principal_id = $1
@@ -335,7 +378,7 @@ export class MerchantStore {
 		});
 		const rows = await executor.query<MembershipRecord>({
 			text: `
-				SELECT m.*, o.name, o.slug, o.member_limit
+				SELECT m.*, o.name, o.slug, o.member_limit, o.session_idle_timeout_minutes
 				FROM platform_memberships m
 				JOIN platform_organizations o ON o.id = m.organization_id
 				WHERE m.principal_id = $1
@@ -424,8 +467,12 @@ export class MerchantStore {
 			pendingInvitation: false,
 			principal: { id: identity.principalId, name: identity.name, email: identity.email },
 			authMethod: identity.authMethod,
+			idleTimeoutMinutes: identity.idleTimeoutMinutes,
 			idleExpiresAt: new Date(
-				Math.min(identity.lastSeenAt.getTime() + IDLE_MS, identity.absoluteExpiresAt.getTime()),
+				Math.min(
+					identity.lastSeenAt.getTime() + identity.idleTimeoutMinutes * 60_000,
+					identity.absoluteExpiresAt.getTime(),
+				),
 			).toISOString(),
 			absoluteExpiresAt: identity.absoluteExpiresAt.toISOString(),
 			memberships,
@@ -465,9 +512,7 @@ export class MerchantStore {
 		const requestHash = digest(JSON.stringify(input));
 		return this.sql.begin(async (tx) => {
 			// Check the session inside the same transaction as the mutation. Logout/revocation cannot race through.
-			const sessions =
-				await tx`SELECT id FROM platform_merchant_sessions WHERE id=${identity.sessionId} AND revoked_at IS NULL AND absolute_expires_at>${this.now()} AND last_seen_at>${new Date(this.now().getTime() - IDLE_MS)} FOR UPDATE`;
-			if (!sessions.length)
+			if (!(await lockValidSession(tx, identity, this.now())))
 				throw new MerchantError("SESSION_EXPIRED", "Sign in again to continue.", 401);
 			await tx`INSERT INTO platform_idempotency(principal_id,key,request_hash) VALUES(${identity.principalId},${key},${requestHash}) ON CONFLICT DO NOTHING`;
 			const [row] = await tx<
@@ -505,9 +550,7 @@ export class MerchantStore {
 	): Promise<StoredDispatchResponse> {
 		const requestHash = digest(JSON.stringify(input));
 		const stored = await this.sql.begin(async (tx) => {
-			const sessions =
-				await tx`SELECT id FROM platform_merchant_sessions WHERE id=${identity.sessionId} AND revoked_at IS NULL AND absolute_expires_at>${this.now()} AND last_seen_at>${new Date(this.now().getTime() - IDLE_MS)} FOR UPDATE`;
-			if (!sessions.length)
+			if (!(await lockValidSession(tx, identity, this.now())))
 				throw new MerchantError("SESSION_EXPIRED", "Sign in again to continue.", 401);
 			await tx`INSERT INTO platform_idempotency(principal_id,key,request_hash) VALUES(${identity.principalId},${key},${requestHash}) ON CONFLICT DO NOTHING`;
 			const [row] = await tx<

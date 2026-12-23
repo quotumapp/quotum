@@ -51,6 +51,29 @@ async function update(
 }
 
 describe("merchant membership updates", () => {
+	it("does not revive an idle session when the strictest membership is suspended", async () => {
+		const owner = new MerchantBrowser(f);
+		await owner.signup();
+		await createOrganization(owner, "acme");
+		await owner.json("/api/platform/organizations/session-timeout", {
+			organizationSlug: "acme",
+			idleTimeoutMinutes: 15,
+		});
+		const email = "other-owner@example.com";
+		const other = new MerchantBrowser(f);
+		await other.signup(email);
+		await createOrganization(other, "globex");
+		const memberId = await join(owner, other, email, "acme", "Viewer");
+		expect((await other.json("/api/platform/session")).idleTimeoutMinutes).toBe(15);
+		f.advance(10 * 60_000);
+		await owner.json("/api/platform/session");
+		f.advance(6 * 60_000);
+		expect(
+			await update(owner, memberId, { organizationSlug: "acme", status: "suspended" }),
+		).toEqual([200, null]);
+		expect((await other.request("/api/platform/team?organization=globex")).status).toBe(401);
+	});
+
 	it("leaves sessions, invitations and step-up grants alone when nothing is reduced", async () => {
 		const owner = new MerchantBrowser(f);
 		await owner.signup();

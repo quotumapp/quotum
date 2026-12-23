@@ -3,7 +3,7 @@ import type { MerchantSql } from "../../src/platform/database";
 import {
 	ABSOLUTE_MS,
 	CSRF_COOKIE,
-	IDLE_MS,
+	DEFAULT_IDLE_MS,
 	SESSION_COOKIE,
 	SESSION_TOUCH_MS,
 } from "../../src/platform/security";
@@ -47,7 +47,7 @@ describe("session activity writes", () => {
 		const body = await browser.json("/api/platform/session");
 		const [after] = await f.sql`SELECT xmin::text,last_seen_at FROM platform_merchant_sessions`;
 		expect(after).toEqual(before);
-		expect(body.idleExpiresAt).toBe(new Date(start.getTime() + IDLE_MS).toISOString());
+		expect(body.idleExpiresAt).toBe(new Date(start.getTime() + DEFAULT_IDLE_MS).toISOString());
 		f.advance(1);
 		expect((await f.store.authenticate(request)).lastSeenAt.getTime()).toBe(
 			start.getTime() + SESSION_TOUCH_MS,
@@ -78,12 +78,25 @@ describe("session activity writes", () => {
 			if (change === "disabled") await f.sql`UPDATE platform_principals SET status='suspended'`;
 			if (change === "absolute")
 				await f.sql`UPDATE platform_merchant_sessions SET absolute_expires_at=${start}`;
-			if (change === "idle") f.advance(IDLE_MS);
+			if (change === "idle") f.advance(DEFAULT_IDLE_MS);
 			await expect(f.store.authenticate(request)).rejects.toMatchObject({
 				code: "SESSION_EXPIRED",
 			});
 		});
 	}
+	it("does not revoke a session refreshed by an earlier request during an idle rejection", async () => {
+		const { request } = await session();
+		const beforeExpiry = new Date(start.getTime() + DEFAULT_IDLE_MS - 1);
+		const earlier = new MerchantStore(f.sql, testConfig, () => beforeExpiry);
+		f.advance(DEFAULT_IDLE_MS);
+		const sql = observingSql(async (query) => {
+			if (query.startsWith("SELECT s.*")) await earlier.authenticate(request);
+		});
+		const late = new MerchantStore(sql, testConfig, f.store.now);
+		await expect(late.authenticate(request)).rejects.toMatchObject({ code: "SESSION_EXPIRED" });
+		expect((await f.store.authenticate(request)).lastSeenAt).toEqual(beforeExpiry);
+	});
+
 	for (const change of ["revoked", "rotated", "disabled"] as const) {
 		it(`rejects ${change} state committed between the read and conditional update`, async () => {
 			const { request } = await session();
@@ -109,10 +122,10 @@ describe("session activity writes", () => {
 		f.advance(SESSION_TOUCH_MS - 1);
 		await f.store.authenticate(request);
 		// Unpersisted activity does not count: idle expiry is measured from the last write.
-		f.advance(IDLE_MS - (SESSION_TOUCH_MS - 1));
+		f.advance(DEFAULT_IDLE_MS - (SESSION_TOUCH_MS - 1));
 		await expect(f.store.authenticate(request)).rejects.toMatchObject({ code: "SESSION_EXPIRED" });
 		await f.sql`UPDATE platform_merchant_sessions SET last_seen_at=${new Date(start.getTime() + ABSOLUTE_MS)}`;
-		f.advance(ABSOLUTE_MS - IDLE_MS);
+		f.advance(ABSOLUTE_MS - DEFAULT_IDLE_MS);
 		await expect(f.store.authenticate(request)).rejects.toMatchObject({ code: "SESSION_EXPIRED" });
 	});
 	it("enforces CSRF on mutations without a session write", async () => {

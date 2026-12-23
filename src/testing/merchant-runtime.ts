@@ -367,7 +367,7 @@ export async function createMerchantTestRuntime(
 					}
 					if (request.method === "POST" && url.pathname === "/session/expire") {
 						const { email } = z.object({ email: z.email() }).parse(await request.json());
-						await database`UPDATE platform_merchant_sessions SET last_seen_at=now()-interval '31 minutes' WHERE principal_id IN(SELECT p.id FROM platform_principals p JOIN platform_auth_users u ON u.id=p.auth_user_id WHERE u.email=${email})`;
+						await database`UPDATE platform_merchant_sessions SET last_seen_at=now()-interval '7 days' WHERE principal_id IN(SELECT p.id FROM platform_principals p JOIN platform_auth_users u ON u.id=p.auth_user_id WHERE u.email=${email})`;
 						return Response.json({ status: "expired" });
 					}
 					if (request.method === "POST" && url.pathname === "/production/activate") {

@@ -139,6 +139,7 @@ localDescribe("platform project identity persistence", () => {
 			"platform_provisioning_steps",
 			"platform_rate_limits",
 			"platform_service_principals",
+			"platform_session_policies",
 			"platform_step_up_grants",
 			"platform_stripe_app_events",
 			"platform_stripe_setup_steps",

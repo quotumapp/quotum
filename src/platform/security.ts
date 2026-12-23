@@ -31,10 +31,10 @@ export function authRateLimitError(response: Response): MerchantError | null {
 }
 export const SESSION_COOKIE = "__Host-quotum_session";
 export const CSRF_COOKIE = "__Host-quotum_csrf";
-export const IDLE_MS = 30 * 60_000;
+export const DEFAULT_IDLE_MS = 24 * 60 * 60_000;
 // Persist session activity at most this often. Idle expiry counts from persisted activity.
 export const SESSION_TOUCH_MS = 60_000;
-export const ABSOLUTE_MS = 12 * 60 * 60_000;
+export const ABSOLUTE_MS = 7 * 24 * 60 * 60_000;
 export const STEP_UP_MS = 10 * 60_000;
 export const INVITATION_MS = 7 * 24 * 60 * 60_000;
 export function randomToken(): string {
@@ -58,8 +58,8 @@ export function cookieValue(headers: Headers, name: string): string | null {
 export function sessionCookie(token: string, maxAge = ABSOLUTE_MS / 1000): string {
 	return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
-export function csrfCookie(token: string): string {
-	return `${CSRF_COOKIE}=${token}; Path=/; Secure; SameSite=Lax; Max-Age=${ABSOLUTE_MS / 1000}`;
+export function csrfCookie(token: string, maxAge = ABSOLUTE_MS / 1000): string {
+	return `${CSRF_COOKIE}=${token}; Path=/; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 export function assertCsrf(request: Request, origin: string): void {
 	if (request.headers.get("origin") !== origin)

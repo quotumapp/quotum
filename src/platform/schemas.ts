@@ -76,10 +76,13 @@ export const OnboardingDraftViewSchema = z.object({
 	operationId: z.union([z.null(), z.string()]),
 });
 
+export const IdleTimeoutMinutesSchema = z.literal([15, 30, 60, 240, 480, 720, 1440, 4320, 10080]);
+
 export const MerchantSessionViewSchema = z.object({
 	pendingInvitation: z.boolean(),
 	principal: z.object({ id: z.string(), name: z.string(), email: z.string() }),
 	authMethod: MerchantAuthMethodSchema,
+	idleTimeoutMinutes: IdleTimeoutMinutesSchema,
 	idleExpiresAt: z.string(),
 	absoluteExpiresAt: z.string(),
 	memberships: z.array(MerchantMembershipViewSchema),
@@ -137,6 +140,7 @@ export const InvitationViewSchema = z.object({
 });
 
 export const TeamViewSchema = z.object({
+	idleTimeoutMinutes: IdleTimeoutMinutesSchema,
 	roleDefinitions: z.array(
 		z.object({ role: MerchantRoleSchema, capabilities: z.array(MerchantCapabilitySchema) }),
 	),
