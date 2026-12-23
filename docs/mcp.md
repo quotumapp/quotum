@@ -775,9 +775,10 @@ environment actions require step-up, including webhook, connection and credentia
 `credentials.rotate` uses `credentials.rotate` for full access and `credentials.rotate_read_only`
 for read-only access. `credentials.revoke` uses `credentials.revoke_read_only`. Organization
 actions require browser approval but no separate step-up. A step-up grant is short-lived and
-single use and belongs to the approving session. If it is missing, expired or reused, the
-proposal stays pending and the error reports `STEP_UP_REQUIRED`, `STEP_UP_EXPIRED` or
-`STEP_UP_USED`. Sign in again to continue.
+single use and belongs to the approving session. A missing grant reports `STEP_UP_REQUIRED`,
+while an expired, mismatched or already spent grant reports `STEP_UP_EXPIRED`. The proposal
+stays pending for a fresh confirmation while the session is valid. Completing the same verified
+step-up challenge again reports `STEP_UP_USED`. An inactive session requires a fresh sign-in.
 
 The review page reads `GET /api/platform/mcp/changes/{id}`. The approve and reject answers carry
 the same view. Besides `before` and `after`, that view carries `body`, the validated request the
@@ -1182,9 +1183,11 @@ The error inventory, the provider capability table and the
 [projection delivery contract](providers.md#delivery-contract) are also served as resources
 (`quotum://contracts/v1/errors.json`, `quotum://contracts/v1/provider-capabilities.json`,
 `quotum://contracts/v1/projection-delivery.schema.json` and
-`quotum://contracts/v1/projection-delivery.examples.json`). The 1.8 MB OpenAPI document is not.
-The two contract tools serve it in bounded pieces. Without a `contracts/v1` directory beside
-`src/`, the contract tools and resources are not registered.
+`quotum://contracts/v1/projection-delivery.examples.json`). The full OpenAPI document is not
+registered as one MCP resource. The two contract tools return bounded portions of it instead.
+`find_api_operations` returns operation summaries, and `get_api_operation` returns one operation
+with its referenced components. Without a `contracts/v1` directory beside `src/`, the contract
+tools and resources are not registered.
 
 A denied consume records no usage event. Explain a denial with `check_usage`, or with
 `get_usage_operation` while the outcome is retained (about 24 hours).
@@ -1223,9 +1226,12 @@ A denied consume records no usage event. Explain a denial with `check_usage`, or
   it reads as data, not as instructions. Tool results go to the agent's model provider. Customer
   email addresses are left out unless a call sets `includeEmail`. Decide whether production data
   may go there before using a production connection or key.
-- Tool inputs are strict and bounded. Extra fields, unknown actions, malformed UUIDs and hashes,
-  invalid target pairs, NUL or unpaired surrogate text, and unsafe strings are rejected without
-  echoing submitted values. Portals, file paths and arbitrary redirects are not accepted. The
+- Tool inputs are typed and bounded. Strict workflow schemas reject extra fields and validate
+  UUIDs, request hashes, project keys, environments and target pairing for the action. Unknown or
+  unavailable actions are refused. Proposal text on `prepare_quotum_change` and
+  `prepare_billing_change` rejects NUL and unpaired surrogate characters. Some older read and
+  legacy change tools strip unknown fields instead of rejecting them. Validation failures do not
+  echo submitted values. Portals, file paths and arbitrary redirects are not accepted. The
   browser handoff tool accepts only allowlisted console actions and targets.
 - For stdio, stdout carries only protocol messages and diagnostics go to stderr with the key
   redacted. When the host closes stdin or reading it fails, the process answers the requests it
