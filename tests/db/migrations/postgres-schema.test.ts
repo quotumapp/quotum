@@ -129,6 +129,7 @@ describe("baseline schema files", () => {
 			"gift_options",
 			"provider_gift_bindings",
 			"gift_purchases",
+			"promotion_code_batches",
 			"promotion_codes",
 			"promotion_provider_objects",
 			"promotion_redemptions",

@@ -49,6 +49,7 @@ export const billingConfigurationInputSchema = z
 			"promotions",
 			"promotions.detail",
 			"promotions.codes",
+			"promotions.code-batches",
 			"promotions.redemptions",
 			"account.promotion-redemptions",
 		]),
@@ -229,7 +230,7 @@ export function registerChangeTools(
 		const metadata = {
 			title: "Billing configuration",
 			description:
-				"Inspect entities, shared/entity grants, debits, trials, controls, alerts, top-up policies, license pools, enterprise contracts, or promotions before proposing a change. The first parameter is the billing account ID, or promotion ID for promotion detail/code/redemption reads. topups requires featureKey in query. List reads accept cursor and limit where supported.",
+				"Inspect entities, shared/entity grants, debits, trials, controls, alerts, top-up policies, license pools, enterprise contracts, or promotions before proposing a change. The first parameter is the billing account ID, or promotion key for promotion detail, code batch, code and redemption reads. For generated codes, pass query.batchId to promotions.codes. topups requires featureKey in query. List reads accept cursor and limit where supported.",
 		};
 		recordRead?.({
 			name: "get_billing_configuration",

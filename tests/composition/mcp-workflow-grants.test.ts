@@ -26,7 +26,7 @@ const PERMISSION_ACTIONS = {
 			grants.create grants.revoke debits.create trials.start trials.end alerts.create
 			topups.write topups.reset licenses.assign licenses.release contracts.terminate
 			promotions.create promotions.apple-offers.link promotions.apple-offers.retire promotions.archive
-			promotions.terms.update promotions.sync promotions.codes.add promotions.codes.deactivate
+			promotions.terms.update promotions.sync promotions.codes.add promotions.codes.generate promotions.codes.deactivate
 			promotions.redemptions.revoke promotions.redeem usage.correct
 		`),
 		target: ["sandbox", "production"],

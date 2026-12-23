@@ -77,6 +77,7 @@ export const CONFIGURATION_RESOURCES = [
 	"promotions",
 	"promotions.detail",
 	"promotions.codes",
+	"promotions.code-batches",
 	"promotions.redemptions",
 	"account.promotion-redemptions",
 ] as const;
@@ -211,6 +212,7 @@ export const BILLING_OPERATION_COVERAGE = {
 	promotions: configurationRead("promotions"),
 	"promotions.detail": configurationRead("promotions.detail"),
 	"promotions.codes": configurationRead("promotions.codes"),
+	"promotions.code-batches": configurationRead("promotions.code-batches"),
 	"promotions.redemptions": configurationRead("promotions.redemptions"),
 	"account.promotion-redemptions": configurationRead("account.promotion-redemptions"),
 	"account.referrals": read("list_account_referrals"),
@@ -230,6 +232,7 @@ export const BILLING_OPERATION_COVERAGE = {
 	"promotions.sync": billingAction("promotions.sync"),
 	"promotions.redemptions.revoke": billingAction("promotions.redemptions.revoke"),
 	"promotions.codes.add": billingAction("promotions.codes.add"),
+	"promotions.codes.generate": billingAction("promotions.codes.generate"),
 	"promotions.codes.deactivate": billingAction("promotions.codes.deactivate"),
 	"commercial.preview": billingAction("commercial.execute", "preview"),
 	"commercial.execute": billingAction("commercial.execute"),

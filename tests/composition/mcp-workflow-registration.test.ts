@@ -434,7 +434,7 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 					readAllowed: true,
 				});
 				expect(payload.total).toBe(payload.actions.length);
-				expect(payload.counts.mutation).toBe(49);
+				expect(payload.counts.mutation).toBe(50);
 				expect(payload.counts).toEqual({
 					mutation: mutationEntries(payload).length,
 					read: payload.actions.filter((entry) => entry.kind === "read").length,

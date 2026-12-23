@@ -5377,6 +5377,59 @@ export const giftPurchases = pgTable(
 	],
 );
 
+export const promotionCodeBatches = pgTable(
+	"promotion_code_batches",
+	{
+		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		projectId: uuid("project_id")
+			.notNull()
+			.references(() => projects.id, { onDelete: "restrict" }),
+		promotionId: uuid("promotion_id").notNull(),
+		requestKeyHash: text("request_key_hash").notNull(),
+		requestHash: text("request_hash").notNull(),
+		quantity: integer("quantity").notNull(),
+		prefix: text("prefix").notNull(),
+		startsAt: timestamp("starts_at", { withTimezone: true }),
+		expiresAt: timestamp("expires_at", { withTimezone: true }),
+		firstPurchaseOnly: boolean("first_purchase_only").notNull(),
+		hostedCheckoutEnabled: boolean("hosted_checkout_enabled").notNull(),
+		createdBy: text("created_by").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(table): PgTableExtraConfigValue[] => [
+		check("promotion_code_batches_quantity_check", sql`${table.quantity} BETWEEN 1 AND 10000`),
+		check(
+			"promotion_code_batches_prefix_check",
+			sql`${table.prefix} = '' OR ${table.prefix} ~ '^[A-Z0-9][A-Z0-9-]{0,39}$'`,
+		),
+		check(
+			"promotion_code_batches_created_by_check",
+			sql`char_length(${table.createdBy}) BETWEEN 1 AND 200`,
+		),
+		check(
+			"promotion_code_batches_window_check",
+			sql`${table.startsAt} IS NULL OR ${table.expiresAt} IS NULL OR ${table.expiresAt} > ${table.startsAt}`,
+		),
+		unique("promotion_code_batches_project_key_unique").on(table.projectId, table.requestKeyHash),
+		unique("promotion_code_batches_project_promotion_id_unique").on(
+			table.projectId,
+			table.promotionId,
+			table.id,
+		),
+		foreignKey({
+			name: "promotion_code_batches_project_promotion_fk",
+			columns: [table.projectId, table.promotionId],
+			foreignColumns: [promotions.projectId, promotions.id],
+		}).onDelete("restrict"),
+		index("idx_billing_promotion_code_batches_created").on(
+			table.projectId,
+			table.promotionId,
+			table.createdAt.desc(),
+			table.id.desc(),
+		),
+	],
+);
+
 export const promotionCodes = pgTable(
 	"promotion_codes",
 	{
@@ -5402,6 +5455,7 @@ export const promotionCodes = pgTable(
 		deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
 		giftPurchaseId: uuid("gift_purchase_id"),
 		giftOrdinal: integer("gift_ordinal"),
+		batchId: uuid("batch_id"),
 		...timestampColumns(),
 	},
 	(table): PgTableExtraConfigValue[] => [
@@ -5434,6 +5488,28 @@ export const promotionCodes = pgTable(
 		),
 		unique("promotion_codes_project_id_id_unique").on(table.projectId, table.id),
 		unique("promotion_codes_project_code_unique").on(table.projectId, table.normalizedCode),
+		foreignKey({
+			name: "promotion_codes_project_batch_fk",
+			columns: [table.projectId, table.promotionId, table.batchId],
+			foreignColumns: [
+				promotionCodeBatches.projectId,
+				promotionCodeBatches.promotionId,
+				promotionCodeBatches.id,
+			],
+		}).onDelete("restrict"),
+		check(
+			"promotion_codes_batch_terms_check",
+			sql`${table.batchId} IS NULL OR (${table.giftPurchaseId} IS NULL AND ${table.maxRedemptions} IS NOT DISTINCT FROM 1 AND ${table.billingAccountId} IS NULL)`,
+		),
+		index("idx_billing_promotion_codes_batch")
+			.on(
+				table.projectId,
+				table.promotionId,
+				table.batchId,
+				table.createdAt.desc(),
+				table.id.desc(),
+			)
+			.where(sql`${table.batchId} IS NOT NULL`),
 		foreignKey({
 			name: "promotion_codes_project_promotion_fk",
 			columns: [table.projectId, table.promotionId],

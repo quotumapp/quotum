@@ -88,6 +88,7 @@ const PAIR_COLLECTIONS = new Set(["auto-topups", "contracts", "operator-grants"]
 const STATIC_AFTER_COLLECTION = new Set([
 	"accept",
 	"apple",
+	"generate",
 	"google",
 	"list",
 	"preview",

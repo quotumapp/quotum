@@ -19,6 +19,7 @@ import {
 	addPromotionCodesBodySchema,
 	appleOfferBodySchema,
 	createPromotionBodySchema,
+	generatePromotionCodesBodySchema,
 	promotionTermsBodySchema,
 	redeemPromotionCodeBodySchema,
 	revokePromotionRedemptionBodySchema,
@@ -99,6 +100,12 @@ export const billingChangeActions: readonly Action[] = [
 	operation("promotions.terms.update", account, promotionTermsBodySchema, "promotions.detail"),
 	operation("promotions.sync", account, empty, "promotions.detail"),
 	operation("promotions.codes.add", account, addPromotionCodesBodySchema, "promotions.detail"),
+	operation(
+		"promotions.codes.generate",
+		z.tuple([text.max(120)]),
+		generatePromotionCodesBodySchema,
+		"promotions.detail",
+	),
 	operation("promotions.codes.deactivate", accountUuid, empty, "promotions.detail"),
 	operation(
 		"promotions.redemptions.revoke",

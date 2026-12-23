@@ -34,7 +34,7 @@ const readPatterns = [
 	"admin/catalog(?:/(?:products|store-products))?",
 	"admin/providers/capabilities",
 	`admin/billing-accounts/${account}/(?:billing-summary|billing-account|available-actions|controls|usage/(?:events|series)|promotion-redemptions|referrals|refunds|invoices(?:/${id})?)`,
-	`admin/promotions(?:/${account}(?:/(?:codes|redemptions))?)?`,
+	`admin/promotions(?:/${account}(?:/(?:codes|code-batches|redemptions))?)?`,
 	`admin/webhook-endpoints(?:/${id})?`,
 	"admin/webhook-deliveries",
 	"admin/webhook-event-types",
@@ -105,7 +105,7 @@ export function merchantBillingRoute(
 		};
 	if (
 		(method === "POST" &&
-			/^(?:admin\/(?:contracts|catalog-migrations)\/publish|admin\/billing-accounts\/[^/]+\/(?:commercial-actions|usage\/events\/[^/]+\/corrections)|admin\/promotions(?:\/[^/]+\/(?:archive|terms|provider-sync|apple-offers|apple-offers\/[^/]+\/retire|codes|codes\/[^/]+\/deactivate))?|admin\/promotion-redemptions\/[^/]+\/revoke)$/.test(
+			/^(?:admin\/(?:contracts|catalog-migrations)\/publish|admin\/billing-accounts\/[^/]+\/(?:commercial-actions|usage\/events\/[^/]+\/corrections)|admin\/promotions(?:\/[^/]+\/(?:archive|terms|provider-sync|apple-offers|apple-offers\/[^/]+\/retire|codes|codes\/generate|codes\/[^/]+\/deactivate))?|admin\/promotion-redemptions\/[^/]+\/revoke)$/.test(
 				suffix,
 			)) ||
 		(method === "PUT" && /^admin\/billing-accounts\/[^/]+\/controls$/.test(suffix))

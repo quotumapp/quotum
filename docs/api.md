@@ -22,7 +22,7 @@ admin routes. Each billing topic has its own guide:
   across a plan change, Stripe plan-version updates, cancellation and saving a payment method.
 - [Catalog publication](catalog.md): preview and publish, validation, allowance windows, the
   default plan marker, catalog automation and migrations.
-- [Promotions](promotions.md): discounts, reward codes, validation, redemption and revocation.
+- [Promotions](promotions.md) covers discounts, [single-use code generation](promotions.md#generate-single-use-codes), validation, redemption and revocation.
 - [Trials, default plan and operator grants](grants.md): plan grants without a provider, support
   credit and administrative debits.
 - [Referral programs](referrals.md): rewarding a customer who brings another, with a shareable code

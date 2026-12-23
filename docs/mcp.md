@@ -695,8 +695,8 @@ covers these areas.
   Checkout, subscription changes, cancellation, uncancel and payment setup. Merchant proposals
   omit refunds, embedded Checkout and caller-chosen return URLs. Other billing actions set
   controls, create entities, grants, debits, trials, alerts, top-up policies, license assignments
-  and contract changes. Promotion actions create, archive, update terms, sync, add or deactivate
-  codes, link or retire Apple offers, revoke redemptions and redeem codes. `usage.correct`
+  and contract changes. Promotion actions create, archive, update terms, sync, add, generate or
+  deactivate codes, link or retire Apple offers, revoke redemptions and redeem codes. `usage.correct`
   corrects recorded usage. These require `operations.write`.
 - **Recovery.** `events.replay` replays a stored event and `projections.retry` retries a failed
   projection job. Both require `operations.recover`, always require browser approval and require
@@ -739,6 +739,63 @@ target, returns a non-binding preview with sandbox provider bindings removed and
 or creates a proposal. Remap provider products and prices in the console browser flow, then
 prepare a production `catalog.publish` change with the current `expectedRevision`. Production
 publication always needs `catalog.publish.production`, browser confirmation and step-up.
+
+### Generate 1,000 single-use promotion codes
+
+On a remote connection with `operations.write`, call `prepare_quotum_change` with the following
+input. Replace the sandbox project and product key with your own. The offer gives 50% off the
+first payment. Every code can be redeemed once across all customers.
+
+```json
+{
+  "projectKey": "my-app",
+  "environment": "sandbox",
+  "requestKey": "launch-batch-001",
+  "reason": "Issue 1,000 codes for the product launch",
+  "change": {
+    "action": "promotions.codes.generate",
+    "parameters": ["half_price"],
+    "body": {
+      "quantity": 1000,
+      "prefix": "VIP-",
+      "createPromotion": {
+        "name": "Half price",
+        "allowedChannels": ["web"],
+        "targets": [{ "kind": "product", "key": "coffee" }],
+        "effect": {
+          "kind": "discount",
+          "discount": { "type": "percent", "percentOffBps": 5000, "duration": "once" }
+        }
+      }
+    }
+  }
+}
+```
+
+Omit `createPromotion` when `half_price` already exists. Include it only for a new key.
+Preparation validates the request without creating the offer or reserving codes. Have the
+connected merchant open `approvalUrl` and confirm once. This action always needs browser
+approval, including in sandbox. Production also requires step-up. A retry of the same
+proposal uses the same `requestKey`.
+
+Read `get_quotum_change` with the returned `id`. Once completed, the batch receipt is in
+`result.body.data`. Use **View batch and download CSV** on the approval page, or pass its
+`batchId` to `get_billing_configuration` to read the codes.
+
+```json
+{
+  "projectKey": "my-app",
+  "environment": "sandbox",
+  "resource": "promotions.codes",
+  "parameters": ["half_price"],
+  "query": { "batchId": "<batchId>", "limit": "100" }
+}
+```
+
+Repeat with `query.cursor` set to the last `pagination.nextCursor` until it is null.
+The resource `promotions.code-batches` returns receipts without code values. Use that
+resource to find a batch again. See [generation settings and limits](promotions.md#generate-single-use-codes).
+Keep downloadable codes private and out of shared transcripts.
 
 ### Review, approval and step-up
 

@@ -312,7 +312,7 @@ function configurationResourcesFromSchema(): readonly string[] {
 
 describe("merchant console MCP workflow inventory", () => {
 	it("pins every committed /api operation and resolves billing paths from the operation table", () => {
-		expect(openApiOperations).toHaveLength(138);
+		expect(openApiOperations).toHaveLength(140);
 		expect(openApiOperations.length).toBeGreaterThan(0);
 		expect(new Set(openApiRoutes).size).toBe(openApiRoutes.length);
 		const billingRoutes = openApiOperations
@@ -468,7 +468,7 @@ describe("merchant console MCP workflow inventory", () => {
 		);
 		expect(billingChangeDescriptors).toEqual([...billingChangeActions, ...webhookChangeActions]);
 		expect(managementActions.length).toBeGreaterThan(0);
-		expect(mcpWorkflowActions).toHaveLength(49);
+		expect(mcpWorkflowActions).toHaveLength(50);
 		expect(managementActions).toHaveLength(12);
 		expect(new Set(managementActions.map((descriptor) => descriptor.action)).size).toBe(
 			managementActions.length,

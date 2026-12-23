@@ -34,6 +34,9 @@ export type PromotionLimitViolation =
 export const PROMOTION_CODE_PATTERN = /^[A-Za-z0-9-]{3,64}$/;
 const PROMOTION_KEY_MAX = 120;
 const MAX_CODES_PER_REQUEST = 100;
+export const MAX_GENERATED_CODES = 10_000;
+/** A generated suffix is 24 characters. Keep codes within 64 and safe as a CSV cell. */
+export const PROMOTION_PREFIX_PATTERN = /^(?:[A-Za-z0-9][A-Za-z0-9-]{0,39})?$/;
 const MAX_TARGETS = 50;
 const MAX_GRANT_ITEMS = 20;
 const MAX_CURRENCIES = 20;
@@ -92,6 +95,30 @@ export interface CreatePromotionInput {
 	metadata?: Record<string, unknown>;
 	codes?: PromotionCodeInput[];
 	actor: string;
+}
+
+export interface GeneratePromotionCodesInput {
+	quantity: number;
+	prefix?: string;
+	startsAt?: string | null;
+	expiresAt?: string | null;
+	firstPurchaseOnly?: boolean;
+	hostedCheckoutEnabled?: boolean;
+	/** When supplied, the promotion must be new. It is created in the same transaction. */
+	createPromotion?: Omit<CreatePromotionInput, "key" | "actor" | "codes" | "appleOffers">;
+}
+
+export interface PromotionCodeBatch {
+	batchId: string;
+	promotionKey: string;
+	quantity: number;
+	prefix: string;
+	startsAt: string | null;
+	expiresAt: string | null;
+	firstPurchaseOnly: boolean;
+	hostedCheckoutEnabled: boolean;
+	createdAt: string;
+	createdBy: string;
 }
 
 export interface NormalizedPromotionCode {
@@ -233,6 +260,7 @@ export type PromotionStripeSyncOutcome =
 
 export interface PromotionCodeRecord {
 	id: string;
+	batchId?: string;
 	promotionKey: string;
 	code: string;
 	active: boolean;
@@ -383,6 +411,18 @@ export interface PromotionServiceLike {
 		codes: readonly PromotionCodeInput[],
 		actor: string,
 	): Promise<{ codes: PromotionCodeRecord[]; created: number }>;
+	generatePromotionCodes(
+		project: ProjectInstanceContext,
+		key: string,
+		input: GeneratePromotionCodesInput,
+		actor: string,
+		idempotencyKey: string,
+	): Promise<PromotionCodeBatch>;
+	listPromotionCodeBatches(
+		project: ProjectInstanceContext,
+		key: string,
+		input: { limit: number; cursor?: string | null; batchId?: string },
+	): Promise<PromotionListResult<PromotionCodeBatch>>;
 	listPromotionCodes(
 		project: ProjectInstanceContext,
 		key: string,
@@ -391,6 +431,7 @@ export interface PromotionServiceLike {
 			cursor?: string | null;
 			active?: boolean | null;
 			source?: "operator" | "gift" | "referral" | null;
+			batchId?: string;
 		},
 	): Promise<PromotionListResult<PromotionCodeRecord>>;
 	deactivatePromotionCode(
@@ -765,6 +806,36 @@ export function normalizePromotionTermsUpdate(
 	};
 }
 
+export function normalizePromotionCodeBatch(input: GeneratePromotionCodesInput) {
+	const prefix = input.prefix ?? "";
+	if (!PROMOTION_PREFIX_PATTERN.test(prefix))
+		throw invalidTerms(
+			"prefix must start with a letter or digit and use at most 40 letters, digits or hyphens",
+		);
+	if (
+		!Number.isInteger(input.quantity) ||
+		input.quantity < 1 ||
+		input.quantity > MAX_GENERATED_CODES
+	)
+		throw invalidTerms(`quantity must be between 1 and ${MAX_GENERATED_CODES}`);
+	return {
+		prefix: prefix.toUpperCase(),
+		quantity: input.quantity,
+		...promotionCodeWindow(input),
+		firstPurchaseOnly: input.firstPurchaseOnly === true,
+		hostedCheckoutEnabled: input.hostedCheckoutEnabled === true,
+	};
+}
+
+function promotionCodeWindow(input: Pick<PromotionCodeInput, "startsAt" | "expiresAt">) {
+	const startsAt = optionalTimestamp(input.startsAt, "startsAt");
+	const expiresAt = optionalTimestamp(input.expiresAt, "expiresAt");
+	if (startsAt !== null && expiresAt !== null && Date.parse(expiresAt) <= Date.parse(startsAt)) {
+		throw invalidTerms("expiresAt must be after startsAt");
+	}
+	return { startsAt, expiresAt };
+}
+
 export function normalizePromotionCodes(
 	codes: readonly PromotionCodeInput[],
 	promotion: { effect: PromotionEffect; allowedChannels: readonly PromotionChannel[] },
@@ -802,16 +873,10 @@ export function normalizePromotionCodes(
 		) {
 			throw promotionError("PROMOTION_HOSTED_CHECKOUT_UNSUPPORTED");
 		}
-		const startsAt = optionalTimestamp(input.startsAt, "startsAt");
-		const expiresAt = optionalTimestamp(input.expiresAt, "expiresAt");
-		if (startsAt !== null && expiresAt !== null && Date.parse(expiresAt) <= Date.parse(startsAt)) {
-			throw invalidTerms("expiresAt must be after startsAt");
-		}
 		return {
 			code: input.code.trim(),
 			normalizedCode,
-			startsAt,
-			expiresAt,
+			...promotionCodeWindow(input),
 			maxRedemptions: optionalPositiveInteger(input.maxRedemptions, "maxRedemptions"),
 			maxRedemptionsPerCustomer,
 			firstPurchaseOnly: input.firstPurchaseOnly === true,

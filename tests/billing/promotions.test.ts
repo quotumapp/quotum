@@ -5,6 +5,7 @@ import {
 	discountAppliesNextCycle,
 	normalizeCreatePromotionInput,
 	normalizePromotionCode,
+	normalizePromotionCodeBatch,
 	normalizePromotionTermsUpdate,
 	type PromotionCodeAvailability,
 	type PromotionRecord,
@@ -36,6 +37,38 @@ function errorCode(action: () => unknown): string | undefined {
 }
 
 describe("promotion codes", () => {
+	it("bounds each batch independently of the default settings for hand-entered codes", () => {
+		expect(normalizePromotionCodeBatch({ quantity: 1 })).toEqual({
+			quantity: 1,
+			prefix: "",
+			startsAt: null,
+			expiresAt: null,
+			firstPurchaseOnly: false,
+			hostedCheckoutEnabled: false,
+		});
+		expect(
+			normalizePromotionCodeBatch({
+				quantity: 10000,
+				prefix: "vip-",
+				startsAt: "2028-01-02T03:04:05+01:00",
+				expiresAt: "2028-02-02T00:00:00Z",
+			}),
+		).toMatchObject({
+			prefix: "VIP-",
+			startsAt: "2028-01-02T02:04:05.000Z",
+			expiresAt: "2028-02-02T00:00:00.000Z",
+		});
+		for (const values of [
+			{ quantity: 0 },
+			{ quantity: 10001 },
+			{ quantity: 2.5 },
+			{ quantity: 1, prefix: "!invalid" },
+			{ quantity: 1, prefix: "-unsafe" },
+			{ quantity: 1, startsAt: "invalid" },
+		]) {
+			expect(errorCode(() => normalizePromotionCodeBatch(values))).toBe("PROMOTION_TERMS_INVALID");
+		}
+	});
 	it("normalizes codes case-insensitively and rejects other characters", () => {
 		expect(normalizePromotionCode("  spring-26 ")).toBe("SPRING-26");
 		for (const invalid of ["ab", "spring sale", "spring_sale", "x".repeat(65), "ümlaut"]) {

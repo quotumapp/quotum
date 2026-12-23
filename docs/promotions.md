@@ -25,6 +25,8 @@ Operators manage promotions with project authentication, `X-Billing-Operator-Key
   with code and redemption counts.
 - `POST /v1/admin/promotions/:promotionKey/codes` adds codes all-or-nothing;
   `GET .../codes` lists them; `POST .../codes/:codeId/deactivate` deactivates one.
+- `POST /v1/admin/promotions/:promotionKey/codes/generate` [generates a batch of single-use codes](#generate-single-use-codes).
+  `GET .../code-batches` lists batch receipts.
 - `POST /v1/admin/promotions/:promotionKey/archive` stops new redemptions. A promotion that rewards
   an active referral program answers `PROMOTION_HAS_ACTIVE_REFERRAL_PROGRAM`.
 - `POST /v1/admin/promotions/:promotionKey/terms` changes the name, metadata or discount of an active
@@ -92,6 +94,55 @@ result with `duplicate: true`, and reusing it for a different code or channel re
 `IDEMPOTENCY_CONFLICT`. Redemption shares the validation rate limit.
 `GET .../promotion-redemptions` and `GET .../promotion-redemptions/:redemptionId` read one
 account's ledger.
+
+### Generate single-use codes
+
+Use one request to create up to 10,000 distinct codes for a promotion. Each code has a global
+limit of one redemption. An eligible customer can use different codes. The discount's duration
+controls how long it affects a purchase. For example, `duration: "once"` applies the discount
+only to the first payment.
+
+For an existing, active promotion, send the project and operator credentials, the actor and a
+fresh `Idempotency-Key` for the batch.
+
+```http
+POST /v1/admin/promotions/half_price/codes/generate
+Content-Type: application/json
+Idempotency-Key: launch-batch-001
+X-Billing-Actor: launch-operator
+
+{"quantity":1000,"prefix":"VIP-"}
+```
+
+To create the promotion in the same transaction, add `createPromotion` to the body. It takes
+the fields of `POST /v1/admin/promotions` except `key`, `codes` and `appleOffers`. The path
+supplies a new key. See the [50% product discount example](mcp.md#generate-1000-single-use-promotion-codes)
+for a complete body. To link Apple offers at creation, create the promotion first and then
+generate its codes.
+
+- `quantity` must be an integer from 1 through 10,000. Manually entered codes still have a
+  limit of 100 per request.
+- An optional `prefix` takes up to 40 ASCII letters, digits or hyphens and must start with
+  a letter or digit when nonempty. Quotum uppercases it and appends five groups of four
+  random characters separated by hyphens. Include the trailing hyphen in `VIP-` for a separator.
+- `startsAt` and `expiresAt` accept timestamps. Omit them to start immediately without expiry.
+  An expiry must be in the future and after the start.
+- `firstPurchaseOnly` and `hostedCheckoutEnabled` default to false. Hosted entry requires
+  a web discount and uses the existing Stripe synchronization process. Allow time for each
+  provider code to sync. The single global redemption limit still applies.
+
+A successful request returns HTTP 200. Its `data` contains `batchId`, `promotionKey`, the
+quantity and settings, `createdAt` and `createdBy`. The response contains no redeemable values.
+Retry with the same actor, key and body to recover the original receipt. Changing the input
+under that idempotency key returns `IDEMPOTENCY_CONFLICT`. A new key requests another batch.
+If generation fails, the transaction rolls back the entire batch and any inline promotion.
+
+List receipts with `GET /v1/admin/promotions/half_price/code-batches`. Read the codes with
+`GET /v1/admin/promotions/half_price/codes?batchId=<batchId>&limit=100`. Both reads accept
+`batchId`, `limit` and `cursor`. Follow `pagination.nextCursor` until it is null. A generated
+code includes its batch ID. Use the ID to distinguish batches that share a prefix. Protect the
+export like any redeemable code list. The console's **Batches** tab downloads the original
+codes, including codes that have since been deactivated or redeemed.
 
 ### Changing a promotion's terms
 
