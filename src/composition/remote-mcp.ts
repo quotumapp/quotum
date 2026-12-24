@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { type DocumentDecoration, Elysia } from "elysia";
-import { createLocalJWKSet, jwtVerify } from "jose";
+import { createLocalJWKSet, createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
 import { requestIp } from "../http/rate-limit";
 import { createContractStore } from "../mcp/contracts";
 import { createGuardedFetch } from "../mcp/guarded-fetch";
@@ -65,6 +65,8 @@ const unavailableManagementMethod = async (): Promise<never> => {
 	throw new MerchantError("NOT_CONFIGURED", "Management is not configured.", 503);
 };
 
+class SigningKeysUnavailable extends Error {}
+
 const unavailableGuidanceManagement: McpGuidanceManagement = {
 	listTeam: unavailableManagementMethod,
 	getProvisioning: unavailableManagementMethod,
@@ -92,13 +94,33 @@ export function createRemoteMcpApp(options: {
 	const resource = `${origin}/mcp`;
 	const metadataUrl = `${origin}/.well-known/oauth-protected-resource/mcp`;
 	const authBase = `${store.config.origin}/api/auth`;
+	// Use jose's per-app cache and coalesced refresh, but read in-process. Routing these
+	// reads through auth.handler would spend a shared, IP-less HTTP rate limit.
+	const keySet = createRemoteJWKSet(new URL(`${authBase}/jwks`), {
+		cacheMaxAge: 60_000,
+		cooldownDuration: 5_000,
+		[customFetch]: async () => {
+			try {
+				const jwks = await auth.api.getJwks();
+				if (jwks.keys.length > 0) {
+					// jose imports keys lazily. Check the provider's public keys before committing
+					// the cache so a damaged entry cannot mask a repair until expiry.
+					const resolveKey = createLocalJWKSet(jwks);
+					await Promise.all(jwks.keys.map(({ alg, kid }) => resolveKey({ alg, kid })));
+					return Response.json(jwks);
+				}
+			} catch {
+				// Keep the underlying storage failure out of the OAuth response.
+			}
+			throw new SigningKeysUnavailable("MCP signing keys unavailable");
+		},
+	});
 	const verifiedClaims = async (token: string) => {
-		const keys = await auth.handler(new Request(`${authBase}/jwks`));
-		if (!keys.ok) throw new Error("MCP signing keys unavailable");
-		const keySet = createLocalJWKSet(await keys.json());
 		try {
 			return (await jwtVerify(token, keySet, { issuer: origin, audience: resource })).payload;
-		} catch {
+		} catch (error) {
+			if (error instanceof SigningKeysUnavailable || error instanceof errors.JWKSInvalid)
+				throw error;
 			return null;
 		}
 	};
@@ -325,9 +347,16 @@ export function createRemoteMcpApp(options: {
 		{ parse: "none", detail: docs["/mcp"]?.post },
 	);
 
-	app.get("/oauth/jwks", () => auth.handler(new Request(`${authBase}/jwks`)), {
-		detail: docs["/oauth/jwks"]?.get,
-	});
+	app.get(
+		"/oauth/jwks",
+		({ request, server }) =>
+			auth.handler(
+				new Request(`${authBase}/jwks`, {
+					headers: { "x-quotum-client-ip": requestIp({ request, server }, keyOptions) },
+				}),
+			),
+		{ detail: docs["/oauth/jwks"]?.get },
+	);
 	for (const endpoint of ["token", "revoke"] as const)
 		app.post(
 			`/oauth/${endpoint}`,

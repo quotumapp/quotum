@@ -295,11 +295,18 @@ token forms at 16 KiB, and apply limits of 300 requests per minute per client IP
 authenticated MCP requests per minute per principal. The client IP is the connecting address, so
 the proxy must preserve the configured `Host` and the runtime must receive Bun's server object.
 Behind a reverse proxy that address is the proxy's and every client shares one budget, including
-the sign-in library's token-endpoint limit. Set
+the sign-in library's limits on `/oauth/token` and `/oauth/jwks`. Set
 [`BILLING_TRUST_PROXY_HEADERS=true`](deployment.md#rate-limits) there so these limits count the
 forwarded client as the `/v1` limits do. These checks run only on remote MCP and OAuth endpoints.
 Staff, merchant and health routes use their own policies. The transport is stateless, supports
 current MCP messages and the SDK's older-protocol fallback, and keeps no cross-request session.
+
+Each remote MCP runtime reads public signing keys directly from the authentication service
+in the same process. Token verification and revocation share a one-minute key cache without
+consuming the public JWKS request limit. Concurrent refreshes share one read. A missing key
+can trigger a refresh five seconds after the last successful read. If a required refresh fails,
+the request returns `503 temporarily_unavailable` and the next request can retry. Each request
+still verifies its token and checks the live grant.
 
 In **Developer setup → MCP connections**, a person views and revokes their own connections for
 the selected organization. The list shows the live role, active access, granted but currently
