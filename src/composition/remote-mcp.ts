@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { type DocumentDecoration, Elysia } from "elysia";
-import { createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
+import { createLocalJWKSet, createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
 import { requestIp } from "../http/rate-limit";
 import { createContractStore } from "../mcp/contracts";
 import { createGuardedFetch } from "../mcp/guarded-fetch";
@@ -102,7 +102,13 @@ export function createRemoteMcpApp(options: {
 		[customFetch]: async () => {
 			try {
 				const jwks = await auth.api.getJwks();
-				if (jwks.keys.length > 0) return Response.json(jwks);
+				if (jwks.keys.length > 0) {
+					// jose imports keys lazily. Check the provider's public keys before committing
+					// the cache so a damaged entry cannot mask a repair until expiry.
+					const resolveKey = createLocalJWKSet(jwks);
+					await Promise.all(jwks.keys.map(({ alg, kid }) => resolveKey({ alg, kid })));
+					return Response.json(jwks);
+				}
 			} catch {
 				// Keep the underlying storage failure out of the OAuth response.
 			}

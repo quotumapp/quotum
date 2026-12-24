@@ -10,12 +10,12 @@ const origin = "https://api.example.test";
 const audience = `${origin}/mcp`;
 
 async function signer(kid: string) {
-	const { publicKey, privateKey } = await generateKeyPair("ES256");
-	const key = { ...(await exportJWK(publicKey)), kid };
+	const { publicKey, privateKey } = await generateKeyPair("EdDSA");
+	const key = { ...(await exportJWK(publicKey)), alg: "EdDSA", kid };
 	// A verified token without a read scope gets a 403 before any grant lookup.
 	const token = (issuer = origin, target = audience, expiry = "1h") =>
 		new SignJWT({ [MCP_GRANT_CLAIM]: "grant" })
-			.setProtectedHeader({ alg: "ES256", kid })
+			.setProtectedHeader({ alg: "EdDSA", kid })
 			.setSubject("user")
 			.setIssuer(issuer)
 			.setAudience(target)
@@ -99,11 +99,12 @@ describe("remote MCP signing keys", () => {
 		let state = "ready";
 		const app = verifier(() => {
 			if (state === "unavailable") throw new Error("private diagnostic");
+			if (state === "malformed") return { keys: [{ ...a.key, x: "" }] };
 			return { keys: state === "empty" ? [] : [a.key] };
 		});
 		expect((await app.request(token)).status).toBe(403);
 		setSystemTime(Date.now() + 61_000);
-		for (state of ["unavailable", "empty"]) {
+		for (state of ["unavailable", "empty", "malformed"]) {
 			const response = await app.request(token);
 			expect(response.status).toBe(503);
 			expect(await response.json()).toEqual({
@@ -113,6 +114,6 @@ describe("remote MCP signing keys", () => {
 		}
 		state = "ready";
 		expect((await app.request(token)).status).toBe(403);
-		expect(app.reads()).toBe(4);
+		expect(app.reads()).toBe(5);
 	});
 });
