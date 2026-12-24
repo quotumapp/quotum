@@ -955,6 +955,54 @@ describe("remote MCP browser authorization", () => {
 });
 
 describe("remote MCP protocol errors", () => {
+	it("allows the full principal budget without spending the HTTP JWKS budget", async () => {
+		const { access_token } = await redeem(await owner());
+		for (let request = 1; request <= 120; request++) {
+			const response = await rpc(access_token);
+			expect(response.status, `MCP request ${request}`).toBe(200);
+			await response.body?.cancel();
+		}
+		expect((await rpc(access_token)).status).toBe(429);
+		expect(
+			await f.sql`SELECT count FROM platform_auth_rate_limits WHERE key LIKE '%|/jwks'`,
+		).toHaveLength(0);
+	});
+
+	it("keeps public JWKS throttling per client and independent of a cold verifier", async () => {
+		const { access_token } = await redeem(await owner());
+		const app = createRemoteMcpApp({
+			auth: f.auth,
+			store: f.store,
+			port: f.billingPort,
+			trustProxyHeaders: true,
+		});
+		const readKeys = (ip: string) =>
+			app.handle(
+				new Request(`${origin}/oauth/jwks`, {
+					headers: { "x-forwarded-for": ip, "x-quotum-client-ip": "203.0.113.99" },
+				}),
+			);
+		expect((await readKeys("203.0.113.7")).status).toBe(200);
+		await f.sql`UPDATE platform_auth_rate_limits SET count=100 WHERE key LIKE '%|/jwks'`;
+		expect((await readKeys("203.0.113.7")).status).toBe(429);
+		expect((await readKeys("203.0.113.8")).status).toBe(200);
+		// Exhaust the IP-less bucket too, as could happen during a rolling upgrade.
+		const internal = () => f.auth.handler(new Request(`${testConfig.origin}/api/auth/jwks`));
+		expect((await internal()).status).toBe(200);
+		await f.sql`UPDATE platform_auth_rate_limits SET count=100 WHERE key LIKE '%|/jwks'`;
+		expect((await internal()).status).toBe(429);
+		const request = new Request(resource, {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${access_token}`,
+				"content-type": "application/json",
+				accept: "application/json, text/event-stream",
+			},
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+		});
+		expect((await app.handle(request)).status).toBe(200);
+	});
+
 	it("answers a wrong method with 405 and Allow, and an unknown path with 404, without a report", async () => {
 		const reports: unknown[] = [];
 		const quiet = createRemoteMcpApp({
