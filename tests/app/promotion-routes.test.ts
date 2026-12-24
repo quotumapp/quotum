@@ -152,6 +152,19 @@ const redemption: PromotionRedemptionRecord = {
 	createdAt: "2026-09-16T00:00:00.000Z",
 };
 
+const batch = {
+	batchId: "77777777-7777-4777-8777-777777777777",
+	promotionKey: promotion.key,
+	prefix: "VIP-",
+	quantity: 1000,
+	startsAt: null,
+	expiresAt: null,
+	firstPurchaseOnly: false,
+	hostedCheckoutEnabled: false,
+	createdAt: promotion.createdAt,
+	createdBy: promotion.createdBy,
+};
+
 function recordingService() {
 	const calls: Array<{ method: string; args: unknown[] }> = [];
 	let created = true;
@@ -172,6 +185,11 @@ function recordingService() {
 		archivePromotion: record("archivePromotion", { ...promotion, status: "archived" }),
 		updatePromotionTerms: record("updatePromotionTerms", { ...promotion, name: "Spring sale 2" }),
 		addPromotionCodes: record("addPromotionCodes", { codes: [code], created: 1 }),
+		generatePromotionCodes: record("generatePromotionCodes", batch),
+		listPromotionCodeBatches: record("listPromotionCodeBatches", {
+			items: [batch],
+			nextCursor: null,
+		}),
 		listPromotionCodes: record("listPromotionCodes", { items: [code], nextCursor: null }),
 		deactivatePromotionCode: record("deactivatePromotionCode", { ...code, active: false }),
 		listPromotionRedemptions: record("listPromotionRedemptions", { items: [], nextCursor: null }),
@@ -383,6 +401,66 @@ describe("promotion routes", () => {
 			{
 				method: "updatePromotionTerms",
 				args: ["spring-sale", { name: "Spring sale 2" }, "operator@example.com"],
+			},
+		]);
+	});
+
+	it("guards the operator generation and batch reads and forwards only validated fields", async () => {
+		const { service, calls } = recordingService();
+		const app = promotionApp(service);
+		const path = "/v1/admin/promotions/spring-sale";
+		const headers = { ...operatorHeaders, "idempotency-key": "launch-1" };
+		const { "x-billing-actor": _actor, ...withoutActor } = headers;
+		const { "x-billing-operator-key": _key, ...withoutKey } = headers;
+		const input = { quantity: 1000, prefix: "VIP-" };
+		const generate = (h: Record<string, string>, body: unknown = input) =>
+			testRequest(app, `${path}/codes/generate`, {
+				method: "POST",
+				headers: h,
+				body: JSON.stringify(body),
+			});
+		expect((await generate(withoutActor)).status).toBe(400);
+		expect((await generate(withoutKey)).status).toBe(403);
+		expect((await generate(operatorHeaders)).status).toBe(400);
+		expect((await generate(headers, { ...input, projectId: "another" })).status).toBe(400);
+		expect(
+			(
+				await generate(headers, {
+					...input,
+					createPromotion: { name: "Other", effect: promotion.effect, appleOffers: [] },
+				})
+			).status,
+		).toBe(400);
+		expect((await testRequest(app, `${path}/code-batches`, { headers: withoutKey })).status).toBe(
+			403,
+		);
+		for (const suffix of [
+			"/code-batches?batchId=invalid",
+			"/codes?batchId=invalid",
+			"/code-batches?limit=101",
+		]) {
+			expect((await testRequest(app, path + suffix, { headers })).status).toBe(400);
+		}
+		expect(calls).toHaveLength(0);
+		const generated = await generate(headers);
+		expect(generated.status).toBe(200);
+		expect(await generated.json()).toEqual({ success: true, data: batch });
+		const history = await testRequest(app, `${path}/code-batches?batchId=${batch.batchId}`, {
+			headers,
+		});
+		expect(await history.json()).toEqual({
+			success: true,
+			data: [batch],
+			pagination: { nextCursor: null },
+		});
+		expect(calls).toEqual([
+			{
+				method: "generatePromotionCodes",
+				args: [promotion.key, input, promotion.createdBy, "launch-1"],
+			},
+			{
+				method: "listPromotionCodeBatches",
+				args: [promotion.key, { batchId: batch.batchId, limit: 25 }],
 			},
 		]);
 	});

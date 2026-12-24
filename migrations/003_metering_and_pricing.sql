@@ -2247,6 +2247,31 @@ CREATE TABLE IF NOT EXISTS gift_purchases (
 CREATE INDEX IF NOT EXISTS idx_billing_gift_purchases_promotion
 	ON gift_purchases (project_id, promotion_id);
 
+-- One durable receipt per generation request. Only promotion_codes stores redeemable values.
+CREATE TABLE IF NOT EXISTS promotion_code_batches (
+	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+	promotion_id UUID NOT NULL,
+	request_key_hash TEXT NOT NULL,
+	request_hash TEXT NOT NULL,
+	quantity INTEGER NOT NULL CHECK (quantity BETWEEN 1 AND 10000),
+	prefix TEXT COLLATE "C" NOT NULL CHECK (prefix = '' OR prefix ~ '^[A-Z0-9][A-Z0-9-]{0,39}$'),
+	starts_at TIMESTAMPTZ,
+	expires_at TIMESTAMPTZ,
+	first_purchase_only BOOLEAN NOT NULL,
+	hosted_checkout_enabled BOOLEAN NOT NULL,
+	created_by TEXT NOT NULL CHECK (char_length(created_by) BETWEEN 1 AND 200),
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	CONSTRAINT promotion_code_batches_project_key_unique UNIQUE (project_id, request_key_hash),
+	CONSTRAINT promotion_code_batches_project_promotion_id_unique UNIQUE (project_id, promotion_id, id),
+	CONSTRAINT promotion_code_batches_project_promotion_fk FOREIGN KEY (project_id, promotion_id)
+		REFERENCES promotions(project_id, id) ON DELETE RESTRICT,
+	CONSTRAINT promotion_code_batches_window_check CHECK (starts_at IS NULL OR expires_at IS NULL OR expires_at > starts_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_billing_promotion_code_batches_created
+	ON promotion_code_batches (project_id, promotion_id, created_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS promotion_codes (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
@@ -2273,12 +2298,20 @@ CREATE TABLE IF NOT EXISTS promotion_codes (
 	-- Set for a code a gift purchase minted; null for an operator code.
 	gift_purchase_id UUID,
 	gift_ordinal INTEGER,
+	batch_id UUID,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	CONSTRAINT promotion_codes_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT promotion_codes_project_code_unique UNIQUE (project_id, normalized_code),
 	CONSTRAINT promotion_codes_project_promotion_fk FOREIGN KEY (project_id, promotion_id)
 		REFERENCES promotions(project_id, id) ON DELETE RESTRICT,
+	CONSTRAINT promotion_codes_project_batch_fk FOREIGN KEY (project_id, promotion_id, batch_id)
+		REFERENCES promotion_code_batches(project_id, promotion_id, id) ON DELETE RESTRICT,
+	CONSTRAINT promotion_codes_batch_terms_check CHECK (
+		batch_id IS NULL OR (
+			gift_purchase_id IS NULL AND max_redemptions IS NOT DISTINCT FROM 1 AND billing_account_id IS NULL
+		)
+	),
 	CONSTRAINT promotion_codes_project_gift_purchase_fk FOREIGN KEY (project_id, gift_purchase_id)
 		REFERENCES gift_purchases(project_id, purchase_id) ON DELETE RESTRICT,
 	-- Minting is idempotent by (purchase, ordinal). NULLs are distinct, so operator codes never collide.
@@ -2309,6 +2342,10 @@ CREATE TABLE IF NOT EXISTS promotion_codes (
 
 CREATE INDEX IF NOT EXISTS idx_billing_promotion_codes_promotion_created
 	ON promotion_codes (project_id, promotion_id, created_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_billing_promotion_codes_batch
+	ON promotion_codes (project_id, promotion_id, batch_id, created_at DESC, id DESC)
+	WHERE batch_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS promotion_provider_objects (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),

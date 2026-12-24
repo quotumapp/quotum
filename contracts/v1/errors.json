@@ -716,6 +716,7 @@
         "src/db/repository/paddle-checkouts.ts",
         "src/db/repository/paddle.ts",
         "src/db/repository/plan-grants.ts",
+        "src/db/repository/promotion-code-batches.ts",
         "src/db/repository/promotions.ts",
         "src/db/repository/provider-customer-unlinks.ts",
         "src/db/repository/provider-operations.ts",

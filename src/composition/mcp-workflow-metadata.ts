@@ -313,6 +313,18 @@ const billingActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 			"Read existing codes with get_billing_configuration resource promotions.codes and avoid duplicate code values.",
 		],
 	}),
+	"promotions.codes.generate": metadata({
+		title: "Generate single-use promotion codes",
+		summary:
+			"Generate 1 to 10,000 random codes under one promotion. Include createPromotion only for a new offer.",
+		parameters: ["promotionKey"],
+		impact:
+			"One browser approval creates the whole batch. Each code has one total use across all customers.",
+		readiness: [
+			"Check the promotion, product or plan, discount, expiry and optional prefix. Leave hostedCheckoutEnabled off for codes collected by your backend.",
+			"After completion, use the batchId from the receipt to download the CSV in the console or page promotions.codes with query.batchId in get_billing_configuration.",
+		],
+	}),
 	"promotions.codes.deactivate": metadata({
 		title: "Deactivate promotion code",
 		summary: "Deactivate one promotion redemption code.",

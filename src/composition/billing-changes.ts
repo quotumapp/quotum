@@ -81,7 +81,7 @@ function withoutReadTime(body: unknown): unknown {
 }
 export function createBillingChangesPort(
 	repo: BillingRepository,
-	makePort: (repository: BillingRepository) => MerchantBillingPort,
+	makePort: (repository: BillingRepository, mode?: "preview") => MerchantBillingPort,
 ): BillingChangesPort {
 	const port = makePort(repo);
 	const descriptor = (input: BillingChangeInput): CombinedAction => {
@@ -128,6 +128,20 @@ export function createBillingChangesPort(
 				"BILLING_CHANGE_PREVIEW_FAILED",
 				result.status,
 			);
+		// A hosted batch can have thousands of Stripe objects. Review the offer itself.
+		// Sync progress and other customers' redemptions do not change what a new code buys.
+		if (
+			input.action === "promotions.codes.generate" &&
+			isRecord(result.body) &&
+			isRecord(result.body.data)
+		) {
+			const { id, key, name, status, effect, targets, allowedChannels, termsHash, codeCounts } =
+				result.body.data;
+			return {
+				success: true,
+				data: { id, key, name, status, effect, targets, allowedChannels, termsHash, codeCounts },
+			};
+		}
 		const target = await repository.administrationTarget(
 			context.projectInstanceId,
 			input.action,
@@ -183,7 +197,7 @@ export function createBillingChangesPort(
 		if (!a.preview) {
 			if (!a.external) {
 				const validation = await repo.previewAdministration((repository) =>
-					makePort(repository).dispatch(
+					makePort(repository, "preview").dispatch(
 						command(context, input, `mcp-preview:${crypto.randomUUID()}`),
 					),
 				);
@@ -360,6 +374,7 @@ export function createBillingChangesPort(
 				"promotions",
 				"promotions.detail",
 				"promotions.codes",
+				"promotions.code-batches",
 				"promotions.redemptions",
 				"account.promotion-redemptions",
 			] as const;

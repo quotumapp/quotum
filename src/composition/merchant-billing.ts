@@ -31,7 +31,10 @@ import {
 	appleOfferBodySchema,
 	createPromotionBodySchema,
 	createPromotionInput,
+	generatePromotionCodesBodySchema,
+	generatePromotionCodesInput,
 	listAccountRedemptionsQuerySchema,
+	listPromotionCodeBatchesQuerySchema,
 	listPromotionCodesQuerySchema,
 	listPromotionRedemptionsQuerySchema,
 	listPromotionsQuerySchema,
@@ -107,7 +110,7 @@ export function createMerchantBillingPort(
 		/** The runtime's webhook endpoint service, which the operator `/v1` routes share. */
 		webhooks?: WebhookEndpointServiceLike;
 	},
-	options: { readonly transactionWebhooks?: boolean } = {},
+	options: { readonly transactionWebhooks?: boolean; readonly mode?: "preview" } = {},
 ): MerchantBillingPort {
 	const { repository: repo, reader, resolver, providers, capabilityReads } = input;
 	const meter = new MeteringService(repo);
@@ -504,6 +507,14 @@ export function createMerchantBillingPort(
 			}
 			case "promotions.detail":
 				return ok(await repo.promotions.getPromotion(project, id));
+			case "promotions.code-batches":
+				return list(
+					await repo.promotions.listPromotionCodeBatches(
+						project,
+						id,
+						parse(listPromotionCodeBatchesQuerySchema, command.query),
+					),
+				);
 			case "promotions.codes": {
 				const input = parse(listPromotionCodesQuerySchema, command.query);
 				return list(
@@ -511,6 +522,8 @@ export function createMerchantBillingPort(
 						limit: input.limit,
 						cursor: input.cursor ?? null,
 						active: input.active === undefined ? null : input.active === "true",
+						batchId: input.batchId,
+						source: input.source,
 					}),
 				);
 			}
@@ -591,6 +604,24 @@ export function createMerchantBillingPort(
 			}
 			case "promotions.sync":
 				return ok(await repo.promotions.requestPromotionProviderSync(project, id, actor));
+			case "promotions.codes.generate": {
+				const input = generatePromotionCodesInput(
+					parse(generatePromotionCodesBodySchema, command.body),
+				);
+				if (options.mode === "preview") {
+					await repo.promotions.previewCodeGeneration(project, id, input, actor);
+					return ok(input);
+				}
+				return ok(
+					await repo.promotions.generatePromotionCodes(
+						project,
+						id,
+						input,
+						actor,
+						requireKey(command),
+					),
+				);
+			}
 			case "promotions.codes.add":
 				return ok(
 					await repo.promotions.addPromotionCodes(
@@ -654,10 +685,10 @@ export function createMerchantBillingPort(
 		changes:
 			input.includeChanges === false
 				? undefined
-				: createBillingChangesPort(repo, (repository) =>
+				: createBillingChangesPort(repo, (repository, mode) =>
 						createMerchantBillingPort(
 							{ ...input, repository, includeChanges: false },
-							{ transactionWebhooks: true },
+							{ transactionWebhooks: true, mode },
 						),
 					),
 		async dispatch(command) {

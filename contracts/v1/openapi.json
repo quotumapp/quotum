@@ -411,6 +411,15 @@
           "type": "string"
         }
       },
+      "QueryBatchId": {
+        "in": "query",
+        "name": "batchId",
+        "required": false,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
       "QueryBillingAccountId": {
         "in": "query",
         "name": "billingAccountId",
@@ -461,10 +470,7 @@
         "required": false,
         "schema": {
           "minLength": 1,
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         }
       },
       "QueryCursor2": {
@@ -473,7 +479,10 @@
         "required": false,
         "schema": {
           "minLength": 1,
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "QueryCursor3": {
@@ -4224,6 +4233,311 @@
                 "planKey",
                 "effectiveAt",
                 "previewToken"
+              ],
+              "type": "object"
+            }
+          }
+        },
+        "required": true
+      },
+      "postV1AdminPromotionsByPromotionKeyCodesGenerateRequest": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "additionalProperties": false,
+              "properties": {
+                "createPromotion": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "allowedChannels": {
+                      "items": {
+                        "enum": [
+                          "web",
+                          "ios",
+                          "android"
+                        ],
+                        "type": "string"
+                      },
+                      "maxItems": 3,
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "effect": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "discount": {
+                              "oneOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "duration": {
+                                      "enum": [
+                                        "once",
+                                        "repeating",
+                                        "forever"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "durationMonths": {
+                                      "maximum": 36,
+                                      "minimum": 1,
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    },
+                                    "percentOffBps": {
+                                      "maximum": 10000,
+                                      "minimum": 1,
+                                      "type": "integer"
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "percent"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "percentOffBps",
+                                    "duration"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "amounts": {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "amountOffMinor": {
+                                            "exclusiveMinimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "currency": {
+                                            "pattern": "^[A-Za-z]{3}$",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "currency",
+                                          "amountOffMinor"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "maxItems": 20,
+                                      "minItems": 1,
+                                      "type": "array"
+                                    },
+                                    "duration": {
+                                      "enum": [
+                                        "once",
+                                        "repeating",
+                                        "forever"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "durationMonths": {
+                                      "maximum": 36,
+                                      "minimum": 1,
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ]
+                                    },
+                                    "type": {
+                                      "enum": [
+                                        "amount"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "amounts",
+                                    "duration"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "kind": {
+                              "enum": [
+                                "discount"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "discount"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "expiresAfterSeconds": {
+                                    "exclusiveMinimum": 0,
+                                    "maximum": 315619200,
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ]
+                                  },
+                                  "featureKey": {
+                                    "maxLength": 120,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "quantity": {
+                                    "maxLength": 40,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "featureKey",
+                                  "quantity"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 20,
+                              "minItems": 1,
+                              "type": "array"
+                            },
+                            "kind": {
+                              "enum": [
+                                "feature_grant"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "durationCount": {
+                              "maximum": 730,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "durationUnit": {
+                              "enum": [
+                                "day",
+                                "month"
+                              ],
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "plan_grant"
+                              ],
+                              "type": "string"
+                            },
+                            "planKey": {
+                              "maxLength": 120,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "planKey",
+                            "durationUnit",
+                            "durationCount"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "metadata": {
+                      "additionalProperties": {},
+                      "type": "object"
+                    },
+                    "name": {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "targets": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "key": {
+                            "maxLength": 120,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "plan",
+                              "product"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "key"
+                        ],
+                        "type": "object"
+                      },
+                      "maxItems": 50,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "effect"
+                  ],
+                  "type": "object"
+                },
+                "expiresAt": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "firstPurchaseOnly": {
+                  "type": "boolean"
+                },
+                "hostedCheckoutEnabled": {
+                  "type": "boolean"
+                },
+                "prefix": {
+                  "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9-]{0,39})?$",
+                  "type": "string"
+                },
+                "quantity": {
+                  "maximum": 10000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "startsAt": {
+                  "format": "date-time",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "quantity"
               ],
               "type": "object"
             }
@@ -11564,6 +11878,93 @@
         ],
         "type": "object"
       },
+      "getV1AdminPromotionsByPromotionKeyCodeBatchesResponse200": {
+        "properties": {
+          "data": {
+            "items": {
+              "properties": {
+                "batchId": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "createdBy": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "firstPurchaseOnly": {
+                  "type": "boolean"
+                },
+                "hostedCheckoutEnabled": {
+                  "type": "boolean"
+                },
+                "prefix": {
+                  "type": "string"
+                },
+                "promotionKey": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "startsAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "batchId",
+                "promotionKey",
+                "quantity",
+                "prefix",
+                "startsAt",
+                "expiresAt",
+                "firstPurchaseOnly",
+                "hostedCheckoutEnabled",
+                "createdAt",
+                "createdBy"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pagination": {
+            "properties": {
+              "nextCursor": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            },
+            "required": [
+              "nextCursor"
+            ],
+            "type": "object"
+          },
+          "success": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data",
+          "pagination"
+        ],
+        "type": "object"
+      },
       "getV1AdminPromotionsByPromotionKeyCodesResponse200": {
         "properties": {
           "data": {
@@ -11571,6 +11972,10 @@
               "properties": {
                 "active": {
                   "type": "boolean"
+                },
+                "batchId": {
+                  "format": "uuid",
+                  "type": "string"
                 },
                 "billingAccountId": {
                   "type": [
@@ -20484,6 +20889,10 @@
               "active": {
                 "type": "boolean"
               },
+              "batchId": {
+                "format": "uuid",
+                "type": "string"
+              },
               "billingAccountId": {
                 "type": [
                   "null",
@@ -20607,6 +21016,75 @@
         ],
         "type": "object"
       },
+      "postV1AdminPromotionsByPromotionKeyCodesGenerateResponse200": {
+        "properties": {
+          "data": {
+            "properties": {
+              "batchId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "firstPurchaseOnly": {
+                "type": "boolean"
+              },
+              "hostedCheckoutEnabled": {
+                "type": "boolean"
+              },
+              "prefix": {
+                "type": "string"
+              },
+              "promotionKey": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "integer"
+              },
+              "startsAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "batchId",
+              "promotionKey",
+              "quantity",
+              "prefix",
+              "startsAt",
+              "expiresAt",
+              "firstPurchaseOnly",
+              "hostedCheckoutEnabled",
+              "createdAt",
+              "createdBy"
+            ],
+            "type": "object"
+          },
+          "success": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data"
+        ],
+        "type": "object"
+      },
       "postV1AdminPromotionsByPromotionKeyCodesResponse200": {
         "properties": {
           "data": {
@@ -20616,6 +21094,10 @@
                   "properties": {
                     "active": {
                       "type": "boolean"
+                    },
+                    "batchId": {
+                      "format": "uuid",
+                      "type": "string"
                     },
                     "billingAccountId": {
                       "type": [
@@ -38357,7 +38839,7 @@
             "$ref": "#/components/parameters/QueryLimit3"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/HeaderXQuotumOrganization"
@@ -38654,7 +39136,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/HeaderXQuotumOrganization"
@@ -39575,7 +40057,7 @@
             "$ref": "#/components/parameters/QueryLimit2"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/HeaderXQuotumOrganization"
@@ -40528,7 +41010,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/HeaderXQuotumOrganization"
@@ -40730,7 +41212,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -41143,7 +41625,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -41271,7 +41753,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -41405,7 +41887,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -41536,7 +42018,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -41756,7 +42238,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryQ"
@@ -41857,7 +42339,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -42214,7 +42696,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/QueryStatus4"
@@ -42871,6 +43353,110 @@
         ]
       }
     },
+    "/api/billing/admin/promotions/{promotionKey}/code-batches": {
+      "get": {
+        "description": "Requires billing.read in sandbox and billing.read in production.  ",
+        "operationId": "merchantGetV1AdminPromotionsByPromotionKeyCodeBatches",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathPromotionKey"
+          },
+          {
+            "$ref": "#/components/parameters/QueryLimit"
+          },
+          {
+            "$ref": "#/components/parameters/QueryCursor"
+          },
+          {
+            "$ref": "#/components/parameters/QueryBatchId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumOrganization"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumProject"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumEnvironment"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getV1AdminPromotionsByPromotionKeyCodeBatchesResponse200"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "GET /api/billing/admin/promotions/{promotionKey}/code-batches",
+        "tags": [
+          "merchant-billing"
+        ]
+      }
+    },
     "/api/billing/admin/promotions/{promotionKey}/codes": {
       "get": {
         "description": "Requires billing.read in sandbox and billing.read in production.  ",
@@ -42883,7 +43469,10 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
+          },
+          {
+            "$ref": "#/components/parameters/QueryBatchId"
           },
           {
             "$ref": "#/components/parameters/QueryActive"
@@ -43263,6 +43852,113 @@
         ]
       }
     },
+    "/api/billing/admin/promotions/{promotionKey}/codes/generate": {
+      "post": {
+        "description": "Requires operations.write in sandbox and operations.write in production. Production requires an action-bound step-up grant. ",
+        "operationId": "merchantPostV1AdminPromotionsByPromotionKeyCodesGenerate",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathPromotionKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumOrganization"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumProject"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumEnvironment"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXCSRFToken"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderOrigin"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/postV1AdminPromotionsByPromotionKeyCodesGenerateRequest"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/postV1AdminPromotionsByPromotionKeyCodesGenerateResponse200"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "POST /api/billing/admin/promotions/{promotionKey}/codes/generate",
+        "tags": [
+          "merchant-billing"
+        ]
+      }
+    },
     "/api/billing/admin/promotions/{promotionKey}/provider-sync": {
       "post": {
         "description": "Requires operations.write in sandbox and operations.write in production. Production requires an action-bound step-up grant. ",
@@ -43379,7 +44075,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/QueryStatus6"
@@ -43682,7 +44378,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -43920,7 +44616,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -44253,7 +44949,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -44399,7 +45095,7 @@
             "$ref": "#/components/parameters/QueryLimit2"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/HeaderXQuotumOrganization"
@@ -44497,7 +45193,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/QueryEndpointId"
@@ -55115,7 +55811,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {
@@ -57005,7 +57701,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           }
         ],
         "responses": {
@@ -57211,7 +57907,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -58656,7 +59352,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -58788,7 +59484,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -58926,7 +59622,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -59061,7 +59757,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -59289,7 +59985,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryQ"
@@ -59492,7 +60188,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {
@@ -60651,7 +61347,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -61013,7 +61709,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/QueryStatus4"
@@ -61691,6 +62387,115 @@
         ]
       }
     },
+    "/v1/admin/promotions/{promotionKey}/code-batches": {
+      "get": {
+        "operationId": "getV1AdminPromotionsByPromotionKeyCodeBatches",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathPromotionKey"
+          },
+          {
+            "$ref": "#/components/parameters/QueryLimit"
+          },
+          {
+            "$ref": "#/components/parameters/QueryCursor"
+          },
+          {
+            "$ref": "#/components/parameters/QueryBatchId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/getV1AdminPromotionsByPromotionKeyCodeBatchesResponse200"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "RateLimit-Remaining": {
+                "description": "Requests remaining in the current rate-limit window.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Absolute ISO timestamp when the current rate-limit window resets.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "operatorKey": [],
+            "projectKey": []
+          },
+          {
+            "gatewayProject": [],
+            "operatorKey": []
+          }
+        ],
+        "summary": "GET /v1/admin/promotions/{promotionKey}/code-batches",
+        "tags": [
+          "promotions"
+        ]
+      }
+    },
     "/v1/admin/promotions/{promotionKey}/codes": {
       "get": {
         "operationId": "getV1AdminPromotionsByPromotionKeyCodes",
@@ -61702,7 +62507,10 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
+          },
+          {
+            "$ref": "#/components/parameters/QueryBatchId"
           },
           {
             "$ref": "#/components/parameters/QueryActive"
@@ -62086,6 +62894,115 @@
         ]
       }
     },
+    "/v1/admin/promotions/{promotionKey}/codes/generate": {
+      "post": {
+        "operationId": "postV1AdminPromotionsByPromotionKeyCodesGenerate",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathPromotionKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey2"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/postV1AdminPromotionsByPromotionKeyCodesGenerateRequest"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/postV1AdminPromotionsByPromotionKeyCodesGenerateResponse200"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "RateLimit-Remaining": {
+                "description": "Requests remaining in the current rate-limit window.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Absolute ISO timestamp when the current rate-limit window resets.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "operatorKey": [],
+            "projectKey": []
+          },
+          {
+            "gatewayProject": [],
+            "operatorKey": []
+          }
+        ],
+        "summary": "POST /v1/admin/promotions/{promotionKey}/codes/generate",
+        "tags": [
+          "promotions"
+        ]
+      }
+    },
     "/v1/admin/promotions/{promotionKey}/provider-sync": {
       "post": {
         "operationId": "postV1AdminPromotionsByPromotionKeyProviderSync",
@@ -62200,7 +63117,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/QueryStatus6"
@@ -62418,7 +63335,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {
@@ -63010,7 +63927,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -64705,7 +65622,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -65154,7 +66071,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor"
+            "$ref": "#/components/parameters/QueryCursor2"
           },
           {
             "$ref": "#/components/parameters/QueryProvider"
@@ -65304,7 +66221,7 @@
             "$ref": "#/components/parameters/QueryLimit2"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {
@@ -65624,7 +66541,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           },
           {
             "$ref": "#/components/parameters/QueryEndpointId"
@@ -69855,7 +70772,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {
@@ -69948,7 +70865,7 @@
             "$ref": "#/components/parameters/QueryLimit3"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {
@@ -70663,7 +71580,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {
@@ -73494,7 +74411,7 @@
             "$ref": "#/components/parameters/QueryLimit"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {
@@ -75181,7 +76098,7 @@
             "$ref": "#/components/parameters/QueryLimit2"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor2"
+            "$ref": "#/components/parameters/QueryCursor"
           }
         ],
         "responses": {

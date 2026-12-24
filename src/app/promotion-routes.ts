@@ -4,12 +4,14 @@ import { InvalidRequestError } from "../billing/errors";
 import { requireIdempotencyKey } from "../billing/idempotency-key";
 import type {
 	CreatePromotionInput,
+	GeneratePromotionCodesInput,
 	PromotionCodeInput,
 	PromotionDiscount,
 	PromotionEffect,
 	PromotionServiceLike,
 	PromotionTermsUpdate,
 } from "../billing/promotions";
+import { MAX_GENERATED_CODES, PROMOTION_PREFIX_PATTERN } from "../billing/promotions";
 import type { ApplePromotionRepository } from "../db/repository/apple-promotions";
 import { projectScopedRateLimitGuard, type RateLimiter } from "../http/rate-limit";
 import type { ProjectInstanceContext } from "../projects/context";
@@ -163,6 +165,20 @@ export const addPromotionCodesBodySchema = z
 	.object({ codes: z.array(promotionCodeBodySchema).min(1).max(100) })
 	.strict();
 
+export const generatePromotionCodesBodySchema = z
+	.object({
+		quantity: z.number().int().min(1).max(MAX_GENERATED_CODES),
+		prefix: z.string().regex(PROMOTION_PREFIX_PATTERN).optional(),
+		startsAt: timestampSchema,
+		expiresAt: timestampSchema,
+		firstPurchaseOnly: z.boolean().optional(),
+		hostedCheckoutEnabled: z.boolean().optional(),
+		createPromotion: createPromotionBodySchema
+			.omit({ key: true, codes: true, appleOffers: true })
+			.optional(),
+	})
+	.strict();
+
 export const listPromotionsQuerySchema = z
 	.object({
 		limit: decimalDigitsQuery(z.coerce.number().int().positive().max(100).default(25)),
@@ -171,10 +187,12 @@ export const listPromotionsQuerySchema = z
 	})
 	.strict();
 
-export const listPromotionCodesQuerySchema = z
-	.object({
-		limit: decimalDigitsQuery(z.coerce.number().int().positive().max(100).default(25)),
-		cursor: z.string().trim().min(1).optional(),
+export const listPromotionCodeBatchesQuerySchema = listPromotionsQuerySchema
+	.omit({ status: true })
+	.extend({ batchId: z.uuid().optional() });
+
+export const listPromotionCodesQuerySchema = listPromotionCodeBatchesQuerySchema
+	.extend({
 		active: z.enum(["true", "false"]).optional(),
 		/** Only codes an operator created, or only codes a gift purchase minted. */
 		source: z.enum(["operator", "gift", "referral"]).optional(),
@@ -283,6 +301,21 @@ export function promotionTermsUpdateInput(
 
 export function promotionCodeInputs(codes: readonly CodeBody[]): PromotionCodeInput[] {
 	return codes.map((code) => ({ ...code }));
+}
+
+export function generatePromotionCodesInput(
+	body: z.infer<typeof generatePromotionCodesBodySchema>,
+): GeneratePromotionCodesInput {
+	const { createPromotion, ...settings } = body;
+	return createPromotion === undefined
+		? settings
+		: {
+				...settings,
+				createPromotion: {
+					...createPromotion,
+					effect: promotionEffectInput(createPromotion.effect),
+				},
+			};
 }
 
 export function createPromotionInput(
@@ -551,6 +584,34 @@ export function registerPromotionRoutes({
 	);
 
 	app.post(
+		"/v1/admin/promotions/:promotionKey/codes/generate",
+		async ({ body, params, project, request }) => ({
+			success: true,
+			data: await service.generatePromotionCodes(
+				privateProject(project),
+				params.promotionKey,
+				generatePromotionCodesInput(body),
+				requireActor(request.headers),
+				requireIdempotencyKey(request.headers.get("idempotency-key")),
+			),
+		}),
+		{
+			parse: [LENIENT_JSON_PARSE],
+			params: promotionParams,
+			body: generatePromotionCodesBodySchema,
+			transform: rejectCallerProjectSelectorBody,
+			detail: operationDetail({
+				operationId: "postV1AdminPromotionsByPromotionKeyCodesGenerate",
+				tags: ["promotions"],
+				path: "/v1/admin/promotions/:promotionKey/codes/generate",
+				responses: {
+					200: responses.postV1AdminPromotionsByPromotionKeyCodesGenerateResponse200Schema,
+				},
+			}),
+		},
+	);
+
+	app.post(
 		"/v1/admin/promotions/:promotionKey/codes",
 		async ({ body, params, request, project }) => ({
 			success: true,
@@ -576,6 +637,30 @@ export function registerPromotionRoutes({
 	);
 
 	app.get(
+		"/v1/admin/promotions/:promotionKey/code-batches",
+		async ({ params, query, project }) => {
+			const result = await service.listPromotionCodeBatches(
+				privateProject(project),
+				params.promotionKey,
+				query,
+			);
+			return { success: true, data: result.items, pagination: { nextCursor: result.nextCursor } };
+		},
+		{
+			params: promotionParams,
+			query: listPromotionCodeBatchesQuerySchema,
+			detail: operationDetail({
+				operationId: "getV1AdminPromotionsByPromotionKeyCodeBatches",
+				tags: ["promotions"],
+				path: "/v1/admin/promotions/:promotionKey/code-batches",
+				responses: {
+					200: responses.getV1AdminPromotionsByPromotionKeyCodeBatchesResponse200Schema,
+				},
+			}),
+		},
+	);
+
+	app.get(
 		"/v1/admin/promotions/:promotionKey/codes",
 		async ({ params, query, project }) => {
 			const result = await service.listPromotionCodes(
@@ -586,6 +671,7 @@ export function registerPromotionRoutes({
 					cursor: query.cursor ?? null,
 					active: query.active === undefined ? null : query.active === "true",
 					source: query.source ?? null,
+					batchId: query.batchId,
 				},
 			);
 			return { success: true, data: result.items, pagination: { nextCursor: result.nextCursor } };

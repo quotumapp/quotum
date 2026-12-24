@@ -81,6 +81,7 @@ export const merchantBillingOperations = [
 	["GET", "/admin/promotions", "promotions"],
 	["GET", "/admin/promotions/:promotionKey", "promotions.detail"],
 	["GET", "/admin/promotions/:promotionKey/codes", "promotions.codes"],
+	["GET", "/admin/promotions/:promotionKey/code-batches", "promotions.code-batches"],
 	["GET", "/admin/promotions/:promotionKey/redemptions", "promotions.redemptions"],
 	[
 		"GET",
@@ -108,6 +109,7 @@ export const merchantBillingOperations = [
 	["POST", "/admin/promotions/:promotionKey/provider-sync", "promotions.sync"],
 	["POST", "/admin/promotion-redemptions/:redemptionId/revoke", "promotions.redemptions.revoke"],
 	["POST", "/admin/promotions/:promotionKey/codes", "promotions.codes.add"],
+	["POST", "/admin/promotions/:promotionKey/codes/generate", "promotions.codes.generate"],
 	[
 		"POST",
 		"/admin/promotions/:promotionKey/codes/:codeId/deactivate",

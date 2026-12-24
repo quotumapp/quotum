@@ -90,6 +90,7 @@ const promotionSchema = z.object({
 
 const promotionCodeSchema = z.object({
 	id: z.string(),
+	batchId: z.uuid().optional(),
 	promotionKey: z.string(),
 	code: z.string(),
 	active: z.boolean(),
@@ -215,9 +216,33 @@ export const postV1AdminPromotionsByPromotionKeyProviderSyncResponse200Schema = 
 	data: promotionSchema,
 });
 
+const promotionCodeBatchSchema = z.object({
+	batchId: z.uuid(),
+	promotionKey: z.string(),
+	quantity: z.number().int(),
+	prefix: z.string(),
+	startsAt: z.string().nullable(),
+	expiresAt: z.string().nullable(),
+	firstPurchaseOnly: z.boolean(),
+	hostedCheckoutEnabled: z.boolean(),
+	createdAt: z.string(),
+	createdBy: z.string(),
+});
+
+export const postV1AdminPromotionsByPromotionKeyCodesGenerateResponse200Schema = z.object({
+	success: z.literal(true),
+	data: promotionCodeBatchSchema,
+});
+
 export const postV1AdminPromotionsByPromotionKeyCodesResponse200Schema = z.object({
 	success: z.literal(true),
 	data: z.object({ codes: z.array(promotionCodeSchema), created: z.number() }),
+});
+
+export const getV1AdminPromotionsByPromotionKeyCodeBatchesResponse200Schema = z.object({
+	success: z.literal(true),
+	data: z.array(promotionCodeBatchSchema),
+	pagination: paginationSchema,
 });
 
 export const getV1AdminPromotionsByPromotionKeyCodesResponse200Schema = z.object({

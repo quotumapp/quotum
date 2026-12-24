@@ -1,6 +1,7 @@
-import { afterAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import Ajv from "ajv/dist/2020";
 import { createRemoteMcpApp } from "../../src/composition/remote-mcp";
+import { PromotionRepository } from "../../src/db/repository/promotions";
 import { merchantMcpReadDescriptors } from "../../src/mcp/merchant-reads";
 import { MCP_WORKFLOW_TOOL_NAMES } from "../../src/mcp/workflow-tools";
 import {
@@ -772,6 +773,170 @@ describe("remote MCP workflow transport", () => {
 		);
 		expect(inactive).toContain("CONTEXT_UNAVAILABLE");
 		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+	});
+
+	it("requires one browser decision for 1,000 single-use promotion codes and keeps them out of receipts", async () => {
+		const { browser, tokens } = await fullOwnerTokens({ permissions: ["operations.write"] });
+		await f.sql`INSERT INTO products(project_id,key,entitlement_key,credit_amount,name,type,active)
+			SELECT id,'pro_monthly','pro',0,'Pro','subscription',true FROM projects WHERE environment='sandbox'`;
+		const args = {
+			...sandboxTarget,
+			requestKey: "promo-1000",
+			reason: "Launch discount",
+			change: {
+				action: "promotions.codes.generate",
+				parameters: ["launch"],
+				body: {
+					quantity: 1000,
+					prefix: "VIP-",
+					createPromotion: {
+						name: "Launch",
+						allowedChannels: ["web"],
+						targets: [{ kind: "product", key: "pro_monthly" }],
+						effect: {
+							kind: "discount",
+							discount: { type: "percent", percentOffBps: 5000, duration: "once" },
+						},
+					},
+				},
+			},
+		};
+		const generate = spyOn(PromotionRepository.prototype, "generatePromotionCodes");
+		let prepared: RemoteToolResult;
+		try {
+			prepared = await callTool(remote, tokens.access_token, "prepare_quotum_change", args);
+			expect(generate).not.toHaveBeenCalled();
+		} finally {
+			generate.mockRestore();
+		}
+		expect(prepared.isError, toolText(prepared)).not.toBe(true);
+		const view = toolJson<{
+			id: string;
+			requestHash: string;
+			status: string;
+			directEligible: boolean;
+		}>(prepared);
+		expect(view).toMatchObject({ status: "pending", directEligible: false });
+		const { id, requestHash } = view;
+		expect(
+			(await callTool(remote, tokens.access_token, "execute_quotum_change", { id, requestHash }))
+				.isError,
+		).toBe(true);
+		expect(await f.sql`SELECT id FROM promotion_code_batches`).toHaveLength(0);
+		expect(await f.sql`SELECT id FROM promotions`).toHaveLength(0);
+		const approve = () =>
+			browser.json<{ status: string }>(`/api/platform/mcp/changes/${id}/approve`, { requestHash });
+		expect((await approve()).status).toBe("completed");
+		expect((await approve()).status).toBe("completed");
+		const [batch] = await f.sql<
+			{ id: string; quantity: number }[]
+		>`SELECT id,quantity FROM promotion_code_batches`;
+		if (!batch) throw new Error("Missing batch");
+		expect(batch.quantity).toBe(1000);
+		const [counts] = await f.sql<
+			{ total: number; sample: string }[]
+		>`SELECT count(DISTINCT code)::int AS total,min(code) AS sample
+			FROM promotion_codes WHERE batch_id=${batch.id} AND max_redemptions=1`;
+		expect(counts?.total).toBe(1000);
+		const receipt = await callTool(remote, tokens.access_token, "get_quotum_change", { id });
+		expect(toolJson(receipt)).toMatchObject({
+			status: "completed",
+			result: {
+				status: 200,
+				body: {
+					success: true,
+					data: { batchId: batch.id, promotionKey: "launch", quantity: 1000 },
+				},
+			},
+		});
+		expect(toolText(receipt).includes(counts?.sample ?? "")).toBe(false);
+		const read = (resource: string, query: Record<string, string>) =>
+			callTool(remote, tokens.access_token, "get_billing_configuration", {
+				...sandboxTarget,
+				resource,
+				parameters: ["launch"],
+				query,
+			});
+		expect(toolText(await read("promotions.code-batches", { batchId: batch.id }))).toContain(
+			batch.id,
+		);
+		const page = toolJson<{ data: unknown[]; pagination: { nextCursor: string } }>(
+			await read("promotions.codes", { batchId: batch.id, limit: "100" }),
+		);
+		expect(page.data).toHaveLength(100);
+		expect(
+			page.data.every(
+				(item) =>
+					typeof item === "object" &&
+					item !== null &&
+					"code" in item &&
+					String(item.code).startsWith("VIP-"),
+			),
+		).toBe(true);
+		expect(page.pagination.nextCursor).toBeString();
+		expect(toolText(await read("promotions.codes", { batchId: crypto.randomUUID() }))).toContain(
+			'"data":[]',
+		);
+		const again = await callTool(remote, tokens.access_token, "prepare_billing_change", args);
+		expect(toolJson<{ id: string }>(again).id).toBe(id);
+		expect(await f.sql`SELECT id FROM promotion_code_batches`).toHaveLength(1);
+	});
+
+	it("reviews only relevant offer terms for an existing promotion and refuses a stale approval", async () => {
+		const { browser, tokens } = await fullOwnerTokens({ permissions: ["operations.write"] });
+		const headers = {
+			"x-quotum-organization": "acme",
+			"x-quotum-project": "example",
+			"x-quotum-environment": "sandbox",
+		};
+		const path = "/api/billing/admin/promotions";
+		const discount = { type: "percent", percentOffBps: 5000, duration: "once" };
+		const promotion = {
+			key: "existing",
+			name: "Existing offer",
+			effect: { kind: "discount", discount },
+		};
+		expect((await browser.request(path, promotion, { headers })).status).toBe(201);
+		const prepare = async (requestKey: string, body: Record<string, unknown>) =>
+			callTool(remote, tokens.access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey,
+				reason: "More codes for the current offer",
+				change: { action: "promotions.codes.generate", parameters: ["existing"], body },
+			});
+		expect(
+			(await prepare("expired", { quantity: 5, expiresAt: "2001-01-01T00:00:00Z" })).isError,
+		).toBe(true);
+		expect(
+			(
+				await prepare("conflict", {
+					quantity: 1,
+					createPromotion: { name: "Other", effect: promotion.effect },
+				})
+			).isError,
+		).toBe(true);
+		const prepared = await prepare("add-batch", { quantity: 1000 });
+		expect(prepared.isError, toolText(prepared)).not.toBe(true);
+		const view = toolJson<{
+			id: string;
+			requestHash: string;
+			before: { data: Record<string, unknown> };
+		}>(prepared);
+		expect(view.before.data).toMatchObject(promotion);
+		expect(view.before.data).not.toHaveProperty("providerObjects");
+		expect(view.before.data).not.toHaveProperty("redemptionCounts");
+		const edit = await browser.request(
+			`${path}/existing/terms`,
+			{ discount: { ...discount, percentOffBps: 7500 } },
+			{ headers },
+		);
+		expect(edit.status).toBe(200);
+		const result = await browser.json<{ status: string }>(
+			`/api/platform/mcp/changes/${view.id}/approve`,
+			{ requestHash: view.requestHash },
+		);
+		expect(result.status).toBe("stale");
+		expect(await f.sql`SELECT id FROM promotion_code_batches`).toHaveLength(0);
 	});
 
 	it("prepares, reads, cancels and directly executes eligible sandbox changes with immutable id and requestHash", async () => {

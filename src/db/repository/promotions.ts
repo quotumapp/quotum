@@ -12,14 +12,17 @@ import type { PlanGrantStatus } from "../../billing/plan-grants";
 import {
 	type CommercialPromotion,
 	type CreatePromotionInput,
+	type GeneratePromotionCodesInput,
 	type GiftRecord,
 	type NormalizedPromotionCode,
 	normalizeCreatePromotionInput,
 	normalizePromotionCode,
+	normalizePromotionCodeBatch,
 	normalizePromotionCodes,
 	normalizePromotionTermsUpdate,
 	type PromotionChannel,
 	type PromotionCodeAvailability,
+	type PromotionCodeBatch,
 	type PromotionCodeInput,
 	type PromotionCodeRecord,
 	type PromotionEffect,
@@ -55,11 +58,17 @@ import { maxExpirySeconds } from "../../shared/cadence";
 import { toIso } from "../../shared/date";
 import { allocationSpendOrderSql } from "./allocation-order";
 import { linkAppleOfferInTx } from "./apple-promotions";
-import { RepositoryModule } from "./base";
+import { joinTransaction, RepositoryModule } from "./base";
 import { enqueueUsageProjection } from "./entitlements";
 import { promotionBacksGifts, readAccountGifts } from "./gift-reads";
 import { ensureCustomer } from "./identities";
 import { lockCustomerRow } from "./invalidations";
+import {
+	type BatchRow,
+	checkBatchExpiry,
+	codeBatch,
+	generateCodeBatchInTx,
+} from "./promotion-code-batches";
 import {
 	endPromotionPlanGrantInTx,
 	grantPromotionPlanInTx,
@@ -124,6 +133,7 @@ interface PromotionRow {
 
 interface PromotionCodeRow {
 	id: string;
+	batch_id: string | null;
 	promotion_id: string;
 	promotion_key: string;
 	code: string;
@@ -543,17 +553,130 @@ export class PromotionRepository extends RepositoryModule implements PromotionSe
 		});
 	}
 
+	/** Read-only validation for MCP. No random values, promotion rows or provider jobs on preview. */
+	async previewCodeGeneration(
+		project: ProjectInstanceContext,
+		key: string,
+		input: GeneratePromotionCodesInput,
+		actor: string,
+	) {
+		const settings = normalizePromotionCodeBatch(input);
+		await checkBatchExpiry(this.database, settings.expiresAt);
+		const projectId = project.projectInstanceId;
+		if (input.createPromotion) {
+			const offer = normalizeCreatePromotionInput({ ...input.createPromotion, key, actor });
+			const existing = await executeOne(
+				this.database,
+				drizzleSql`
+				SELECT id FROM promotions WHERE project_id=${projectId} AND key=${key}
+			`,
+			);
+			if (existing)
+				throw promotionError("PROMOTION_KEY_CONFLICT", "A promotion with this key already exists");
+			await resolvePromotionReferences(this.database, projectId, offer.effect, offer);
+			checkBatchOffer(offer, settings.hostedCheckoutEnabled);
+		} else {
+			checkBatchOffer(await this.getPromotion(project, key), settings.hostedCheckoutEnabled);
+		}
+	}
+
+	async generatePromotionCodes(
+		project: ProjectInstanceContext,
+		key: string,
+		input: GeneratePromotionCodesInput,
+		actor: string,
+		idempotencyKey: string,
+	): Promise<PromotionCodeBatch> {
+		const projectId = project.projectInstanceId;
+		return this.transaction(async (tx) => {
+			const resolvePromotion = async () => {
+				let promotion: PromotionRecord;
+				if (input.createPromotion) {
+					const result = await new PromotionRepository(joinTransaction(tx)).createPromotion(
+						project,
+						{ ...input.createPromotion, key, actor },
+					);
+					if (!result.created)
+						throw promotionError(
+							"PROMOTION_KEY_CONFLICT",
+							"A promotion with this key already exists",
+						);
+					promotion = result.promotion;
+				} else {
+					promotion = await requirePromotion(tx, projectId, drizzleSql`p.key = ${key}`, true);
+				}
+				checkBatchOffer(promotion, input.hostedCheckoutEnabled === true);
+				return promotion.id;
+			};
+			const audit = (promotionId: string, batchId: string) =>
+				insertAudit(tx, projectId, {
+					promotionId,
+					action: "codes_added",
+					actor,
+					details: { count: input.quantity, batchId },
+				});
+			return generateCodeBatchInTx(tx, {
+				projectId,
+				key,
+				input,
+				actor,
+				idempotencyKey,
+				resolvePromotion,
+				audit,
+			});
+		});
+	}
+
+	/** Code pages need only an ID. Avoid loading every provider object for every page of an export. */
+	private async codePromotionId(projectId: string, key: string) {
+		const row = await executeOne<{ id: string }>(
+			this.database,
+			drizzleSql`
+			SELECT id FROM promotions WHERE project_id=${projectId} AND key=${key}
+		`,
+		);
+		if (!row) throw promotionError("PROMOTION_NOT_FOUND");
+		return row.id;
+	}
+
+	async listPromotionCodeBatches(
+		project: ProjectInstanceContext,
+		key: string,
+		input: PromotionListInput & { batchId?: string },
+	) {
+		const projectId = project.projectInstanceId;
+		const promotionId = await this.codePromotionId(projectId, key);
+		const cursor = keysetCondition(input.cursor, "b");
+		const rows = await executeRows<BatchRow & { cursor_created_at: string }>(
+			this.database,
+			drizzleSql`
+			SELECT b.id,b.quantity,b.prefix,b.starts_at,b.expires_at,b.first_purchase_only,
+				b.hosted_checkout_enabled,b.created_by,b.created_at,${cursorTimestamp("b")} AS cursor_created_at
+			FROM promotion_code_batches b
+			WHERE b.project_id = ${projectId} AND b.promotion_id = ${promotionId}
+				${input.batchId ? drizzleSql`AND b.id = ${input.batchId}::uuid` : drizzleSql``}
+				${cursor ? drizzleSql`AND ${cursor}` : drizzleSql``}
+			ORDER BY b.created_at DESC, b.id DESC
+			LIMIT ${input.limit + 1}
+		`,
+		);
+		return paginate(rows, input.limit, (row) => codeBatch(row, key));
+	}
+
 	async listPromotionCodes(
 		project: ProjectInstanceContext,
 		key: string,
 		input: PromotionListInput & {
 			active?: boolean | null;
 			source?: "operator" | "gift" | "referral" | null;
+			batchId?: string;
 		},
 	): Promise<PromotionListResult<PromotionCodeRecord>> {
 		const projectId = project.projectInstanceId;
-		const promotion = await requirePromotion(this.database, projectId, drizzleSql`p.key = ${key}`);
-		const conditions = [drizzleSql`c.promotion_id = ${promotion.id}`];
+		const promotionId = await this.codePromotionId(projectId, key);
+		const conditions = [drizzleSql`c.promotion_id = ${promotionId}`];
+		if (input.batchId !== undefined)
+			conditions.push(drizzleSql`c.batch_id = ${input.batchId}::uuid`);
 		if (input.active !== undefined && input.active !== null) {
 			conditions.push(drizzleSql`c.active = ${input.active}`);
 		}
@@ -2105,6 +2228,15 @@ async function insertPromotionTerms(
 	}
 }
 
+function checkBatchOffer(
+	offer: Pick<PromotionRecord, "effect" | "allowedChannels"> & { status?: PromotionStatus },
+	hosted: boolean,
+) {
+	if (offer.status === "archived") throw promotionError("PROMOTION_ARCHIVED");
+	if (hosted && (offer.effect.kind !== "discount" || !offer.allowedChannels.includes("web")))
+		throw promotionError("PROMOTION_HOSTED_CHECKOUT_UNSUPPORTED");
+}
+
 async function insertCodes(
 	tx: QueryExecutor,
 	projectId: string,
@@ -2380,7 +2512,7 @@ async function codeRows(
 		executor,
 		drizzleSql`
 			SELECT
-				c.id, c.promotion_id, p.key AS promotion_key, c.code, c.active, c.starts_at,
+				c.id, c.batch_id, c.promotion_id, p.key AS promotion_key, c.code, c.active, c.starts_at,
 				c.expires_at, c.max_redemptions, c.max_redemptions_per_customer,
 				c.first_purchase_only, c.billing_account_id, c.hosted_checkout_enabled,
 				c.redeemed_count, c.reserved_count, c.created_by, c.created_at, c.deactivated_by,
@@ -2555,6 +2687,7 @@ function effectFromRow(row: PromotionRow): PromotionEffect {
 function toCodeRecord(row: PromotionCodeRow): PromotionCodeRecord {
 	return {
 		id: row.id,
+		...(row.batch_id ? { batchId: row.batch_id } : {}),
 		promotionKey: row.promotion_key,
 		code: row.code,
 		active: row.active,

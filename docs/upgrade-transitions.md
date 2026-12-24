@@ -14,6 +14,18 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Generated promotion codes
+
+`migrations/003_metering_and_pricing.sql` adds `promotion_code_batches` and a nullable
+`promotion_codes.batch_id`. Populated deployments require a backup and restore into a
+freshly migrated database. Follow steps 1, 2, 4 and 6 of
+[stored job provider identity](#stored-job-provider-identity). Recreate disposable databases.
+
+When restoring from the preceding baseline, leave the batch table empty and preserve
+existing codes, limits, usage and redemption records. Existing rows take a null batch ID.
+Verify the original code counts and that there are no generated batches before reopening
+traffic. Apply any earlier transitions that also affect your starting version.
+
 ## Organization session timeouts
 
 `migrations/001_platform.sql` adds `platform_organizations.session_idle_timeout_minutes`.

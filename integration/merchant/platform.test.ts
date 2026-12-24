@@ -736,6 +736,48 @@ describe("merchant platform transactions", () => {
 			dispatch.mockRestore();
 		}
 	});
+	it("generates and retrieves one batch through the console with idempotency and production step-up", async () => {
+		const browser = new MerchantBrowser(f);
+		await browser.signup();
+		await onboard(browser);
+		const headers = {
+			"x-quotum-organization": "acme",
+			"x-quotum-project": "example",
+			"x-quotum-environment": "sandbox",
+		};
+		const path = "/api/billing/admin/promotions/launch";
+		const createPromotion = {
+			name: "Launch",
+			effect: {
+				kind: "discount",
+				discount: { type: "percent", duration: "once", percentOffBps: 5000 },
+			},
+		};
+		const body = { quantity: 1000, createPromotion, prefix: "SPRING-" };
+		const generate = () =>
+			browser.request(`${path}/codes/generate`, body, { headers, key: "batch-one" });
+		const first = await generate();
+		expect(first.status).toBe(200);
+		const batch = (await first.json()).data;
+		expect(batch).toMatchObject({ quantity: 1000, prefix: "SPRING-" });
+		expect((await (await generate()).json()).data).toEqual(batch);
+		const history = await browser.request(`${path}/code-batches`, undefined, { headers });
+		expect((await history.json()).data).toEqual([batch]);
+		const page = await browser.request(
+			`${path}/codes?batchId=${batch.batchId}&limit=100`,
+			undefined,
+			{ headers },
+		);
+		expect((await page.json()).data).toHaveLength(100);
+		const prod = await browser.request(`${path}/codes/generate`, body, {
+			headers: { ...headers, "x-quotum-environment": "production" },
+			key: "batch-production",
+		});
+		expect(prod.status).toBe(403);
+		expect((await prod.json()).error.code).toBe("STEP_UP_REQUIRED");
+		expect(await f.sql`SELECT id FROM promotion_code_batches`).toHaveLength(1);
+	});
+
 	it("manages promotions through the merchant billing proxy", async () => {
 		const browser = new MerchantBrowser(f);
 		await browser.signup();

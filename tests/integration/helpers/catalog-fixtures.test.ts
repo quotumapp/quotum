@@ -21,6 +21,7 @@ describe("integration catalog fixtures", () => {
 			"promotion_redemptions",
 			"promotion_provider_objects",
 			"promotion_codes",
+			"promotion_code_batches",
 			"gift_purchases",
 			"provider_gift_bindings",
 			"gift_options",
