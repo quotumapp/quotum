@@ -1,3 +1,4 @@
+import type { SQL } from "bun";
 import { z } from "zod";
 import * as queries from "../admin/query";
 import type { AdminBillingReader, AdminListResult } from "../admin/types";
@@ -101,6 +102,7 @@ function unavailableWebhookService(): WebhookEndpointServiceLike {
 export function createMerchantBillingPort(
 	input: {
 		repository: BillingRepository;
+		autoSql?: SQL;
 		includeChanges?: boolean;
 		reader: AdminBillingReader;
 		resolver: ProjectInstanceContextResolver;
@@ -685,11 +687,14 @@ export function createMerchantBillingPort(
 		changes:
 			input.includeChanges === false
 				? undefined
-				: createBillingChangesPort(repo, (repository, mode) =>
-						createMerchantBillingPort(
-							{ ...input, repository, includeChanges: false },
-							{ transactionWebhooks: true, mode },
-						),
+				: createBillingChangesPort(
+						repo,
+						(repository, mode) =>
+							createMerchantBillingPort(
+								{ ...input, repository, includeChanges: false },
+								{ transactionWebhooks: true, mode },
+							),
+						input.autoSql,
 					),
 		async dispatch(command) {
 			try {

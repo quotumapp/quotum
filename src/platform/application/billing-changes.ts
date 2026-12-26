@@ -1,5 +1,6 @@
 import type { PreviewOptions } from "../../shared/preview-lifetime";
 import type { MerchantCapability } from "../contracts";
+import type { McpAutoActor } from "../store";
 
 export interface BillingChangeInput {
 	action: string;
@@ -44,8 +45,8 @@ export interface BillingChangeContext {
 export interface BillingChangeApplyOptions {
 	/** Restricted autonomous write path; callers must validate scope, role, hash and expiry. */
 	direct?: boolean;
-	/** Server-verified per-connection Auto setting for this exact preview. */
-	auto?: boolean;
+	/** Recheck this proposal's live authority under lock in the mutation transaction. */
+	auto?: McpAutoActor;
 }
 export interface BillingChangesPort {
 	actions: readonly BillingChangeDescriptor[];

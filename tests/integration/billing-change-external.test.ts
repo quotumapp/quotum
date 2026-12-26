@@ -3,6 +3,7 @@ import { projectProviderServiceResolver } from "../../src/app/provider-services"
 import { createMerchantBillingPort } from "../../src/composition/merchant-billing";
 import { AdminBillingRepository } from "../../src/db/admin-repository";
 import { BillingAdminOperations } from "../../src/operations/admin";
+import { MerchantError } from "../../src/platform/security";
 import { createProviderCapabilityReads } from "../../src/providers/capability-reads";
 import { createProviderRegistry } from "../../src/providers/registry";
 import { StripeBillingService } from "../../src/providers/stripe/service";
@@ -75,6 +76,7 @@ function billingChanges() {
 	});
 	const port = createMerchantBillingPort({
 		repository: context.repository,
+		autoSql: context.sql,
 		reader: new AdminBillingRepository(
 			{
 				providerReconciliationStaleAfterMs: context.env.providerReconciliationStaleAfterMs,
@@ -152,6 +154,27 @@ localDescribe("external billing changes", () => {
 				Array<{ processing_status: string; attempts: number }>
 			>`SELECT processing_status, attempts FROM store_events WHERE id = ${event.id}`,
 		).toEqual([{ processing_status: "pending", attempts: 1 }]);
+	});
+
+	it("stops a commercial Auto change before provider dispatch if authorization is withdrawn", async () => {
+		const { changes, stripeCalls } = billingChanges();
+		const preview = await changes.prepare(operationContext, {
+			action: "commercial.execute",
+			parameters: ["customer-a"],
+			body: { intent: { kind: "setup_payment", currency: "usd" } },
+		});
+		const denied = new MerchantError("ACTION_REJECTED", "Auto was withdrawn.", 409);
+		await expect(
+			changes.apply(operationContext, preview, "mcp:commercial-withdrawn", {
+				auto: {
+					principalId: "owner",
+					async authorizeAuto() {
+						throw denied;
+					},
+				},
+			}),
+		).rejects.toBe(denied);
+		expect(stripeCalls).toHaveLength(0);
 	});
 
 	it("prepares commercial.execute as preview-only and returns 409 stale without execution", async () => {

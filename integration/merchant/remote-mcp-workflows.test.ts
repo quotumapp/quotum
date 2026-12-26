@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import Ajv from "ajv/dist/2020";
 import { createRemoteMcpApp } from "../../src/composition/remote-mcp";
+import { ControlsEnterpriseRepository } from "../../src/db/repository/controls-enterprise";
 import { PromotionRepository } from "../../src/db/repository/promotions";
 import { merchantMcpReadDescriptors } from "../../src/mcp/merchant-reads";
 import { MCP_WORKFLOW_TOOL_NAMES } from "../../src/mcp/workflow-tools";
@@ -915,6 +916,154 @@ describe("remote MCP workflow transport", () => {
 			stepUp: fallback.stepUp,
 			disclosure: { kind: "credential" },
 		});
+	});
+
+	async function prepareAutoEntity() {
+		const browser = await createOwner(f);
+		const { access_token } = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", MCP_WRITE_SCOPE, "quotum.auto"],
+			permissions: ["operations.write"],
+			autoExecution: true,
+		});
+		await createBillingAccount(f, "production");
+		const target = { projectKey: "example", environment: "production" };
+		const path = "/api/platform/mcp/connections/preferences";
+		const selection = {
+			id: await approvedGrantId(f),
+			scope: { kind: "merchant", organizationSlug: "acme", ...target },
+			revision: null,
+			auto: ["entities.write.new"],
+		};
+		const challenge = await browser.json<{ id: string }>(`${path}/challenge`, selection);
+		const { revision } = await browser.json<{ revision: string }>(`${path}/update`, selection, {
+			headers: { "x-quotum-step-up-grant": await browser.completeStepUp(challenge.id) },
+		});
+		const prepared = await callTool(remote, access_token, "prepare_quotum_change", {
+			...target,
+			requestKey: "auto-entity",
+			reason: "Add a team",
+			change: {
+				action: "entities.write",
+				parameters: ["customer-a"],
+				body: { externalId: "team-auto", kind: "team" },
+			},
+		});
+		expect(prepared.isError, toolText(prepared)).not.toBe(true);
+		const { id, requestHash, directEligible } = toolJson<{
+			id: string;
+			requestHash: string;
+			directEligible: boolean;
+		}>(prepared);
+		expect(directEligible).toBe(true);
+		return {
+			id,
+			execute: () => callTool(remote, access_token, "execute_quotum_change", { id, requestHash }),
+			withdraw: () => browser.json(`${path}/update`, { ...selection, revision, auto: [] }),
+		};
+	}
+
+	async function withdrawAfterClaim<T>(
+		id: string,
+		withdraw: () => Promise<unknown>,
+		execute: () => Promise<T>,
+	) {
+		const changes = f.billingPort.changes;
+		if (!changes) throw new Error("Missing billing changes");
+		const apply = changes.apply.bind(changes);
+		let withdrawn = false;
+		const spy = spyOn(changes, "apply").mockImplementationOnce(async (...args) => {
+			expect(await f.sql`SELECT status FROM platform_mcp_changes WHERE id=${id}`).toEqual([
+				{ status: "applying" },
+			]);
+			await withdraw();
+			withdrawn = true;
+			return apply(...args);
+		});
+		try {
+			const result = await execute();
+			expect(withdrawn).toBe(true);
+			expect(await f.sql`SELECT operation_key FROM billing_administration_receipts`).toHaveLength(
+				0,
+			);
+			return result;
+		} finally {
+			spy.mockRestore();
+		}
+	}
+
+	it("prevents a production Auto write when the owner switches to Ask after claim", async () => {
+		const { id, execute, withdraw } = await prepareAutoEntity();
+		const result = await withdrawAfterClaim(id, withdraw, execute);
+		expect(result.isError).toBe(true);
+		expect(await f.sql`SELECT id FROM entities`).toHaveLength(0);
+	});
+
+	it("commits the production Auto entity and its receipt when authority remains current", async () => {
+		const { id, execute } = await prepareAutoEntity();
+		const grant = await approvedGrantId(f);
+		const availableGrant = () =>
+			f.sql`SELECT id FROM platform_mcp_authorizations WHERE id=${grant} FOR UPDATE SKIP LOCKED`;
+		const controls = ControlsEnterpriseRepository.prototype;
+		const insert = controls.insertNewEntity;
+		const spy = spyOn(controls, "insertNewEntity").mockImplementationOnce(async function (
+			this: ControlsEnterpriseRepository,
+			...args
+		) {
+			const entity = await insert.call(this, ...args);
+			// A second connection can neither change the grant nor see the uncommitted entity.
+			expect(await availableGrant()).toHaveLength(0);
+			expect(await f.sql`SELECT id FROM entities`).toHaveLength(0);
+			return entity;
+		});
+		try {
+			const result = await execute();
+			expect(result.isError, toolText(result)).not.toBe(true);
+			expect(toolJson(result)).toMatchObject({ status: "completed" });
+			expect(spy).toHaveBeenCalledTimes(1);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(await availableGrant()).toHaveLength(1);
+		expect(await f.sql`SELECT external_id FROM entities`).toEqual([{ external_id: "team-auto" }]);
+		expect(await f.sql`SELECT operation_key FROM billing_administration_receipts`).toEqual([
+			{ operation_key: `mcp:${id}` },
+		]);
+	});
+
+	it("prevents webhook creation if Auto is withdrawn after the browser claims pickup", async () => {
+		const browser = await createOwner(f);
+		const { access_token } = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", "quotum.management", "quotum.auto"],
+			permissions: ["webhooks.sandbox"],
+			autoExecution: true,
+		});
+		const path = "/api/platform/mcp/connections/preferences/update";
+		const selection = {
+			id: await approvedGrantId(f),
+			scope: { kind: "merchant", organizationSlug: "acme", ...sandboxTarget },
+			revision: null,
+			auto: ["webhooks.endpoints.create"],
+		};
+		const { revision } = await browser.json<{ revision: string }>(path, selection);
+		const prepared = await callTool(remote, access_token, "prepare_quotum_change", {
+			...sandboxTarget,
+			requestKey: "withdraw-webhook",
+			reason: "Receive invoices",
+			change: {
+				action: "webhooks.endpoints.create",
+				parameters: [],
+				body: { url: "https://hooks.example.test/events", eventTypes: ["invoice.paid"] },
+			},
+		});
+		expect(prepared.isError, toolText(prepared)).not.toBe(true);
+		const { id, requestHash } = toolJson<{ id: string; requestHash: string }>(prepared);
+		const result = await withdrawAfterClaim(
+			id,
+			() => browser.json(path, { ...selection, revision, auto: [] }),
+			() => browser.request(`/api/platform/mcp/changes/${id}/pickup`, { requestHash }),
+		);
+		expect(result.status).toBe(409);
+		expect(await f.sql`SELECT id FROM webhook_endpoints`).toHaveLength(0);
 	});
 
 	it("lets the connection owner choose Auto for production batches, without a running quota", async () => {

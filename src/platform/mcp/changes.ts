@@ -1303,6 +1303,7 @@ export class McpChanges {
 					this.access.billingContext(locked),
 					locked.row.preview,
 					`mcp:${id}`,
+					pickup ? { auto: this.autoActor(locked, identity) } : undefined,
 				);
 				rawDisclosure = result.disclosure;
 				const { status, body } = result;
@@ -1379,6 +1380,8 @@ export class McpChanges {
 				if (
 					current.row.status !== "applying" ||
 					current.row.request_hash !== row.request_hash ||
+					current.row.project_instance_id !== row.project_instance_id ||
+					current.row.auto_revision !== row.auto_revision ||
 					current.row.action !== row.action
 				)
 					throw proposalChanged();
@@ -1528,7 +1531,7 @@ export class McpChanges {
 							this.access.billingContext(locked),
 							locked.row.preview,
 							`mcp:${id}`,
-							locked.row.auto_revision ? { auto: true } : { direct: true },
+							locked.row.auto_revision ? { auto: this.autoActor(locked) } : { direct: true },
 						);
 		} catch (error) {
 			await this.markUncertain(locked, "direct");

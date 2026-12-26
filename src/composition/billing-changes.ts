@@ -1,8 +1,16 @@
 import { createHash } from "node:crypto";
+import type { SQL } from "bun";
+import { drizzle } from "drizzle-orm/bun-sql";
 import { previewSchema } from "../app/catalog-routes";
 import { entityBody } from "../app/controls-routes";
 import { BillingError, PersistenceConflictError } from "../billing/errors";
-import type { BillingRepository } from "../db/repository";
+import { BillingRepository } from "../db/repository";
+import {
+	joinTransaction,
+	serializableTransactionRetrySqlStates,
+	withTransactionRetry,
+} from "../db/repository/base";
+import type { QueryExecutor } from "../db/repository/types";
 import type {
 	BillingChangeApplyOptions,
 	BillingChangeContext,
@@ -15,7 +23,9 @@ import type {
 	MerchantBillingCommand,
 	MerchantBillingPort,
 } from "../platform/application/billing-port";
+import { MerchantError } from "../platform/security";
 import { canonicalJson } from "../platform/step-up";
+import type { McpAutoActor } from "../platform/store";
 import type { PreviewOptions } from "../shared/preview-lifetime";
 import {
 	type Action,
@@ -42,6 +52,7 @@ import {
 	sanitizeWebhookMutationResult,
 	webhookChangeCommand,
 } from "./billing-change-webhooks";
+import { merchantSql } from "./merchant-persistence";
 
 const hash = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -82,8 +93,36 @@ function withoutReadTime(body: unknown): unknown {
 export function createBillingChangesPort(
 	repo: BillingRepository,
 	makePort: (repository: BillingRepository, mode?: "preview") => MerchantBillingPort,
+	autoSql?: SQL,
 ): BillingChangesPort {
 	const port = makePort(repo);
+	const autoClient = () => {
+		if (!autoSql) throw new MerchantError("NOT_CONFIGURED", "Auto execution is unavailable.", 503);
+		return autoSql;
+	};
+	type Mutation<T> = (repository: BillingRepository) => Promise<T>;
+	// The receipt sets SERIALIZABLE before any queries. Join its writes and platform locks
+	// on one connection, reauthorizing on every retry of the entire transaction.
+	async function withReceipt<T, R>(
+		auto: McpAutoActor | undefined,
+		execute: Mutation<T>,
+		commit: (repository: BillingRepository, mutate: Mutation<T>) => Promise<R>,
+	): Promise<R> {
+		if (!auto) return commit(repo, execute);
+		const client = autoClient();
+		return withTransactionRetry(
+			async () =>
+				(await client.begin(async (tx) => {
+					const db = drizzle({ client: tx }) as unknown as QueryExecutor;
+					const bound = new BillingRepository(joinTransaction(db));
+					return commit(bound, async (repository) => {
+						await auto.authorizeAuto(merchantSql(tx));
+						return execute(repository);
+					});
+				})) as R,
+			{ sqlstates: serializableTransactionRetrySqlStates },
+		);
+	}
 	const descriptor = (input: BillingChangeInput): CombinedAction => {
 		const found = billingChangeDescriptors.find((a) => a.action === input.action);
 		if (!found) throw new BillingError("Unsupported billing action", "INVALID_REQUEST", 400);
@@ -302,6 +341,7 @@ export function createBillingChangesPort(
 		a: WebhookChangeAction,
 		preview: BillingChangePreview,
 		key: string,
+		auto?: McpAutoActor,
 	): Promise<BillingChangeResult> => {
 		let input: BillingChangeInput;
 		try {
@@ -331,12 +371,10 @@ export function createBillingChangesPort(
 			};
 		};
 		try {
-			const attempt = await repo.withAdministrationReceipt(
-				context.projectInstanceId,
-				key,
-				hash(input),
-				execute,
-				{ transient: true },
+			const attempt = await withReceipt(auto, execute, (repository, mutate) =>
+				repository.withAdministrationReceipt(context.projectInstanceId, key, hash(input), mutate, {
+					transient: true,
+				}),
 			);
 			const disclosure = attempt.transient?.disclosure;
 			return {
@@ -416,9 +454,9 @@ export function createBillingChangesPort(
 			} else {
 				a = descriptor(preview.input);
 			}
-			if (isWebhookAction(a)) return await applyWebhook(context, a, preview, key);
+			const auto = options?.auto;
+			if (isWebhookAction(a)) return await applyWebhook(context, a, preview, key, auto);
 			const execute = async (repository: BillingRepository) => {
-				const auto = options?.auto === true;
 				const input = direct || auto ? parseInput(a, preview.input) : preview.input;
 				if (a.action === commercialChangeAction) assertMerchantCommercialInput(input.body);
 				const p = makePort(repository);
@@ -471,14 +509,25 @@ export function createBillingChangesPort(
 					: dispatched;
 			};
 			try {
-				if (a.external) return await execute(repo);
-				return await repo.withAdministrationReceipt(
-					context.projectInstanceId,
-					key,
-					hash(preview.input),
-					execute,
+				if (a.external) {
+					if (!auto) return await execute(repo);
+					// Provider operations own their commits. Keep withdrawal serialized through
+					// dispatch without retrying an external effect on a database error.
+					return await merchantSql(autoClient()).begin(async (tx) => {
+						await auto.authorizeAuto(tx);
+						return execute(repo);
+					});
+				}
+				return await withReceipt(auto, execute, (repository, mutate) =>
+					repository.withAdministrationReceipt(
+						context.projectInstanceId,
+						key,
+						hash(preview.input),
+						mutate,
+					),
 				);
 			} catch (error) {
+				if (error instanceof MerchantError) throw error;
 				if (a.action === commercialChangeAction) {
 					if (error instanceof BillingError)
 						return commercialFailureResult(error.status, error.code);

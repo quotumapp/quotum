@@ -128,6 +128,7 @@ export function merchantFixture(
 	const cipher = new ConnectionCipher("test", new Map([["test", Buffer.alloc(32, 7)]]));
 	const billingPort = createMerchantBillingPort({
 		repository,
+		autoSql: client,
 		reader: new AdminBillingRepository({
 			providerReconciliationStaleAfterMs: env.providerReconciliationStaleAfterMs,
 		}),
