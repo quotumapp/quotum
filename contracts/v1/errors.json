@@ -999,6 +999,7 @@
       "code": "NOT_CONFIGURED",
       "sources": [
         "src/app/catalog-routes.ts",
+        "src/composition/billing-changes.ts",
         "src/composition/remote-mcp.ts"
       ]
     },
