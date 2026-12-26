@@ -213,6 +213,11 @@ export async function generateAuthOpenApi(): Promise<OpenAPIObject> {
 								uniqueItems: true,
 								description: "Explicitly selected organization permissions.",
 							},
+							autoExecution: {
+								type: "boolean",
+								description:
+									"Allow the connection owner to configure Auto actions. All start on Ask.",
+							},
 							sandboxExecution: {
 								type: "boolean",
 								description: "Explicit consent to direct sandbox execution.",

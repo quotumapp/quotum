@@ -10,9 +10,11 @@ import {
 	effectiveGrantScopes,
 	effectivePermissionsForToken,
 	effectiveSandboxExecutionForToken,
+	MCP_AUTO_SCOPE,
 	MCP_READ_SCOPE,
 	type McpPermission,
 } from "../platform/mcp/permissions";
+import { autoSettings, preferenceKeys } from "../platform/mcp/preferences";
 import { capabilitiesFor } from "../platform/security";
 import type { McpWorkflowActionDefinition } from "./mcp-workflow-metadata";
 
@@ -25,6 +27,7 @@ export interface McpWorkflowGrant {
 	readonly scopes: unknown;
 	readonly permissions?: unknown;
 	readonly sandbox_execution?: unknown;
+	readonly auto_settings?: unknown;
 	readonly member: { readonly role: MerchantRole };
 }
 
@@ -55,6 +58,9 @@ export interface McpWorkflowPermissionSnapshot {
 	readonly writesEnabled: boolean;
 	readonly managementEnabled: boolean;
 	readonly sandboxExecution: boolean;
+	readonly auto?: ReturnType<typeof autoSettings>;
+	readonly instanceId?: string;
+	readonly targetEnvironment?: MerchantEnvironment;
 	readonly readAllowed: boolean;
 }
 
@@ -91,10 +97,33 @@ export function workflowPermissionSnapshot(input: {
 		writesEnabled,
 		managementEnabled: input.managementEnabled,
 		sandboxExecution,
+		...(readAllowed &&
+		writesEnabled &&
+		input.tokenScopes.includes(MCP_AUTO_SCOPE) &&
+		effectiveGrantScopes(input.grant, input.config).includes(MCP_AUTO_SCOPE)
+			? { auto: autoSettings(input.grant.auto_settings) }
+			: {}),
 		readAllowed,
 	};
 }
 
+export function autoForAction(
+	snapshot: McpWorkflowPermissionSnapshot,
+	definition: McpWorkflowActionDefinition,
+) {
+	const keys = preferenceKeys(definition.action);
+	return (
+		snapshot.auto?.some(
+			(setting) =>
+				(definition.scope === "organization"
+					? setting.instanceId === null
+					: setting.instanceId !== null &&
+						(snapshot.instanceId === setting.instanceId ||
+							(!snapshot.instanceId && !snapshot.targetEnvironment))) &&
+				keys.some((key) => setting.auto.includes(key)),
+		) === true
+	);
+}
 export interface McpWorkflowActionDecision {
 	readonly allowed: boolean;
 	readonly environment?: MerchantEnvironment;

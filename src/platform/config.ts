@@ -55,6 +55,7 @@ export interface MerchantConfig {
 		origin: string;
 		writesEnabled?: boolean;
 		sandboxExecutionEnabled?: boolean;
+		autoExecutionEnabled?: boolean;
 		/** Review lifetime for new proposals and their domain previews, in seconds. */
 		proposalTtlSeconds?: number;
 		proposalLimits?: Partial<McpProposalLimits>;
@@ -144,7 +145,8 @@ export function loadOptionalMerchantConfig(
 	if (
 		booleanSetting(env, "QUOTUM_MCP_ENABLED", false) ||
 		booleanSetting(env, "QUOTUM_MCP_WRITES_ENABLED", false) ||
-		booleanSetting(env, "QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED", false)
+		booleanSetting(env, "QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED", false) ||
+		booleanSetting(env, "QUOTUM_MCP_AUTO_EXECUTION_ENABLED", false)
 	)
 		throw new Error("QUOTUM_MCP_ENABLED=true requires the merchant platform");
 	return null;
@@ -173,6 +175,9 @@ export function loadMerchantConfig(
 	);
 	if (sandboxExecutionEnabled && !writesEnabled)
 		throw new Error("QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED requires QUOTUM_MCP_WRITES_ENABLED");
+	const autoExecutionEnabled = booleanSetting(env, "QUOTUM_MCP_AUTO_EXECUTION_ENABLED", false);
+	if (autoExecutionEnabled && !writesEnabled)
+		throw new Error("QUOTUM_MCP_AUTO_EXECUTION_ENABLED requires QUOTUM_MCP_WRITES_ENABLED");
 	let mcp: MerchantConfig["mcp"] = null;
 	if (booleanSetting(env, "QUOTUM_MCP_ENABLED", false)) {
 		const value = required(env, "QUOTUM_MCP_PUBLIC_ORIGIN");
@@ -191,6 +196,7 @@ export function loadMerchantConfig(
 			origin: value,
 			writesEnabled,
 			sandboxExecutionEnabled,
+			...(autoExecutionEnabled ? { autoExecutionEnabled } : {}),
 			proposalTtlSeconds: proposalTtlSeconds(
 				positiveIntegerSetting(
 					env,

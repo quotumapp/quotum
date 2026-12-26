@@ -3,6 +3,7 @@ import { projectProviderServiceResolver } from "../../src/app/provider-services"
 import { createMerchantBillingPort } from "../../src/composition/merchant-billing";
 import { AdminBillingRepository } from "../../src/db/admin-repository";
 import { BillingAdminOperations } from "../../src/operations/admin";
+import { MerchantError } from "../../src/platform/security";
 import { createProviderCapabilityReads } from "../../src/providers/capability-reads";
 import { createProviderRegistry } from "../../src/providers/registry";
 import { StripeBillingService } from "../../src/providers/stripe/service";
@@ -41,7 +42,16 @@ const emptyReconciliation: SubscriptionReconciliationRunResult = {
 };
 let context: LocalPostgresContext;
 
-function billingChanges() {
+async function seedReplayEvent() {
+	const [event] = await context.sql<Array<{ id: string }>>`
+		INSERT INTO store_events (project_id, provider, channel, event_type, raw_payload)
+		VALUES (${project.projectInstanceId}, 'stripe', 'web', 'purchase_verified', '{}'::jsonb)
+		RETURNING id`;
+	if (!event) throw new Error("Missing store event");
+	return event;
+}
+
+function billingChanges(onReplay?: () => void) {
 	const registry = createProviderRegistry({
 		connections: fixtureConnections(context.env.connectionFixtures),
 		getRepository: () => context.repository,
@@ -64,6 +74,7 @@ function billingChanges() {
 		replayWorker: {
 			async runOne(_project, eventId) {
 				replayCalls.push(eventId);
+				onReplay?.();
 				return { eventId, status: "processed" as const };
 			},
 		},
@@ -75,6 +86,7 @@ function billingChanges() {
 	});
 	const port = createMerchantBillingPort({
 		repository: context.repository,
+		autoSql: context.sql,
 		reader: new AdminBillingRepository(
 			{
 				providerReconciliationStaleAfterMs: context.env.providerReconciliationStaleAfterMs,
@@ -109,11 +121,7 @@ localDescribe("external billing changes", () => {
 	});
 
 	it("prepares events.replay without replaying and returns 409 stale without effects", async () => {
-		const [event] = await context.sql<Array<{ id: string }>>`
-			INSERT INTO store_events (project_id, provider, channel, event_type, raw_payload)
-			VALUES (${project.projectInstanceId}, 'stripe', 'web', 'purchase_verified', '{}'::jsonb)
-			RETURNING id`;
-		if (!event) throw new Error("Missing store event");
+		const event = await seedReplayEvent();
 		const { changes, replayCalls, stripeCalls } = billingChanges();
 		const preview = await changes.prepare(operationContext, {
 			action: "events.replay",
@@ -152,6 +160,99 @@ localDescribe("external billing changes", () => {
 				Array<{ processing_status: string; attempts: number }>
 			>`SELECT processing_status, attempts FROM store_events WHERE id = ${event.id}`,
 		).toEqual([{ processing_status: "pending", attempts: 1 }]);
+	});
+
+	it("stops a commercial Auto change before provider dispatch if authorization is withdrawn", async () => {
+		const { changes, stripeCalls } = billingChanges();
+		const preview = await changes.prepare(operationContext, {
+			action: "commercial.execute",
+			parameters: ["customer-a"],
+			body: { intent: { kind: "setup_payment", currency: "usd" } },
+		});
+		const denied = new MerchantError("ACTION_REJECTED", "Auto was withdrawn.", 409);
+		await expect(
+			changes.apply(operationContext, preview, "mcp:commercial-withdrawn", {
+				auto: {
+					principalId: "owner",
+					async authorizeAuto() {
+						throw denied;
+					},
+				},
+			}),
+		).rejects.toBe(denied);
+		expect(stripeCalls).toHaveLength(0);
+	});
+
+	it("recovers a committed payment setup without its link if the Auto lock transaction fails", async () => {
+		const { changes, stripeCalls } = billingChanges();
+		const key = "mcp:external-commit";
+		const preview = await changes.prepare(operationContext, {
+			action: "commercial.execute",
+			parameters: ["customer-a"],
+			body: { intent: { kind: "setup_payment", currency: "usd" } },
+		});
+		const result = await changes.apply(operationContext, preview, key, {
+			auto: {
+				principalId: "owner",
+				async authorizeAuto(tx) {
+					// Fail only when the lock transaction commits, after the independent payment setup.
+					await tx`CREATE TEMP TABLE auto_guard_failure (
+						id integer UNIQUE DEFERRABLE INITIALLY DEFERRED
+					) ON COMMIT DROP`;
+					await tx`INSERT INTO auto_guard_failure VALUES (1), (1)`;
+				},
+			},
+		});
+		expect(stripeCalls.filter((call) => call === "createCheckoutSession")).toHaveLength(1);
+		expect(result.status).toBe(200);
+		expect(await changes.recover(operationContext, key)).toEqual(result);
+		expect(result).not.toHaveProperty("disclosure");
+		expect(JSON.stringify(result)).not.toContain("checkout.stripe.test");
+	});
+
+	it("keeps the authorization session alive through external replay and restores pool limits", async () => {
+		const event = await seedReplayEvent();
+		const { changes, replayCalls } = billingChanges();
+		const preview = await changes.prepare(operationContext, {
+			action: "events.replay",
+			parameters: [event.id],
+			body: {},
+		});
+		const limits = () => context.sql`SELECT current_setting('transaction_timeout') AS total,
+			current_setting('idle_in_transaction_session_timeout') AS idle`;
+		const original = await limits();
+		const result = await changes.apply(operationContext, preview, "mcp:external-replay", {
+			auto: {
+				principalId: "owner",
+				async authorizeAuto(tx) {
+					expect(
+						await tx`SELECT current_setting('transaction_timeout') AS total,
+						current_setting('idle_in_transaction_session_timeout') AS idle`,
+					).toEqual([{ total: "0", idle: "0" }]);
+				},
+			},
+		});
+		expect(result.status).toBe(200);
+		expect(replayCalls).toEqual([event.id]);
+		expect(await limits()).toEqual(original);
+	});
+
+	it("leaves an unconfirmed external replay for review without retrying it", async () => {
+		const event = await seedReplayEvent();
+		const { changes, replayCalls } = billingChanges(() => {
+			throw new Error("Lost response from the replay worker");
+		});
+		const preview = await changes.prepare(operationContext, {
+			action: "events.replay",
+			parameters: [event.id],
+			body: {},
+		});
+		await expect(
+			changes.apply(operationContext, preview, "mcp:unconfirmed-replay", {
+				auto: { principalId: "owner", async authorizeAuto() {} },
+			}),
+		).rejects.toThrow("External billing outcome could not be confirmed.");
+		expect(replayCalls).toEqual([event.id]);
 	});
 
 	it("prepares commercial.execute as preview-only and returns 409 stale without execution", async () => {

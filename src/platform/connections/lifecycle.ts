@@ -222,6 +222,7 @@ export class ConnectionLifecycle {
 			);
 		return this.deps.sql.begin(async (tx) => {
 			await gate.instance(tx, true);
+			await gate.lock(tx);
 			const updated =
 				await tx`UPDATE platform_connection_versions SET status=CASE WHEN status='active' THEN 'active' ELSE 'validated' END,validation=${JSON.stringify(result)}::text::jsonb,validated_at=${this.deps.now()},external_identity=${result.identity},event_verified_at=CASE WHEN ${result.eventVerified} THEN ${this.deps.now()} WHEN external_identity IS NOT NULL AND external_identity<>${result.identity} THEN NULL ELSE event_verified_at END WHERE id=${id} AND project_instance_id=${instance.id} AND (status='active' OR (status IN ('draft','validated') AND expires_at>${this.deps.now()})) RETURNING id`;
 			if (!updated.length)

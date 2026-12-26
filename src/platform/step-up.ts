@@ -129,10 +129,11 @@ export function actionCapability(action: string, environment: MerchantScope["env
 		"This action does not support step-up authentication.",
 	);
 }
+type ChallengeScope = MerchantScope | { kind: "organization"; organizationSlug: string };
 interface ChallengeRow {
 	id: string;
 	session_id: string;
-	scope: MerchantScope;
+	scope: ChallengeScope;
 	action: string;
 	target: string;
 	return_to: string;
@@ -150,6 +151,60 @@ export class MerchantStepUp {
 		private readonly store: MerchantStore,
 		private readonly secondFactor: MerchantSecondFactor,
 	) {}
+	/** Settings are confirmed inline. Bind the grant to the complete selection and exact target. */
+	async preferences(
+		identity: MerchantIdentity,
+		key: string,
+		scope: ChallengeScope,
+		target: string,
+	) {
+		if (!(await this.secondFactor.isEnrolled(identity.authUserId))) throw notEnrolled();
+		return this.store.idempotent(
+			identity,
+			key,
+			["mcp.preferences.challenge", identity.sessionId, scope, target],
+			async (tx) => {
+				const member = await this.store.membership(
+					tx,
+					identity.principalId,
+					scope.organizationSlug,
+					true,
+				);
+				const { id } = await this.issue(tx, identity, member.organization_id, {
+					scope,
+					action: "mcp.preferences",
+					target,
+					returnTo: "/",
+				});
+				return { id };
+			},
+		);
+	}
+	private async issue(
+		tx: MerchantSql,
+		identity: MerchantIdentity,
+		organizationId: string,
+		input: {
+			scope: ChallengeScope;
+			action: string;
+			target: string;
+			returnTo: string;
+			request?: StepUpChallengeView["request"];
+		},
+	) {
+		// Bound outstanding challenges.
+		// Charged after the capability and scope checks, inside the transaction, so a replay or
+		// a refused request spends nothing.
+		await this.store.rateLimit(`step-up:principal:${identity.principalId}`, 30, 15 * 60_000, tx);
+		const expires = new Date(this.store.now().getTime() + STEP_UP_MS);
+		// Dated by the application clock, like the proof that must follow it: the column default
+		// is the database clock, and a host clock behind it would reject every fresh proof.
+		const [row] = await tx<
+			{ id: string }[]
+		>`INSERT INTO platform_step_up_grants(session_id,organization_id,scope,action,target,return_to,request,expires_at,created_at) VALUES(${identity.sessionId},${organizationId},${JSON.stringify(input.scope)}::text::jsonb,${input.action},${input.target},${safeReturnTo(input.returnTo)},${JSON.stringify(input.request ?? null)}::text::jsonb,${expires},${this.store.now()}) RETURNING id`;
+		if (!row) throw new Error("Challenge insert failed");
+		return { id: row.id, expires };
+	}
 	async create(
 		identity: MerchantIdentity,
 		key: string,
@@ -219,19 +274,9 @@ export class MerchantStepUp {
 					"The selected environment is not active.",
 					404,
 				);
-			// A challenge is a stored row, and a member could otherwise create them without bound.
-			// Charged after the capability and scope checks, inside the transaction, so a replay or
-			// a refused request spends nothing.
-			await this.store.rateLimit(`step-up:principal:${identity.principalId}`, 30, 15 * 60_000, tx);
-			const expires = new Date(this.store.now().getTime() + STEP_UP_MS);
-			// Dated by the application clock, like the proof that must follow it: the column default
-			// is the database clock, and a host clock behind it would reject every fresh proof.
-			const [row] = await tx<
-				{ id: string }[]
-			>`INSERT INTO platform_step_up_grants(session_id,organization_id,scope,action,target,return_to,request,expires_at,created_at) VALUES(${identity.sessionId},${member.organization_id},${JSON.stringify(input.scope)}::text::jsonb,${input.action},${input.target},${safeReturnTo(input.returnTo)},${JSON.stringify(input.request ?? null)}::text::jsonb,${expires},${this.store.now()}) RETURNING id`;
-			if (!row) throw new Error("Challenge insert failed");
+			const { id, expires } = await this.issue(tx, identity, member.organization_id, input);
 			return {
-				id: row.id,
+				id,
 				factor: "totp" as const,
 				action: input.action,
 				target: input.target,
@@ -265,6 +310,8 @@ export class MerchantStepUp {
 	}
 	async view(identity: MerchantIdentity, id: string): Promise<StepUpChallengeView> {
 		const row = await this.record(this.store.sql, identity, id);
+		if (row.scope.kind !== "merchant" || row.action === "mcp.preferences")
+			throw new MerchantError("ACTION_REJECTED", "Manage approval settings in MCP connections.");
 		return {
 			id: row.id,
 			factor: "totp" as const,
@@ -314,7 +361,10 @@ export class MerchantStepUp {
 				locked.scope.organizationSlug,
 				true,
 			);
-			requireCapability(member.role, actionCapability(locked.action, locked.scope.environment));
+			if (locked.action === "mcp.preferences") requireCapability(member.role, "billing.read");
+			else if (locked.scope.kind === "merchant")
+				requireCapability(member.role, actionCapability(locked.action, locked.scope.environment));
+			else throw new MerchantError("ACTION_REJECTED", "Invalid confirmation target.");
 			const token = randomToken();
 			const csrf = randomToken();
 			const grant = randomToken();
@@ -327,7 +377,10 @@ export class MerchantStepUp {
 				member.organization_id,
 				"step_up.completed",
 				id,
-				{ action: locked.action, environment: locked.scope.environment },
+				{
+					action: locked.action,
+					environment: locked.scope.kind === "merchant" ? locked.scope.environment : null,
+				},
 			);
 			return { token, csrf, grant, expiresAt: expires.toISOString() };
 		});
@@ -342,7 +395,7 @@ export async function consumeStepUpGrant(
 	store: MerchantStore,
 	tx: MerchantSql,
 	identity: MerchantIdentity,
-	scope: MerchantScope,
+	scope: ChallengeScope,
 	action: string,
 	target: string,
 	token: string | null,

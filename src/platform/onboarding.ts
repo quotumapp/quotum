@@ -11,7 +11,7 @@ import {
 	PlatformOrganizationRepository,
 } from "./persistence/repositories";
 import { capabilitiesFor, MerchantError, requireCapability } from "./security";
-import type { MerchantIdentity, MerchantStore } from "./store";
+import type { MerchantActor, MerchantIdentity, MerchantStore } from "./store";
 
 interface OperationRow {
 	id: string;
@@ -286,7 +286,7 @@ export class MerchantOnboarding {
 	 * draft is one per person and names one project, so it cannot describe a second.
 	 */
 	async createProject(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		key: string,
 		input: { organizationSlug: string; name: string; key: string },
 	): Promise<ProvisioningOperationView> {
@@ -319,7 +319,7 @@ export class MerchantOnboarding {
 	 */
 	private async provisionProject(
 		tx: MerchantSql,
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		organizationId: string,
 		input: { name: string; key: string; draftId: string | null },
 	): Promise<{ id: string }> {
@@ -389,7 +389,7 @@ export class MerchantOnboarding {
 				: null,
 		};
 	}
-	async resume(identity: MerchantIdentity, id: string): Promise<ProvisioningOperationView> {
+	async resume(identity: MerchantActor, id: string): Promise<ProvisioningOperationView> {
 		const op = await this.record(identity, id);
 		const member = await this.store.membership(this.store.sql, identity.principalId, op.slug);
 		requireCapability(member.role, "project.create");
@@ -403,6 +403,7 @@ export class MerchantOnboarding {
 				// External adapter work is outside the transaction; its durable idempotency identity is op/environment.
 				await this.beforeProvision?.(environment);
 				await this.store.sql.begin(async (tx) => {
+					if ("authorizeAuto" in identity) await identity.authorizeAuto(tx);
 					const membership = await this.store.membership(tx, identity.principalId, op.slug, true);
 					requireCapability(membership.role, "project.create");
 					await tx`SELECT id FROM platform_provisioning_operations WHERE id=${id} FOR UPDATE`;

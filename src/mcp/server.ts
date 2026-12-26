@@ -86,7 +86,7 @@ function remoteInstructions(
 	}
 	if (workflowNames.has("execute_quotum_change"))
 		parts.push(
-			"Direct execution is available only for an explicitly consented, eligible sandbox proposal using its exact id and requestHash.",
+			"Direct execution is available only for a proposal with directEligible true under explicit Auto consent or an eligible sandbox proposal using its exact id and requestHash.",
 		);
 	if (guidanceNames.has("get_quotum_browser_link"))
 		parts.push("Browser handoff links are for the connected user. Never open them automatically.");

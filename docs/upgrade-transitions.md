@@ -64,12 +64,20 @@ binary and keys. Reconcile any writes since the backup before restoring traffic.
 
 ## Role-based remote MCP access
 
+For per-action settings, the same fresh-baseline restore below adds
+`platform_mcp_authorizations.auto_settings` (empty array), `platform_mcp_changes.auto_revision`
+(null) and `pickup_required` (false). Retain saved permissions and direct sandbox consent if
+present. Existing grants and pending proposals gain no Auto rights. The scoped client update
+below accepts either original built-in scope set. Custom clients need explicit configuration.
+Keep `QUOTUM_MCP_AUTO_EXECUTION_ENABLED=false` until the matching console is available.
+Then reconnect with explicit `quotum.auto` consent to use [approval settings](mcp.md#approval-settings).
+
 `migrations/004_merchant.sql` adds nullable `platform_mcp_authorizations.permissions` and
 non-null `sandbox_execution` (default `false`), adds `direct_eligible` (default `false`) to
 `platform_mcp_changes` and makes its `project_instance_id` and `step_up_action` nullable for
 organization-only targets. It also gives the vendor-seeded `quotum-claude-code` and
-`quotum-cursor` clients the initial optional scopes `quotum.billing.write`, `quotum.management`
-and `quotum.sandbox.execute`. Restored grants take `permissions = NULL` and
+`quotum-cursor` clients the optional scopes `quotum.billing.write`, `quotum.management`,
+`quotum.sandbox.execute` and `quotum.auto`. Restored grants that predate permission selection take `permissions = NULL` and
 `sandbox_execution = false`. Grants without saved permissions stay read-only on every access
 path, including broad access tokens and refreshed tokens. Write and management actions require a
 new explicit consent and the live role. `QUOTUM_MCP_WRITES_ENABLED` and
@@ -95,7 +103,7 @@ After restoring and before starting the API or workers, run this transaction. Th
 matches only rows with the exact prior vendor seed identity. That includes the known client id,
 name and redirect URI, no client secret, `token_endpoint_auth_method = 'none'`, the
 authorization-code and refresh grants, the code response type, required PKCE, consent enabled,
-active status, no owning user, no reference id, no metadata and the exact previous three scopes.
+active status, no owning user, no reference id, no metadata and the previous three-scope or five-scope seed.
 It restores the initial optional scopes on those two vendor-seeded public clients only. A
 narrowed, disabled, restricted, custom-scoped or reconfigured built-in stays unchanged. The
 transaction leaves custom clients, stored grant selections, existing tokens, rotation replay
@@ -125,7 +133,7 @@ $$;
 UPDATE platform_auth_oauth_clients
 SET scopes = ARRAY[
   'quotum.read', 'quotum.billing.write', 'offline_access',
-  'quotum.management', 'quotum.sandbox.execute'
+  'quotum.management', 'quotum.sandbox.execute', 'quotum.auto'
 ], updated_at = now()
 WHERE (
   (client_id = 'quotum-claude-code' AND name = 'Claude Code'
@@ -145,8 +153,10 @@ WHERE (
   AND reference_id IS NULL
   AND metadata IS NULL
   AND scopes @> ARRAY['quotum.read', 'quotum.billing.write', 'offline_access']
-  AND scopes <@ ARRAY['quotum.read', 'quotum.billing.write', 'offline_access']
-  AND cardinality(scopes) = 3;
+  AND ((scopes <@ ARRAY['quotum.read', 'quotum.billing.write', 'offline_access']
+        AND cardinality(scopes) = 3)
+       OR scopes = ARRAY['quotum.read', 'quotum.billing.write', 'offline_access',
+                         'quotum.management', 'quotum.sandbox.execute']);
 UPDATE platform_mcp_changes c
 SET status = 'cancelled'
 FROM platform_mcp_authorizations a
@@ -166,8 +176,8 @@ consent, approval or replay state. Deploy the upgraded API and matching console 
 `QUOTUM_MCP_ENABLED=false` and writes disabled first. Enable `QUOTUM_MCP_ENABLED` and
 `QUOTUM_MCP_WRITES_ENABLED` only after the explicit permission consent and review screens are
 deployed. Leave `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` unset or `false` until that direct sandbox
-path is reviewed and enabled. Reconnect clients that need writes. Old connections remain
-read-only and old refresh tokens stay read-only. Rollback restores the pre-upgrade backup with the
+path is reviewed and enabled. Reconnect clients that need writes. Grants without saved permission selections and their
+refresh tokens stay read-only. Rollback restores the pre-upgrade backup with the
 old binaries and loses writes made since. The old image cannot read the new baseline. Never edit
 migration checksums or history. Disposable development and test databases are recreated from the
 target baseline.

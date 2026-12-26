@@ -2,6 +2,7 @@ import type { McpReadToolDescriptor } from "../mcp/read-inventory";
 import type { McpTarget } from "../mcp/target";
 import type { McpWorkflowToolDescriptor, McpWorkflowTools } from "../mcp/workflow-tools";
 import type { MerchantEnvironment, MerchantRole } from "../platform/contracts";
+import { alwaysNeedsPickup } from "../platform/mcp/preferences";
 import type { MerchantStore } from "../platform/store";
 import {
 	browserEntryCompact,
@@ -29,6 +30,7 @@ import {
 	type McpWorkflowActionDefinition,
 } from "./mcp-workflow-metadata";
 import {
+	autoForAction,
 	evaluateWorkflowAction,
 	type McpWorkflowAuthorizationSource,
 	type McpWorkflowEnvironmentAccess,
@@ -118,7 +120,7 @@ function mutationBranches(
 /**
  * Builds the per-request workflow tool family. Discovery and mutations always reload the fresh
  * grant and explicit target; mutation tools register only when the initial typed service and role
- * permit at least one action, and direct execution only when every sandbox gate is satisfied.
+ * permit at least one action, and direct execution only with active Auto or legacy sandbox consent.
  */
 export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflowTools {
 	const { store, authorizations, tokenScopes } = options;
@@ -158,13 +160,18 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 	const initialPrepare = canUseMutations
 		? buildPrepareChangeSchema(mutationBranches(initialAvailability))
 		: undefined;
+	const autoExecutionAvailable = initialAvailability.some(
+		(item) =>
+			!alwaysNeedsPickup(item.definition.action) && autoForAction(initialSnapshot, item.definition),
+	);
 	const executeInitiallyAvailable =
 		canUseMutations &&
 		typeof changes?.execute === "function" &&
-		initialSnapshot.sandboxExecution &&
-		initialAvailability.some(
-			(item) => item.definition.directExecutable && item.environments.includes("sandbox"),
-		);
+		(autoExecutionAvailable ||
+			(initialSnapshot.sandboxExecution &&
+				initialAvailability.some(
+					(item) => item.definition.directExecutable && item.environments.includes("sandbox"),
+				)));
 
 	async function freshGrant(): Promise<McpWorkflowGrant> {
 		const grant = await authorizations.byId(initialGrant.id);
@@ -208,14 +215,20 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 	function snapshotFor(
 		grant: McpWorkflowGrant,
 		role?: MerchantRole,
+		instanceId?: string,
+		targetEnvironment?: MerchantEnvironment,
 	): McpWorkflowPermissionSnapshot {
 		const normalized = role === undefined ? grant : grantWithRole(grant, role);
-		return workflowPermissionSnapshot({
-			grant: normalized,
-			tokenScopes,
-			config,
-			managementEnabled: effectiveManagementEnabled,
-		});
+		return {
+			...workflowPermissionSnapshot({
+				grant: normalized,
+				tokenScopes,
+				config,
+				managementEnabled: effectiveManagementEnabled,
+			}),
+			...(instanceId ? { instanceId } : {}),
+			...(targetEnvironment ? { targetEnvironment } : {}),
+		};
 	}
 
 	function requireRead(snapshot: McpWorkflowPermissionSnapshot): void {
@@ -275,7 +288,12 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 				if (target !== undefined) {
 					const access = await freshEnvironmentAccess(target);
 					fresh = access.grant;
-					snapshot = snapshotFor(fresh, access.role);
+					snapshot = snapshotFor(
+						fresh,
+						access.role,
+						access.access.context?.projectInstanceId,
+						target.environment,
+					);
 				} else {
 					fresh = await freshGrant();
 					snapshot = snapshotFor(fresh);
@@ -359,7 +377,7 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 									"Call get_quotum_action with one action id for its exact policy, parameters and input schema before any change.",
 							}
 						: {}),
-					note: "Mutations use browser approval. Direct execution applies to sandbox proposals with directEligible true. Browser entries are handoff tasks and include no live links or secrets.",
+					note: "Follow each prepared proposal’s approval policy. Execute only when directEligible is true. Browser pickup is for the connected user. Browser entries are handoff tasks and include no live links or secrets.",
 				});
 			}),
 	};
@@ -391,7 +409,12 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 				if (target !== undefined) {
 					const access = await freshEnvironmentAccess(target);
 					fresh = access.grant;
-					snapshot = snapshotFor(fresh, access.role);
+					snapshot = snapshotFor(
+						fresh,
+						access.role,
+						access.access.context?.projectInstanceId,
+						target.environment,
+					);
 				} else {
 					fresh = await freshGrant();
 					snapshot = snapshotFor(fresh);
@@ -454,7 +477,7 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 						target = { projectKey: input.projectKey, environment: input.environment };
 						const access = await freshEnvironmentAccess(target);
 						fresh = access.grant;
-						snapshot = snapshotFor(fresh, access.role);
+						snapshot = snapshotFor(fresh, access.role, access.access.context?.projectInstanceId);
 					}
 					requireFreshPolicy({
 						definition,
@@ -535,7 +558,11 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 						return ensureResultWithinBudget(decorateChangeView({ view, definition, snapshot }));
 					}
 					const access = await freshEnvironmentAccess(scopeCheck.target);
-					const targetSnapshot = snapshotFor(access.grant, access.role);
+					const targetSnapshot = snapshotFor(
+						access.grant,
+						access.role,
+						access.access.context?.projectInstanceId,
+					);
 					requireFreshPolicy({
 						definition,
 						snapshot: targetSnapshot,
@@ -597,7 +624,11 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 						} else {
 							try {
 								const access = await freshEnvironmentAccess(scopeCheck.target);
-								snapshotForEntry = snapshotFor(access.grant, access.role);
+								snapshotForEntry = snapshotFor(
+									access.grant,
+									access.role,
+									access.access.context?.projectInstanceId,
+								);
 							} catch {
 								continue;
 							}
@@ -662,7 +693,11 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 						requireFreshPolicy({ definition, snapshot });
 					} else {
 						const access = await freshEnvironmentAccess(preflightScope.target);
-						const targetSnapshot = snapshotFor(access.grant, access.role);
+						const targetSnapshot = snapshotFor(
+							access.grant,
+							access.role,
+							access.access.context?.projectInstanceId,
+						);
 						requireFreshPolicy({
 							definition,
 							snapshot: targetSnapshot,
@@ -682,7 +717,11 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 						return ensureResultWithinBudget(decorateChangeView({ view, definition, snapshot }));
 					}
 					const access = await freshEnvironmentAccess(scopeCheck.target);
-					const targetSnapshot = snapshotFor(access.grant, access.role);
+					const targetSnapshot = snapshotFor(
+						access.grant,
+						access.role,
+						access.access.context?.projectInstanceId,
+					);
 					return ensureResultWithinBudget(
 						decorateChangeView({ view, definition, snapshot: targetSnapshot }),
 					);
@@ -698,15 +737,15 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 		const execute = executeMethod.bind(service);
 		return {
 			name: "execute_quotum_change",
-			title: "Directly execute an eligible sandbox change",
+			title: "Execute a prepared change with Auto permission",
 			description:
-				"Directly executes one prepared sandbox proposal that is eligible for direct execution (strictly additive catalog.publish or create-only entities.write) with its id and full 64-character lowercase requestHash. Requires current sandbox execution consent, deployment gates, token scopes and permission. Production changes and other mutations use browser approval and applicable step-up.",
+				"Executes an eligible prepared proposal with its id and full 64-character lowercase requestHash. Requires directEligible true, live permission and explicit Auto or sandbox execution consent. Never open approval or pickup links yourself.",
 			inputSchema: workflowExecuteChangeInputSchema,
 			annotations: {
 				readOnlyHint: false,
-				destructiveHint: false,
+				destructiveHint: autoExecutionAvailable,
 				idempotentHint: true,
-				openWorldHint: false,
+				openWorldHint: autoExecutionAvailable,
 			},
 			call: (raw: unknown) =>
 				runWorkflow(async () => {
@@ -717,7 +756,7 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 					const snapshot = snapshotFor(fresh);
 					requireRead(snapshot);
 					if (!snapshot.writesEnabled) throw workflowError("MCP_WRITES_DISABLED");
-					if (!snapshot.sandboxExecution) throw workflowError("FORBIDDEN");
+					if (!snapshot.sandboxExecution && !snapshot.auto) throw workflowError("FORBIDDEN");
 					const preflight = await changes.get(fresh.id, input.id);
 					const preflightView = sanitizeWorkflowChangeView(preflight, {
 						origin: config.origin,
@@ -729,23 +768,26 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 					if (preflightView.requestHash !== input.requestHash)
 						throw workflowError("INVALID_REQUEST");
 					const definition = configuredByName.get(preflightView.action);
-					if (
-						definition === undefined ||
-						!definition.directExecutable ||
-						definition.scope !== "environment"
-					)
-						throw workflowError("FORBIDDEN");
+					if (!definition) throw workflowError("FORBIDDEN");
 					const scope = validateViewAgainstGrant(preflightView, definition);
-					if (scope.kind !== "merchant" || scope.target.environment !== "sandbox")
-						throw workflowError("FORBIDDEN");
-					const access = await freshEnvironmentAccess(scope.target);
-					const targetSnapshot = snapshotFor(access.grant, access.role);
+					let targetSnapshot = snapshot;
+					if (scope.kind === "merchant") {
+						const access = await freshEnvironmentAccess(scope.target);
+						targetSnapshot = snapshotFor(
+							access.grant,
+							access.role,
+							access.access.context?.projectInstanceId,
+						);
+					}
 					const decision = evaluateWorkflowAction({
 						definition,
 						snapshot: targetSnapshot,
-						environment: "sandbox",
+						...(scope.kind === "merchant" ? { environment: scope.target.environment } : {}),
 					});
-					if (!decision.allowed || !decision.directExecutionAllowed)
+					if (
+						!decision.allowed ||
+						(!decision.directExecutionAllowed && !autoForAction(targetSnapshot, definition))
+					)
 						throw workflowError("FORBIDDEN");
 					assertDirectExecutionStatus("preflight", preflightView);
 					const result = await execute(fresh.id, input.id, input.requestHash);
@@ -760,9 +802,11 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 						throw workflowError("BILLING_CONFIGURATION_UNAVAILABLE");
 					const resultScope = validateViewAgainstGrant(view, definition);
 					if (
-						resultScope.kind !== "merchant" ||
-						resultScope.target.projectKey !== scope.target.projectKey ||
-						resultScope.target.environment !== "sandbox"
+						resultScope.kind !== scope.kind ||
+						(scope.kind === "merchant" &&
+							(resultScope.kind !== "merchant" ||
+								resultScope.target.projectKey !== scope.target.projectKey ||
+								resultScope.target.environment !== scope.target.environment))
 					)
 						throw workflowError("BILLING_CONFIGURATION_UNAVAILABLE");
 					assertDirectExecutionStatus("result", view);

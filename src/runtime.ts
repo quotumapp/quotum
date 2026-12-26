@@ -475,6 +475,7 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 	const mcpSentryScope = sentry && createSentryRequestScope(sentry, { service: "mcp" });
 	const merchantBilling = createMerchantBillingPort({
 		repository: billingRepository,
+		autoSql: sql,
 		reader: new AdminBillingRepository({
 			providerReconciliationStaleAfterMs: env.providerReconciliationStaleAfterMs,
 		}),

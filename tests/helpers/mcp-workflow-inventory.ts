@@ -310,6 +310,10 @@ export const PLATFORM_ROUTE_COVERAGE = {
 	"GET /api/platform/mcp/changes/{id}": approvalHandoff(),
 	"POST /api/platform/mcp/changes/{id}/approve": approvalHandoff(),
 	"POST /api/platform/mcp/changes/{id}/reject": approvalHandoff(),
+	"POST /api/platform/mcp/changes/{id}/pickup": approvalHandoff(),
+	"POST /api/platform/mcp/connections/preferences": handoff("account.mcp_connections"),
+	"POST /api/platform/mcp/connections/preferences/challenge": handoff("account.mcp_connections"),
+	"POST /api/platform/mcp/connections/preferences/update": handoff("account.mcp_connections"),
 	"POST /api/platform/mcp/connections/list": handoff("account.mcp_connections"),
 	"POST /api/platform/mcp/connections/revoke": handoff("account.mcp_connections"),
 	"POST /api/platform/oauth/context": excluded(

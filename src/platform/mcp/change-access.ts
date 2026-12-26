@@ -17,7 +17,6 @@ import {
 	managementActionPolicy,
 	type ResolvedActionDescriptor,
 } from "./change-policy";
-
 import {
 	assertChangeBinding,
 	type ChangeEnvironment,
@@ -42,6 +41,7 @@ import {
 	effectiveSandboxExecutionForToken,
 	grantScopes,
 	isDirectExecutionPermission,
+	MCP_AUTO_SCOPE,
 	MCP_MANAGEMENT_SCOPE,
 	MCP_READ_SCOPE,
 	MCP_WRITE_SCOPE,
@@ -49,6 +49,7 @@ import {
 	type McpPermission,
 	permissionScope,
 } from "./permissions";
+import { autoSettings } from "./preferences";
 
 export type ValidatedGrant = Awaited<ReturnType<McpAuthorizations["validate"]>>;
 
@@ -620,8 +621,16 @@ export class McpChangeAccess {
 		);
 	}
 
+	autoSetting(grant: ValidatedGrant, instanceId: string | null) {
+		return this.hasScope(grant, MCP_AUTO_SCOPE)
+			? autoSettings(grant.auto_settings).find((s) => s.instanceId === instanceId)
+			: undefined;
+	}
 	isDirectEligible(
-		row: Pick<ChangeRow, "direct_eligible" | "status" | "expires_at">,
+		row: Pick<
+			ChangeRow,
+			"direct_eligible" | "project_instance_id" | "auto_revision" | "status" | "expires_at"
+		>,
 		grant: ValidatedGrant,
 		member: MembershipRecord,
 		policy: McpActionPolicy,
@@ -633,6 +642,8 @@ export class McpChangeAccess {
 			row.expires_at <= this.store.now()
 		)
 			return false;
+		if (row.auto_revision)
+			return this.autoSetting(grant, row.project_instance_id)?.revision === row.auto_revision;
 		return this.liveDirectEligible(grant, member, policy, scope);
 	}
 
