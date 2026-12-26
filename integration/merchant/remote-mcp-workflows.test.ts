@@ -778,7 +778,7 @@ describe("remote MCP workflow transport", () => {
 
 	it("offers every authorized action, isolates targets and defaults to Ask", async () => {
 		const browser = await createOwner(f);
-		await redeem(f, remote, browser, {
+		const { access_token } = await redeem(f, remote, browser, {
 			scopes: [...allScopes.filter((s) => s !== MCP_SANDBOX_EXECUTE_SCOPE), "quotum.auto"],
 			permissions: allPermissions,
 			autoExecution: true,
@@ -825,6 +825,30 @@ describe("remote MCP workflow transport", () => {
 		expect((await read(sandbox)).auto).toEqual(change.auto);
 		expect((await read(production)).auto).toEqual([]);
 		expect((await read(org)).auto).toEqual([]);
+		const action = "promotions.codes.generate";
+		for (const environment of ["sandbox", "production"]) {
+			const target = { projectKey: "example", environment };
+			const expected = [{ environment, directExecutionAvailable: environment === "sandbox" }];
+			const listed = toolJson<{
+				actions: Array<{ action: string; approvalByEnvironment: unknown }>;
+			}>(
+				await callTool(remote, access_token, "list_quotum_actions", {
+					...target,
+					kind: "mutation",
+				}),
+			);
+			expect(listed.actions.find((a) => a.action === action)?.approvalByEnvironment).toMatchObject(
+				expected,
+			);
+			const detail = toolJson<{ approvalPolicy: { byEnvironment: unknown } }>(
+				await callTool(remote, access_token, "get_quotum_action", { ...target, action }),
+			);
+			expect(detail.approvalPolicy.byEnvironment).toMatchObject(expected);
+		}
+		const unscoped = toolJson<{ approvalPolicy: Record<string, unknown> }>(
+			await callTool(remote, access_token, "get_quotum_action", { action }),
+		);
+		expect(unscoped.approvalPolicy).not.toHaveProperty("byEnvironment");
 		expect((await browser.request(`${path}/update`, change)).status).toBe(409);
 		expect((await browser.request(`${path}/update`, { ...change, scope: org })).status).toBe(403);
 	});
@@ -1064,6 +1088,67 @@ describe("remote MCP workflow transport", () => {
 		);
 		expect(result.status).toBe(409);
 		expect(await f.sql`SELECT id FROM webhook_endpoints`).toHaveLength(0);
+	});
+
+	it("checks Auto again before saving a provider validation result", async () => {
+		const browser = await createOwner(f);
+		const { access_token } = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", "quotum.management", "quotum.auto"],
+			permissions: ["integrations.sandbox"],
+			autoExecution: true,
+		});
+		const scope = { kind: "merchant", organizationSlug: "acme", ...sandboxTarget };
+		const { draftId } = await browser.json<{ draftId: string }>(
+			"/api/platform/connections/projection/drafts",
+			{
+				scope,
+				expectedRevision: 0,
+				settings: { projectionUrl: "https://receiver.example.com" },
+				secrets: {},
+			},
+		);
+		const grant = await approvedGrantId(f);
+		let revision: string | null = null;
+		const setAuto = async (enabled: boolean) => {
+			const saved = await browser.json<{ revision: string }>(
+				"/api/platform/mcp/connections/preferences/update",
+				{ id: grant, scope, revision, auto: enabled ? ["connections.validate"] : [] },
+			);
+			revision = saved.revision;
+		};
+		const validate = async (requestKey: string) => {
+			const prepared = await callTool(remote, access_token, "prepare_quotum_change", {
+				...sandboxTarget,
+				requestKey,
+				reason: "Check the draft connection",
+				change: { action: "connections.validate", parameters: ["projection", draftId], body: {} },
+			});
+			expect(prepared.isError, toolText(prepared)).not.toBe(true);
+			const { id, requestHash } = toolJson<{ id: string; requestHash: string }>(prepared);
+			return callTool(remote, access_token, "execute_quotum_change", { id, requestHash });
+		};
+		await setAuto(true);
+		if (!f.connections) throw new Error("Missing connection service");
+		const validator = f.connections.validator;
+		const provider = validator.validate.bind(validator);
+		const spy = spyOn(validator, "validate").mockImplementationOnce(async (...args) => {
+			await setAuto(false);
+			return provider(...args);
+		});
+		try {
+			expect((await validate("withdraw-validation")).isError).toBe(true);
+			expect(spy).toHaveBeenCalledTimes(1);
+		} finally {
+			spy.mockRestore();
+		}
+		expect(
+			await f.sql`SELECT status, validated_at FROM platform_connection_versions WHERE id=${draftId}`,
+		).toEqual([{ status: "draft", validated_at: null }]);
+		await setAuto(true);
+		expect(toolJson(await validate("allow-validation"))).toMatchObject({ status: "completed" });
+		expect(
+			await f.sql`SELECT status FROM platform_connection_versions WHERE id=${draftId}`,
+		).toEqual([{ status: "validated" }]);
 	});
 
 	it("lets the connection owner choose Auto for production batches, without a running quota", async () => {

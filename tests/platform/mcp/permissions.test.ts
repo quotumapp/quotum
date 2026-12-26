@@ -524,21 +524,27 @@ describe("MCP consent resolution", () => {
 			resolveMcpConsentSelection({ ...request, selection: { ...selection, autoExecution: false } })
 				.scopes,
 		).not.toContain(MCP_AUTO_SCOPE);
+		const invalidAuto =
+			"Auto requires separate consent, a write permission and the quotum.auto scope.";
 		expect(() =>
 			resolveMcpConsentSelection({ ...request, selection: { ...selection, permissions: [] } }),
-		).toThrow();
+		).toThrow(invalidAuto);
 		expect(() =>
 			resolveMcpConsentSelection({
 				...request,
 				selection: { ...selection, sandboxExecution: true },
 			}),
-		).toThrow();
+		).toThrow(invalidAuto);
 		expect(() =>
 			resolveMcpConsentSelection({ ...request, selection, grantedScopes: requested }),
-		).toThrow();
-		expect(() => resolveMcpConsentSelection({ ...base, selection })).toThrow();
-		expect(() => validateMcpRequestedScopes(MCP_SUPPORTED_SCOPES, config)).toThrow();
-		expect(() => parseMcpConsentSelection({ autoExecution: "yes" })).toThrow();
+		).toThrow(invalidAuto);
+		expect(() => resolveMcpConsentSelection({ ...base, selection })).toThrow(invalidAuto);
+		expect(() => validateMcpRequestedScopes(MCP_SUPPORTED_SCOPES, config)).toThrow(
+			"MCP Auto is disabled.",
+		);
+		expect(() => parseMcpConsentSelection({ autoExecution: "yes" })).toThrow(
+			"autoExecution must be a boolean.",
+		);
 	});
 	it("drops optional scopes without an explicit selection, including old consents", () => {
 		expect(resolveMcpConsentSelection({ ...base, selection: empty })).toEqual({

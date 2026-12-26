@@ -60,6 +60,7 @@ export interface McpWorkflowPermissionSnapshot {
 	readonly sandboxExecution: boolean;
 	readonly auto?: ReturnType<typeof autoSettings>;
 	readonly instanceId?: string;
+	readonly targetEnvironment?: MerchantEnvironment;
 	readonly readAllowed: boolean;
 }
 
@@ -117,7 +118,8 @@ export function autoForAction(
 				(definition.scope === "organization"
 					? setting.instanceId === null
 					: setting.instanceId !== null &&
-						(!snapshot.instanceId || snapshot.instanceId === setting.instanceId)) &&
+						(snapshot.instanceId === setting.instanceId ||
+							(!snapshot.instanceId && !snapshot.targetEnvironment))) &&
 				keys.some((key) => setting.auto.includes(key)),
 		) === true
 	);

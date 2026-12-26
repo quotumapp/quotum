@@ -172,10 +172,18 @@ function autoPolicy(
 
 function approvalPolicyForAction(
 	definition: McpWorkflowActionDefinition,
-	environments: readonly MerchantEnvironment[],
+	permitted: readonly MerchantEnvironment[],
 	snapshot: McpWorkflowPermissionSnapshot,
 ) {
-	if (autoForAction(snapshot, definition)) return autoPolicy(definition, environments);
+	// Permissions span environments. An Auto setting belongs to one project instance.
+	const environments =
+		definition.scope === "environment" && snapshot.auto && snapshot.targetEnvironment
+			? [snapshot.targetEnvironment]
+			: permitted;
+	if (autoForAction(snapshot, definition)) {
+		const policy = autoPolicy(definition, environments);
+		return snapshot.targetEnvironment ? policy : { ...policy, byEnvironment: undefined };
+	}
 	const stepUp = stepUpPolicy(definition, environments);
 	const directExecution = directExecutionPolicy(definition, environments, snapshot);
 	const byEnvironment =

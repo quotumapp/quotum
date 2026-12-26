@@ -216,6 +216,7 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 		grant: McpWorkflowGrant,
 		role?: MerchantRole,
 		instanceId?: string,
+		targetEnvironment?: MerchantEnvironment,
 	): McpWorkflowPermissionSnapshot {
 		const normalized = role === undefined ? grant : grantWithRole(grant, role);
 		return {
@@ -226,6 +227,7 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 				managementEnabled: effectiveManagementEnabled,
 			}),
 			...(instanceId ? { instanceId } : {}),
+			...(targetEnvironment ? { targetEnvironment } : {}),
 		};
 	}
 
@@ -286,7 +288,12 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 				if (target !== undefined) {
 					const access = await freshEnvironmentAccess(target);
 					fresh = access.grant;
-					snapshot = snapshotFor(fresh, access.role, access.access.context?.projectInstanceId);
+					snapshot = snapshotFor(
+						fresh,
+						access.role,
+						access.access.context?.projectInstanceId,
+						target.environment,
+					);
 				} else {
 					fresh = await freshGrant();
 					snapshot = snapshotFor(fresh);
@@ -402,7 +409,12 @@ export function createMcpWorkflowTools(options: McpWorkflowOptions): McpWorkflow
 				if (target !== undefined) {
 					const access = await freshEnvironmentAccess(target);
 					fresh = access.grant;
-					snapshot = snapshotFor(fresh, access.role, access.access.context?.projectInstanceId);
+					snapshot = snapshotFor(
+						fresh,
+						access.role,
+						access.access.context?.projectInstanceId,
+						target.environment,
+					);
 				} else {
 					fresh = await freshGrant();
 					snapshot = snapshotFor(fresh);
