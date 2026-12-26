@@ -330,6 +330,13 @@ to either other timeout takes precedence over that longer limit and ends the ses
 two-minute transaction limit leaves a slow statement's 30-second cancellation in control first.
 Partition maintenance retains its existing transaction-local DDL timeout overrides.
 
+For an Auto commercial action or store event replay, MCP holds an authorization lock
+while the provider operation runs on separate connections. Only the lock transaction
+lifts the idle and total transaction limits. The statement limit stays in force.
+Changing the connection's approval settings may wait for that operation to finish.
+If the lock transaction fails after dispatch, Quotum checks the saved commercial result
+or the completed response without repeating the action or returning a hosted URL.
+
 The driver sends the three settings as startup parameters. PgBouncer refuses a connection that
 carries a startup parameter it does not track, with `unsupported startup parameter`, so list all
 three in its `ignore_startup_parameters`. PgBouncer then drops them, and sessions behind it run

@@ -100,6 +100,10 @@ export function createBillingChangesPort(
 		if (!autoSql) throw new MerchantError("NOT_CONFIGURED", "Auto execution is unavailable.", 503);
 		return autoSql;
 	};
+	const recover = async (context: BillingChangeContext, key: string) => {
+		const recovered = await repo.administrationReceipt(context.projectInstanceId, key);
+		return recovered === null ? null : sanitizeRecoveredCommercialResult(recovered);
+	};
 	type Mutation<T> = (repository: BillingRepository) => Promise<T>;
 	// The receipt sets SERIALIZABLE before any queries. Join its writes and platform locks
 	// on one connection, reauthorizing on every retry of the entire transaction.
@@ -437,10 +441,7 @@ export function createBillingChangesPort(
 			return result.body;
 		},
 		prepare,
-		recover: async (context, key) => {
-			const recovered = await repo.administrationReceipt(context.projectInstanceId, key);
-			return recovered === null ? null : sanitizeRecoveredCommercialResult(recovered);
-		},
+		recover,
 		async apply(context, preview, key, options?: BillingChangeApplyOptions) {
 			const direct = options?.direct === true;
 			let a: Action;
@@ -456,6 +457,7 @@ export function createBillingChangesPort(
 			}
 			const auto = options?.auto;
 			if (isWebhookAction(a)) return await applyWebhook(context, a, preview, key, auto);
+			let externalDispatch: Promise<BillingChangeResult> | undefined;
 			const execute = async (repository: BillingRepository) => {
 				const input = direct || auto ? parseInput(a, preview.input) : preview.input;
 				if (a.action === commercialChangeAction) assertMerchantCommercialInput(input.body);
@@ -503,21 +505,25 @@ export function createBillingChangesPort(
 						a.action === commercialChangeAction
 							? { previewToken: preview.previewToken }
 							: withPreviewToken(input.body, preview.previewToken);
-				const dispatched = await p.dispatch(cmd);
-				return a.action === commercialChangeAction
-					? sanitizeCommercialMutationResult(dispatched)
-					: dispatched;
+				const dispatch = async () => {
+					const dispatched = await p.dispatch(cmd);
+					return a.action === commercialChangeAction
+						? sanitizeCommercialMutationResult(dispatched)
+						: dispatched;
+				};
+				if (!a.external || !auto) return dispatch();
+				// Provider work commits independently. Keep the grant locked for the whole
+				// call, even while this connection is idle. Retain the statement timeout.
+				return merchantSql(autoClient()).begin(async (tx) => {
+					await tx`SET LOCAL transaction_timeout = 0`;
+					await tx`SET LOCAL idle_in_transaction_session_timeout = 0`;
+					await auto.authorizeAuto(tx);
+					externalDispatch = dispatch();
+					return externalDispatch;
+				});
 			};
 			try {
-				if (a.external) {
-					if (!auto) return await execute(repo);
-					// Provider operations own their commits. Keep withdrawal serialized through
-					// dispatch without retrying an external effect on a database error.
-					return await merchantSql(autoClient()).begin(async (tx) => {
-						await auto.authorizeAuto(tx);
-						return execute(repo);
-					});
-				}
+				if (a.external) return await execute(repo);
 				return await withReceipt(auto, execute, (repository, mutate) =>
 					repository.withAdministrationReceipt(
 						context.projectInstanceId,
@@ -527,6 +533,18 @@ export function createBillingChangesPort(
 					),
 				);
 			} catch (error) {
+				if (externalDispatch) {
+					// A lost lock transaction cannot roll back the provider. Never redispatch
+					// or disclose a one-time URL from a failed transaction.
+					const outcome = await externalDispatch.catch(() => null);
+					if (a.action === commercialChangeAction) {
+						const stored = await recover(context, key);
+						if (stored) return stored;
+					}
+					if (outcome) return { status: outcome.status, body: outcome.body };
+					// The caller records needs_review when neither source confirms the result.
+					throw new Error("External billing outcome could not be confirmed.");
+				}
 				if (error instanceof MerchantError) throw error;
 				if (a.action === commercialChangeAction) {
 					if (error instanceof BillingError)
