@@ -29,7 +29,7 @@ import {
 const origin = remoteOrigin;
 
 const f = merchantFixture({
-	mcp: { origin, writesEnabled: true, sandboxExecutionEnabled: true },
+	mcp: { origin, writesEnabled: true, sandboxExecutionEnabled: true, autoExecutionEnabled: true },
 	connectionValidation: stubConnectionValidation(),
 	environmentBilling: stubEnvironmentBilling(() => f.sql),
 });
@@ -773,6 +773,313 @@ describe("remote MCP workflow transport", () => {
 		);
 		expect(inactive).toContain("CONTEXT_UNAVAILABLE");
 		expect(await f.sql`SELECT id FROM platform_mcp_changes`).toHaveLength(0);
+	});
+
+	it("offers every authorized action, isolates targets and defaults to Ask", async () => {
+		const browser = await createOwner(f);
+		await redeem(f, remote, browser, {
+			scopes: [...allScopes.filter((s) => s !== MCP_SANDBOX_EXECUTE_SCOPE), "quotum.auto"],
+			permissions: allPermissions,
+			autoExecution: true,
+		});
+		const id = await approvedGrantId(f);
+		const path = "/api/platform/mcp/connections/preferences";
+		const org = { kind: "organization", organizationSlug: "acme" };
+		const sandbox = { ...org, ...sandboxTarget, kind: "merchant" };
+		const production = { ...sandbox, environment: "production" };
+		const read = (scope: unknown) =>
+			browser.json<{
+				auto: string[];
+				revision: string | null;
+				actions: { action: string; key: string; recommended: boolean; stepUp: boolean }[];
+			}>(path, { id, scope });
+		const env = await read(sandbox);
+		const live = await read(production);
+		const team = await read(org);
+		expect(new Set([...env.actions, ...team.actions].map((a) => a.action)).size).toBe(50);
+		expect(live.actions.map((a) => a.key)).toEqual(env.actions.map((a) => a.key));
+		expect(live.actions.every((a) => a.stepUp && !a.recommended)).toBe(true);
+		expect(team.actions.every((a) => a.stepUp && !a.recommended)).toBe(true);
+		expect(
+			env.actions
+				.filter((a) => a.recommended)
+				.map((a) => a.key)
+				.sort(),
+		).toEqual([
+			"alerts.create",
+			"catalog.publish.additive",
+			"entities.write.new",
+			"promotions.codes.add",
+			"promotions.codes.generate",
+			"promotions.create",
+		]);
+		expect(
+			env.actions
+				.filter((a) => a.stepUp)
+				.map((a) => a.key)
+				.sort(),
+		).toEqual(["events.replay", "projections.retry", "usage.correct"]);
+		const change = { id, scope: sandbox, revision: null, auto: ["promotions.codes.generate"] };
+		await browser.json(`${path}/update`, change);
+		expect((await read(sandbox)).auto).toEqual(change.auto);
+		expect((await read(production)).auto).toEqual([]);
+		expect((await read(org)).auto).toEqual([]);
+		expect((await browser.request(`${path}/update`, change)).status).toBe(409);
+		expect((await browser.request(`${path}/update`, { ...change, scope: org })).status).toBe(403);
+	});
+
+	it("collects a production credential only with matching Auto settings, owner and hash", async () => {
+		const browser = await createOwner(f);
+		const { access_token } = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", "quotum.management", "quotum.auto"],
+			permissions: ["credentials.production"],
+			autoExecution: true,
+		});
+		const id = await approvedGrantId(f);
+		const path = "/api/platform/mcp/connections/preferences";
+		const target = { projectKey: "example", environment: "production" };
+		const selection = {
+			id,
+			scope: { kind: "merchant", organizationSlug: "acme", ...target },
+			revision: null,
+			auto: ["credentials.rotate"],
+		};
+		const challenge = await browser.json<{ id: string }>(`${path}/challenge`, selection);
+		const { revision } = await browser.json<{ revision: string }>(`${path}/update`, selection, {
+			headers: { "x-quotum-step-up-grant": await browser.completeStepUp(challenge.id) },
+		});
+		const prepare = async (requestKey: string) => {
+			const result = await callTool(remote, access_token, "prepare_quotum_change", {
+				...target,
+				requestKey,
+				reason: "Rotate API credential",
+				change: { action: "credentials.rotate", parameters: [], body: { access: "read_only" } },
+			});
+			expect(result.isError, toolText(result)).not.toBe(true);
+			const view = toolJson<{ id: string; requestHash: string }>(result);
+			expect(view).toMatchObject({ directEligible: false, pickupRequired: true, stepUp: null });
+			return view;
+		};
+		const first = await prepare("credential-pickup");
+		const url = `/api/platform/mcp/changes/${first.id}/pickup`;
+		expect(
+			(
+				await callTool(remote, access_token, "execute_quotum_change", {
+					id: first.id,
+					requestHash: first.requestHash,
+				})
+			).isError,
+		).toBe(true);
+		expect((await browser.request(url, { requestHash: "a".repeat(64) })).status).toBe(409);
+		const answer = await browser.json<{ disclosure: { value: string } }>(url, {
+			requestHash: first.requestHash,
+		});
+		expect(answer).toMatchObject({
+			status: "completed",
+			stepUp: null,
+			disclosure: { kind: "credential" },
+		});
+		expect(
+			JSON.stringify(await f.sql`SELECT result FROM platform_mcp_changes WHERE id=${first.id}`),
+		).not.toContain(answer.disclosure.value);
+		expect(await browser.json(url, { requestHash: first.requestHash })).not.toHaveProperty(
+			"disclosure",
+		);
+		const pending = await prepare("credential-removed");
+		await browser.json(`${path}/update`, { ...selection, revision, auto: [] });
+		expect(
+			(
+				await browser.request(`/api/platform/mcp/changes/${pending.id}/pickup`, {
+					requestHash: pending.requestHash,
+				})
+			).status,
+		).toBe(409);
+		const fallbackUrl = `/api/platform/mcp/changes/${pending.id}`;
+		const fallback = await browser.json<{
+			scope: unknown;
+			stepUp: { action: string; target: string };
+		}>(fallbackUrl);
+		expect(fallback).not.toHaveProperty("pickupRequired");
+		const confirmation = await browser.json<{ id: string }>("/api/platform/step-up", {
+			scope: fallback.scope,
+			...fallback.stepUp,
+			returnTo: "/",
+		});
+		const approved = await browser.json(
+			`${fallbackUrl}/approve`,
+			{ requestHash: pending.requestHash },
+			{ headers: { "x-quotum-step-up-grant": await browser.completeStepUp(confirmation.id) } },
+		);
+		expect(approved).toMatchObject({
+			status: "completed",
+			stepUp: fallback.stepUp,
+			disclosure: { kind: "credential" },
+		});
+	});
+
+	it("lets the connection owner choose Auto for production batches, without a running quota", async () => {
+		const browser = await createOwner(f);
+		const { access_token } = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", MCP_WRITE_SCOPE, "quotum.auto"],
+			permissions: ["operations.write"],
+			autoExecution: true,
+		});
+		const id = await approvedGrantId(f);
+		const target = { projectKey: "example", environment: "production" };
+		const scope = { kind: "merchant", organizationSlug: "acme", ...target };
+		const path = "/api/platform/mcp/connections/preferences";
+		const state = await browser.json<{
+			auto: string[];
+			actions: Array<{ key: string; stepUp: boolean; recommended: boolean }>;
+		}>(path, { id, scope });
+		expect(state.auto).toEqual([]);
+		expect(state.actions.find((a) => a.key === "promotions.codes.generate")).toMatchObject({
+			recommended: false,
+			stepUp: true,
+		});
+		const selection = { id, scope, revision: null, auto: ["promotions.codes.generate"] };
+		expect((await browser.request(`${path}/update`, selection)).ok).toBe(false);
+		const { id: challenge } = await browser.json<{ id: string }>(`${path}/challenge`, selection);
+		const grant = await browser.completeStepUp(challenge);
+		const headers = { "x-quotum-step-up-grant": grant };
+		expect(
+			(
+				await browser.request(
+					`${path}/update`,
+					{ ...selection, auto: ["promotions.create"] },
+					{ headers },
+				)
+			).ok,
+		).toBe(false);
+		const { revision } = await browser.json<{ revision: string }>(`${path}/update`, selection, {
+			headers,
+		});
+		const prepare = async (requestKey: string, create = false) => {
+			const result = await callTool(remote, access_token, "prepare_quotum_change", {
+				...target,
+				requestKey,
+				reason: "Generate discount codes",
+				change: {
+					action: "promotions.codes.generate",
+					parameters: ["launch"],
+					body: {
+						quantity: 2,
+						...(create
+							? {
+									createPromotion: {
+										name: "Launch",
+										allowedChannels: ["web"],
+										targets: [{ kind: "product", key: "pro_monthly" }],
+										effect: {
+											kind: "discount",
+											discount: { type: "percent", percentOffBps: 5000, duration: "once" },
+										},
+									},
+								}
+							: {}),
+					},
+				},
+			});
+			expect(result.isError, toolText(result)).not.toBe(true);
+			return toolJson<{ id: string; requestHash: string; directEligible: boolean }>(result);
+		};
+		await f.sql`INSERT INTO products(project_id,key,entitlement_key,credit_amount,name,type,active) SELECT id,'pro_monthly','pro',0,'Pro','subscription',true FROM projects WHERE environment='production'`;
+		expect((await prepare("combined-ask", true)).directEligible).toBe(false);
+		const both = { ...selection, revision, auto: [...selection.auto, "promotions.create"] };
+		const second = await browser.json<{ id: string }>(`${path}/challenge`, both);
+		const next = await browser.json<{ revision: string }>(`${path}/update`, both, {
+			headers: { "x-quotum-step-up-grant": await browser.completeStepUp(second.id) },
+		});
+		const execute = ({ id, requestHash }: { id: string; requestHash: string }) =>
+			callTool(remote, access_token, "execute_quotum_change", { id, requestHash });
+		for (const create of [true, false]) {
+			const proposal = await prepare(create ? "first-batch" : "second-batch", create);
+			expect(proposal.directEligible).toBe(true);
+			const result = await execute(proposal);
+			expect(result.isError, toolText(result)).not.toBe(true);
+			expect(toolJson(result)).toMatchObject({ status: "completed" });
+			expect(toolJson(await execute(proposal))).toMatchObject({ status: "completed" });
+		}
+		const pending = await prepare("withdraw-auto");
+		await browser.json(`${path}/update`, { ...selection, revision: next.revision, auto: [] });
+		expect((await execute(pending)).isError).toBe(true);
+		expect(await f.sql`SELECT id FROM promotion_codes`).toHaveLength(4);
+	});
+
+	it("executes organization Auto actions and collects a webhook secret once in the browser", async () => {
+		const browser = await createOwner(f);
+		const { access_token } = await redeem(f, remote, browser, {
+			scopes: ["quotum.read", "quotum.management", "quotum.auto"],
+			permissions: ["project.create", "webhooks.sandbox"],
+			autoExecution: true,
+		});
+		const id = await approvedGrantId(f);
+		const path = "/api/platform/mcp/connections/preferences";
+		const org = { kind: "organization", organizationSlug: "acme" };
+		const selection = { id, scope: org, revision: null, auto: ["projects.create"] };
+		const challenge = await browser.json<{ id: string }>(`${path}/challenge`, selection);
+		await browser.json(`${path}/update`, selection, {
+			headers: { "x-quotum-step-up-grant": await browser.completeStepUp(challenge.id) },
+		});
+		const run = async (args: Record<string, unknown>) => {
+			const result = await callTool(remote, access_token, "prepare_quotum_change", args);
+			expect(result.isError, toolText(result)).not.toBe(true);
+			return toolJson<{
+				id: string;
+				requestHash: string;
+				directEligible: boolean;
+				pickupRequired?: boolean;
+			}>(result);
+		};
+		const project = await run({
+			requestKey: "create-auto",
+			reason: "Create a project",
+			change: {
+				action: "projects.create",
+				parameters: [],
+				body: { name: "Workflow Project", key: "workflow" },
+			},
+		});
+		expect(project.directEligible).toBe(true);
+		const result = await callTool(remote, access_token, "execute_quotum_change", {
+			id: project.id,
+			requestHash: project.requestHash,
+		});
+		expect(result.isError, toolText(result)).not.toBe(true);
+		expect(toolJson(result)).toMatchObject({ status: "completed" });
+		await browser.json(`${path}/update`, {
+			id,
+			scope: { ...org, kind: "merchant", ...sandboxTarget },
+			revision: null,
+			auto: ["webhooks.endpoints.create"],
+		});
+		const webhook = await run({
+			...sandboxTarget,
+			requestKey: "webhook-auto",
+			reason: "Receive invoices",
+			change: {
+				action: "webhooks.endpoints.create",
+				parameters: [],
+				body: { url: "https://hooks.example.test/events", eventTypes: ["invoice.paid"] },
+			},
+		});
+		expect(webhook).toMatchObject({
+			directEligible: false,
+			pickupRequired: true,
+			approvalPolicy: { approvalRequired: false },
+		});
+		const url = `/api/platform/mcp/changes/${webhook.id}`;
+		await browser.json(url);
+		expect(await f.sql`SELECT id FROM webhook_endpoints`).toHaveLength(0);
+		const collect = () => browser.json(`${url}/pickup`, { requestHash: webhook.requestHash });
+		expect(await collect()).toMatchObject({
+			status: "completed",
+			disclosure: { kind: "webhookSecret" },
+		});
+		expect(await collect()).not.toHaveProperty("disclosure");
+		expect(
+			toolText(await callTool(remote, access_token, "get_quotum_change", { id: webhook.id })),
+		).not.toContain("whsec_");
 	});
 
 	it("requires one browser decision for 1,000 single-use promotion codes and keeps them out of receipts", async () => {

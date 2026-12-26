@@ -8,7 +8,7 @@ import type { MerchantCapability, ProvisioningOperationView, TeamView } from "..
 import type { MerchantOnboarding } from "../onboarding";
 import { digest, MerchantError, requireCapability } from "../security";
 import { canonicalJson, type McpChangeApprovalBinding, mcpChangeApprovalBinding } from "../step-up";
-import type { MerchantIdentity, MerchantStore } from "../store";
+import type { MerchantActor, MerchantStore } from "../store";
 import type { MerchantTeam } from "../team";
 import {
 	managementAction,
@@ -735,7 +735,7 @@ export class McpManagement {
 		context: McpManagementContext,
 		preview: BillingChangePreview,
 		key: string,
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		approval: McpManagementApproval,
 	): Promise<McpManagementResult> {
 		this.requireWritesEnabled();
@@ -745,7 +745,10 @@ export class McpManagement {
 			throw new MerchantError("ACTION_REJECTED", "Invalid change idempotency key.");
 		if (identity.principalId !== context.principalId)
 			throw new MerchantError("FORBIDDEN", "You no longer have access to this organization.", 403);
-		if (typeof identity.sessionId !== "string" || identity.sessionId.length === 0)
+		if (
+			!("authorizeAuto" in identity) &&
+			(typeof identity.sessionId !== "string" || identity.sessionId.length === 0)
+		)
 			throw new MerchantError("UNAUTHORIZED", "Sign in again.", 401);
 		const recovered = await this.recover(context, preview, key);
 		if (recovered) return recovered;
@@ -775,7 +778,7 @@ export class McpManagement {
 		parsed: ParsedManagementInput,
 		preview: BillingChangePreview,
 		key: string,
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		binding: McpChangeApprovalBinding,
 	): Promise<McpManagementOutcome> {
 		switch (parsed.action) {

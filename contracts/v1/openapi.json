@@ -30483,6 +30483,10 @@
                     "description": "Accept or deny user consent for a set of scopes",
                     "type": "boolean"
                   },
+                  "autoExecution": {
+                    "description": "Allow the connection owner to configure Auto actions. All start on Ask.",
+                    "type": "boolean"
+                  },
                   "claims": {
                     "anyOf": [
                       {
@@ -50520,6 +50524,9 @@
                           },
                           "type": "array"
                         },
+                        "pickupRequired": {
+                          "type": "boolean"
+                        },
                         "reason": {
                           "type": "string"
                         },
@@ -50769,6 +50776,9 @@
                           },
                           "type": "array"
                         },
+                        "pickupRequired": {
+                          "type": "boolean"
+                        },
                         "reason": {
                           "type": "string"
                         },
@@ -50922,6 +50932,258 @@
         ]
       }
     },
+    "/api/platform/mcp/changes/{id}/pickup": {
+      "post": {
+        "operationId": "pickupMcpChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXCSRFToken"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderOrigin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "requestHash": {
+                    "pattern": "^[a-f0-9]{64}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "requestHash"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "type": "string"
+                        },
+                        "after": {},
+                        "approvalUrl": {
+                          "type": "string"
+                        },
+                        "before": {},
+                        "body": {},
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "directEligible": {
+                          "type": "boolean"
+                        },
+                        "disclosure": {
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "credential",
+                                "webhookSecret",
+                                "hostedUrl"
+                              ],
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "parameters": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "pickupRequired": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "requestHash": {
+                          "type": "string"
+                        },
+                        "result": {},
+                        "scope": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/MerchantScope"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "organization"
+                                  ],
+                                  "type": "string"
+                                },
+                                "organizationSlug": {
+                                  "maxLength": 100,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "organizationSlug"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "stepUp": {
+                          "properties": {
+                            "action": {
+                              "type": "string"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "action",
+                            "target"
+                          ],
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "action",
+                        "parameters",
+                        "reason",
+                        "requestHash",
+                        "scope",
+                        "status",
+                        "expiresAt",
+                        "createdAt",
+                        "approvalUrl",
+                        "stepUp",
+                        "directEligible"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "POST /api/platform/mcp/changes/{id}/pickup",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
     "/api/platform/mcp/changes/{id}/reject": {
       "post": {
         "operationId": "rejectMcpBillingChange",
@@ -50997,6 +51259,9 @@
                             "type": "string"
                           },
                           "type": "array"
+                        },
+                        "pickupRequired": {
+                          "type": "boolean"
                         },
                         "reason": {
                           "type": "string"
@@ -51393,6 +51658,670 @@
           }
         ],
         "summary": "POST /api/platform/mcp/connections/list",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/platform/mcp/connections/preferences": {
+      "post": {
+        "operationId": "getMcpPreferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HeaderXCSRFToken"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderOrigin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "organization"
+                            ],
+                            "type": "string"
+                          },
+                          "organizationSlug": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "organizationSlug"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "environment": {
+                            "enum": [
+                              "sandbox",
+                              "production"
+                            ],
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "merchant"
+                            ],
+                            "type": "string"
+                          },
+                          "organizationSlug": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "projectKey": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "organizationSlug",
+                          "projectKey",
+                          "environment"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "scope"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "actions": {
+                          "items": {
+                            "properties": {
+                              "action": {
+                                "type": "string"
+                              },
+                              "key": {
+                                "type": "string"
+                              },
+                              "recommended": {
+                                "type": "boolean"
+                              },
+                              "stepUp": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "action",
+                              "recommended",
+                              "stepUp"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "auto": {
+                          "items": {
+                            "maxLength": 160,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "maxItems": 256,
+                          "type": "array"
+                        },
+                        "revision": {
+                          "format": "uuid",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "revision",
+                        "auto",
+                        "actions"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "POST /api/platform/mcp/connections/preferences",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/platform/mcp/connections/preferences/challenge": {
+      "post": {
+        "operationId": "challengeMcpPreferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HeaderXCSRFToken"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderOrigin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "auto": {
+                    "items": {
+                      "maxLength": 160,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "type": "array"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "revision": {
+                    "format": "uuid",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "organization"
+                            ],
+                            "type": "string"
+                          },
+                          "organizationSlug": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "organizationSlug"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "environment": {
+                            "enum": [
+                              "sandbox",
+                              "production"
+                            ],
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "merchant"
+                            ],
+                            "type": "string"
+                          },
+                          "organizationSlug": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "projectKey": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "organizationSlug",
+                          "projectKey",
+                          "environment"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "scope",
+                  "revision",
+                  "auto"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "POST /api/platform/mcp/connections/preferences/challenge",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/platform/mcp/connections/preferences/update": {
+      "post": {
+        "operationId": "updateMcpPreferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HeaderXCSRFToken"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderOrigin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "auto": {
+                    "items": {
+                      "maxLength": 160,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "type": "array"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "revision": {
+                    "format": "uuid",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "scope": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "enum": [
+                              "organization"
+                            ],
+                            "type": "string"
+                          },
+                          "organizationSlug": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "organizationSlug"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "environment": {
+                            "enum": [
+                              "sandbox",
+                              "production"
+                            ],
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "merchant"
+                            ],
+                            "type": "string"
+                          },
+                          "organizationSlug": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "projectKey": {
+                            "maxLength": 100,
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "organizationSlug",
+                          "projectKey",
+                          "environment"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "scope",
+                  "revision",
+                  "auto"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "revision": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "revision"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "POST /api/platform/mcp/connections/preferences/update",
         "tags": [
           "platform"
         ]

@@ -14,7 +14,12 @@ import {
 	mcpChangeApprovalTarget,
 	mutationTarget,
 } from "../step-up";
-import { lockValidSession, type MerchantIdentity, type MerchantStore } from "../store";
+import {
+	lockValidSession,
+	type McpAutoActor,
+	type MerchantIdentity,
+	type MerchantStore,
+} from "../store";
 import { environmentUsable, type McpTarget } from "./authorization";
 import {
 	type ActionAuthority,
@@ -32,6 +37,7 @@ import {
 	parseApprovalDisclosure,
 } from "./change-disclosure";
 import type { McpActionPolicy, ResolvedActionDescriptor } from "./change-policy";
+import { coversPreview, McpPreferences, needsPickup, preferenceKeys } from "./preferences";
 
 export type { ChangeDisclosure, ChangeDisclosureKind } from "./change-disclosure";
 
@@ -141,6 +147,7 @@ interface ChangeView {
 	readonly approvalUrl: string;
 	readonly stepUp: { readonly action: string; readonly target: string } | null;
 	readonly directEligible: boolean;
+	readonly pickupRequired?: boolean;
 	readonly disclosure?: ChangeDisclosure;
 }
 
@@ -150,6 +157,7 @@ function withRow(resolved: ResolvedActionTarget, row: ChangeRow): ResolvedChange
 
 export class McpChanges {
 	private readonly access: McpChangeAccess;
+	readonly preferences: McpPreferences;
 
 	constructor(
 		readonly store: MerchantStore,
@@ -163,6 +171,7 @@ export class McpChanges {
 			tokenScopes === undefined ? undefined : [...tokenScopes],
 			management?.actions,
 		);
+		this.preferences = new McpPreferences(store, this.access);
 	}
 
 	private ensureManagement(): McpManagement {
@@ -285,7 +294,9 @@ export class McpChanges {
 			createdAt: row.created_at.toISOString(),
 			approvalUrl: `${this.store.config.origin}/mcp/changes/${row.id}`,
 			stepUp:
-				action.sensitive && action.stepUpAction !== null
+				!(row.auto_revision && options.directEligible && (!options.body || row.pickup_required)) &&
+				action.sensitive &&
+				action.stepUpAction !== null
 					? {
 							action: action.stepUpAction,
 							target: mutationTarget("POST", `/api/platform/mcp/changes/${row.id}/approve`, {
@@ -293,7 +304,8 @@ export class McpChanges {
 							}),
 						}
 					: null,
-			directEligible: options.directEligible,
+			directEligible: options.directEligible && !row.pickup_required,
+			...(options.directEligible && row.pickup_required ? { pickupRequired: true } : {}),
 		};
 	}
 
@@ -373,7 +385,10 @@ export class McpChanges {
 				? { approvalUrl: `${this.store.config.origin}/mcp/changes/${row.id}` }
 				: {}),
 			stepUp:
-				status === "pending" && action.sensitive && stepUpAction !== null
+				status === "pending" &&
+				!(directEligible && row.auto_revision) &&
+				action.sensitive &&
+				stepUpAction !== null
 					? {
 							action: stepUpAction,
 							target: mutationTarget("POST", `/api/platform/mcp/changes/${row.id}/approve`, {
@@ -381,8 +396,16 @@ export class McpChanges {
 							}),
 						}
 					: null,
-			directEligible,
-			nextSteps: this.nextSteps(status, action.sensitive, directEligible),
+			directEligible: directEligible && !row.pickup_required,
+			...(directEligible && row.pickup_required ? { pickupRequired: true } : {}),
+			nextSteps:
+				directEligible && row.auto_revision
+					? [
+							row.pickup_required
+								? "Open approvalUrl to collect the one-time result in Quotum."
+								: "Run execute_quotum_change with this id and request hash.",
+						]
+					: this.nextSteps(status, action.sensitive, directEligible),
 		};
 	}
 
@@ -420,7 +443,7 @@ export class McpChanges {
 			alwaysSensitive: boolean;
 			nativeStepUp: boolean;
 			available: boolean;
-			approvalRequired: true;
+			approvalRequired: boolean | null;
 		}[] = [];
 		for (const entry of this.access.entries()) {
 			const targetKind = this.access.entryTarget(entry);
@@ -436,6 +459,11 @@ export class McpChanges {
 			} catch {
 				continue;
 			}
+			const available = this.access.allowsPolicy(grant, grant.member.role, policy);
+			const setting = this.access.autoSetting(
+				grant,
+				targetKind === "organization" ? null : (resolved?.projectInstanceId ?? null),
+			);
 			actions.push({
 				action: policy.action,
 				capability: policy.capability,
@@ -445,8 +473,11 @@ export class McpChanges {
 				stepUpAction: policy.stepUpAction,
 				alwaysSensitive: policy.alwaysSensitive,
 				nativeStepUp: policy.nativeStepUp,
-				available: this.access.allowsPolicy(grant, grant.member.role, policy),
-				approvalRequired: true,
+				available,
+				approvalRequired:
+					available && preferenceKeys(policy.action).some((key) => setting?.auto.includes(key))
+						? null
+						: true,
 			});
 		}
 		return actions;
@@ -703,14 +734,28 @@ export class McpChanges {
 							409,
 						);
 				}
+				const additive = this.port.canExecuteDirectly?.(preview) === true;
+				const setting = this.access.hasVerifiedTokenScopes()
+					? this.access.autoSetting(locked.grant, locked.projectInstanceId)
+					: undefined;
+				const revision =
+					setting &&
+					setting.revision ===
+						this.access.autoSetting(initial.grant, initial.projectInstanceId)?.revision &&
+					coversPreview(setting.auto, preview, additive)
+						? setting.revision
+						: null;
+				const pickup = revision !== null && needsPickup(preview);
 				const directEligible =
-					this.access.verifiedBearerDirectEligible(
+					revision !== null ||
+					(this.access.verifiedBearerDirectEligible(
 						locked.grant,
 						locked.member,
 						locked.action.policy,
 						locked.scope,
-					) && this.port.canExecuteDirectly?.(preview) === true;
-				await tx`INSERT INTO platform_mcp_changes(authorization_id,principal_id,project_instance_id,request_key,request_hash,action,parameters,body,reason,preview,capability,step_up_action,sensitive,scope,direct_eligible,expires_at) VALUES(${authorizationId},${locked.grant.principal_id},${locked.projectInstanceId},${requested.requestKey},${hash},${requested.action},${JSON.stringify(preview.input.parameters)}::text::jsonb,${JSON.stringify(preview.input.body)}::text::jsonb,${requested.reason},${JSON.stringify(preview)}::text::jsonb,${locked.action.capability},${locked.action.stepUpAction},${locked.action.sensitive},${JSON.stringify(locked.scope)}::text::jsonb,${directEligible},${expiry}) ON CONFLICT(authorization_id,request_key) DO NOTHING`;
+					) &&
+						additive);
+				await tx`INSERT INTO platform_mcp_changes(authorization_id,principal_id,project_instance_id,request_key,request_hash,action,parameters,body,reason,preview,capability,step_up_action,sensitive,scope,direct_eligible,auto_revision,pickup_required,expires_at) VALUES(${authorizationId},${locked.grant.principal_id},${locked.projectInstanceId},${requested.requestKey},${hash},${requested.action},${JSON.stringify(preview.input.parameters)}::text::jsonb,${JSON.stringify(preview.input.body)}::text::jsonb,${requested.reason},${JSON.stringify(preview)}::text::jsonb,${locked.action.capability},${locked.action.stepUpAction},${locked.action.sensitive},${JSON.stringify(locked.scope)}::text::jsonb,${directEligible},${revision},${pickup},${expiry}) ON CONFLICT(authorization_id,request_key) DO NOTHING`;
 				const row = await readChangeByRequestKey(tx, authorizationId, requested.requestKey);
 				if (
 					!row ||
@@ -745,7 +790,11 @@ export class McpChanges {
 					locked.grant.organization_id,
 					"mcp.change_prepared",
 					row.id,
-					{ action: requested.action },
+					{
+						action: requested.action,
+						authorizationId,
+						mode: pickup ? "auto_pickup" : revision ? "auto" : directEligible ? "direct" : "ask",
+					},
 				);
 				const resolved = withRow(locked, row);
 				return this.viewResolved(resolved);
@@ -1112,6 +1161,7 @@ export class McpChanges {
 		approve: boolean,
 		stepUpToken: string | null,
 		expectedHash?: string,
+		pickup = false,
 	) {
 		const coordinates = await readChangeCoordinates(this.store.sql, id);
 		if (!coordinates || coordinates.principal_id !== identity.principalId)
@@ -1162,7 +1212,8 @@ export class McpChanges {
 					: { claimed: false as const };
 			}
 			await this.requireActiveSession(tx, identity);
-			if (approve) {
+			if (approve || pickup) {
+				if (pickup) this.requireAuto(locked, true);
 				if (locked.action.sensitive && locked.action.stepUpAction === null)
 					throw new MerchantError("ACTION_REJECTED", "This action requires confirmation.", 409);
 				const started = await tx<{ id: string }[]>`
@@ -1172,7 +1223,7 @@ export class McpChanges {
 						AND request_hash=${locked.row.request_hash} AND status='pending'
 					RETURNING id`;
 				if (!started.length) return { claimed: false as const };
-				if (locked.action.sensitive) {
+				if (locked.action.sensitive && !pickup) {
 					if (locked.action.nativeStepUp) {
 						await this.requireNativeStepUp(tx, identity, locked, stepUpToken);
 					} else {
@@ -1196,9 +1247,13 @@ export class McpChanges {
 					tx,
 					identity.principalId,
 					locked.grant.organization_id,
-					"mcp.change_approved",
+					pickup ? "mcp.change_auto_collected" : "mcp.change_approved",
 					id,
-					{ action: locked.row.action, mode: "browser" },
+					{
+						action: locked.row.action,
+						mode: pickup ? "auto_pickup" : "browser",
+						authorizationId: locked.grant.id,
+					},
 				);
 				return { claimed: true as const, locked };
 			}
@@ -1237,7 +1292,7 @@ export class McpChanges {
 					locked.managementContext,
 					locked.row.preview,
 					`mcp:${id}`,
-					identity,
+					pickup ? this.autoActor(locked, identity) : identity,
 					approval,
 				);
 				rawDisclosure = result.disclosure;
@@ -1268,7 +1323,10 @@ export class McpChanges {
 			mode: "browser",
 		});
 		await this.requireCurrentSession(identity);
-		const view = await this.browserGet(identity, id);
+		const current = await this.browserGet(identity, id);
+		// A withdrawn Auto setting can send the same proposal through ordinary approval.
+		// Match the confirmation method used for this response, even on a former pickup.
+		const view = pickup ? { ...current, stepUp: null } : current;
 		const disclosure =
 			rawDisclosure === undefined
 				? undefined
@@ -1282,17 +1340,67 @@ export class McpChanges {
 		return disclosure === undefined ? view : { ...view, disclosure };
 	}
 
+	private requireAuto(resolved: ResolvedChange, pickup: boolean) {
+		const { row, grant } = resolved;
+		const setting = this.access.autoSetting(grant, row.project_instance_id);
+		if (
+			!setting ||
+			!row.auto_revision ||
+			setting.revision !== row.auto_revision ||
+			!row.direct_eligible ||
+			(!pickup && !this.access.hasVerifiedTokenScopes()) ||
+			row.pickup_required !== pickup ||
+			needsPickup(row.preview) !== pickup ||
+			!coversPreview(
+				setting.auto,
+				row.preview,
+				this.port.canExecuteDirectly?.(row.preview) === true,
+			)
+		)
+			throw notEligibleDirectly();
+	}
+	private autoActor(resolved: ResolvedChange, browser?: MerchantIdentity): McpAutoActor {
+		const { row, scope } = resolved;
+		return {
+			principalId: row.principal_id,
+			authorizeAuto: async (tx) => {
+				const binding = {
+					principalId: row.principal_id,
+					organizationSlug: scope.organizationSlug,
+					authorizationId: row.authorization_id,
+					changeId: row.id,
+				};
+				await lockProposal(tx, {
+					...binding,
+					...(browser ? { sessionId: browser.sessionId } : {}),
+				});
+				if (browser) await this.requireActiveSession(tx, browser);
+				const current = await this.access.lockedRow(tx, binding);
+				if (
+					current.row.status !== "applying" ||
+					current.row.request_hash !== row.request_hash ||
+					current.row.action !== row.action
+				)
+					throw proposalChanged();
+				this.requireAuto(current, !!browser);
+			},
+		};
+	}
 	private requireDirectAuthority(resolved: ResolvedChange): void {
+		if (resolved.row.auto_revision) {
+			this.requireAuto(resolved, false);
+			return;
+		}
 		if (!this.access.hasVerifiedTokenScopes())
 			throw new MerchantError(
 				"FORBIDDEN",
-				"Direct sandbox execution requires a verified bearer scope.",
+				"Direct execution requires a verified bearer scope.",
 				403,
 			);
 		const mcp = this.store.config.mcp;
 		if (mcp?.writesEnabled !== true)
 			throw new MerchantError("MCP_WRITES_DISABLED", "MCP writes are disabled.", 403);
-		if (mcp.sandboxExecutionEnabled !== true)
+		if (mcp.sandboxExecutionEnabled !== true && mcp.autoExecutionEnabled !== true)
 			throw new MerchantError("FORBIDDEN", "MCP sandbox execution is disabled.", 403);
 		if (
 			resolved.target !== "merchant" ||
@@ -1322,7 +1430,7 @@ export class McpChanges {
 		if (!this.access.hasVerifiedTokenScopes())
 			throw new MerchantError(
 				"FORBIDDEN",
-				"Direct sandbox execution requires a verified bearer scope.",
+				"Direct execution requires a verified bearer scope.",
 				403,
 			);
 		if (typeof requestHash !== "string" || !/^[a-f0-9]{64}$/.test(requestHash))
@@ -1341,7 +1449,7 @@ export class McpChanges {
 		const mcp = this.store.config.mcp;
 		if (mcp?.writesEnabled !== true)
 			throw new MerchantError("MCP_WRITES_DISABLED", "MCP writes are disabled.", 403);
-		if (mcp.sandboxExecutionEnabled !== true)
+		if (mcp.sandboxExecutionEnabled !== true && mcp.autoExecutionEnabled !== true)
 			throw new MerchantError("FORBIDDEN", "MCP sandbox execution is disabled.", 403);
 		const claim = await this.store.sql.begin<
 			{ claimed: false; resolved: ResolvedChange } | { claimed: true; resolved: ResolvedChange }
@@ -1371,7 +1479,10 @@ export class McpChanges {
 					resolved: withRow(resolved, expired),
 				};
 			}
-			if (this.port.canExecuteDirectly?.(resolved.row.preview) !== true)
+			if (
+				!resolved.row.auto_revision &&
+				this.port.canExecuteDirectly?.(resolved.row.preview) !== true
+			)
 				throw notEligibleDirectly();
 			const started = await tx<{ id: string }[]>`
 				UPDATE platform_mcp_changes SET status='applying'
@@ -1386,7 +1497,11 @@ export class McpChanges {
 				resolved.grant.organization_id,
 				"mcp.change_direct_executed",
 				id,
-				{ action: resolved.row.action, mode: "direct" },
+				{
+					action: resolved.row.action,
+					mode: resolved.row.auto_revision ? "auto" : "direct",
+					authorizationId,
+				},
 			);
 			return { claimed: true as const, resolved };
 		});
@@ -1398,17 +1513,23 @@ export class McpChanges {
 			return this.viewResolved(resolved);
 		}
 		const locked = claim.resolved;
-		let applied: BillingChangeResult;
+		let applied: Pick<BillingChangeResult, "status" | "body">;
 		try {
-			applied = await this.port.apply(
-				{
-					...this.access.billingContext(locked),
-					environment: "sandbox",
-				},
-				locked.row.preview,
-				`mcp:${id}`,
-				{ direct: true },
-			);
+			applied =
+				locked.action.registry === "management"
+					? await this.ensureManagement().apply(
+							locked.managementContext,
+							locked.row.preview,
+							`mcp:${id}`,
+							this.autoActor(locked),
+							{ changeId: id, requestHash, token: null },
+						)
+					: await this.port.apply(
+							this.access.billingContext(locked),
+							locked.row.preview,
+							`mcp:${id}`,
+							locked.row.auto_revision ? { auto: true } : { direct: true },
+						);
 		} catch (error) {
 			await this.markUncertain(locked, "direct");
 			throw error;

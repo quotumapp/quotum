@@ -36,7 +36,7 @@ export interface BillingChangeContext {
 	projectInstanceId: string;
 	actor: string;
 	/**
-	 * The caller-resolved project environment. Direct execution requires `sandbox` and fails
+	 * The caller-resolved project environment. Legacy direct sandbox execution requires `sandbox` and fails
 	 * closed when this is absent or names another environment.
 	 */
 	environment?: "sandbox" | "production";
@@ -44,6 +44,8 @@ export interface BillingChangeContext {
 export interface BillingChangeApplyOptions {
 	/** Restricted autonomous write path; callers must validate scope, role, hash and expiry. */
 	direct?: boolean;
+	/** Server-verified per-connection Auto setting for this exact preview. */
+	auto?: boolean;
 }
 export interface BillingChangesPort {
 	actions: readonly BillingChangeDescriptor[];

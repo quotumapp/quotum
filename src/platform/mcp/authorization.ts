@@ -56,6 +56,7 @@ export interface McpGrant {
 	scopes: string[];
 	permissions: unknown;
 	sandbox_execution: boolean;
+	auto_settings?: unknown;
 	proof_session_id: string | null;
 	code_hash: string | null;
 	created_at: Date;

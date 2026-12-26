@@ -418,7 +418,8 @@ export function createBillingChangesPort(
 			}
 			if (isWebhookAction(a)) return await applyWebhook(context, a, preview, key);
 			const execute = async (repository: BillingRepository) => {
-				const input = direct ? parseInput(a, preview.input) : preview.input;
+				const auto = options?.auto === true;
+				const input = direct || auto ? parseInput(a, preview.input) : preview.input;
 				if (a.action === commercialChangeAction) assertMerchantCommercialInput(input.body);
 				const p = makePort(repository);
 				const liveBefore = await snapshot(p, context, input, repository);
@@ -428,7 +429,7 @@ export function createBillingChangesPort(
 						"BILLING_CHANGE_STALE",
 						409,
 					);
-				if (direct) {
+				if (direct || (auto && canExecuteBillingChangeDirectly(preview))) {
 					if (
 						!canExecuteBillingChangeDirectly({
 							...preview,

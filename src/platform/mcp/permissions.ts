@@ -3,6 +3,7 @@ import type { MerchantConfig } from "../config";
 import type { MerchantCapability, MerchantRole } from "../contracts";
 import { canProposeBillingChanges, capabilitiesFor, MerchantError } from "../security";
 
+export const MCP_AUTO_SCOPE = "quotum.auto";
 export const MCP_READ_SCOPE = "quotum.read";
 export const MCP_OFFLINE_SCOPE = "offline_access";
 export const MCP_WRITE_SCOPE = "quotum.billing.write";
@@ -14,6 +15,7 @@ export const MCP_OPTIONAL_SCOPES = [
 	MCP_WRITE_SCOPE,
 	MCP_MANAGEMENT_SCOPE,
 	MCP_SANDBOX_EXECUTE_SCOPE,
+	MCP_AUTO_SCOPE,
 ] as const;
 export const MCP_SUPPORTED_SCOPES = [
 	MCP_READ_SCOPE,
@@ -100,6 +102,7 @@ export interface McpGrantPermissionState {
 export interface McpConsentSelection {
 	readonly permissions: readonly McpPermission[];
 	readonly sandboxExecution: boolean;
+	readonly autoExecution?: boolean;
 }
 
 export interface McpConsentDecision {
@@ -132,6 +135,7 @@ function scopeEnabled(scope: string, config: McpDeploymentConfig): boolean {
 	const mcp = config.mcp;
 	if (mcp?.writesEnabled !== true) return false;
 	if (scope === MCP_WRITE_SCOPE || scope === MCP_MANAGEMENT_SCOPE) return true;
+	if (scope === MCP_AUTO_SCOPE) return mcp.autoExecutionEnabled === true;
 	return scope === MCP_SANDBOX_EXECUTE_SCOPE && mcp.sandboxExecutionEnabled === true;
 }
 
@@ -146,6 +150,8 @@ export function validateMcpRequestedScopes(
 		throw new MerchantError("INVALID_REQUEST", "quotum.read is required.", 400);
 	for (const scope of scopes) {
 		if (scopeEnabled(scope, config)) continue;
+		if (scope === MCP_AUTO_SCOPE)
+			throw new MerchantError("FORBIDDEN", "MCP Auto is disabled.", 403);
 		if (scope === MCP_SANDBOX_EXECUTE_SCOPE && config.mcp?.writesEnabled === true)
 			throw new MerchantError("FORBIDDEN", "MCP sandbox execution is disabled.", 403);
 		if (scope === MCP_WRITE_SCOPE || scope === MCP_MANAGEMENT_SCOPE)
@@ -222,6 +228,7 @@ export function availableMcpScopes(input: {
 	return enabled.filter((scope) => {
 		if (scope === MCP_READ_SCOPE || scope === MCP_OFFLINE_SCOPE) return true;
 		if (scope === MCP_WRITE_SCOPE || scope === MCP_MANAGEMENT_SCOPE) return groups.has(scope);
+		if (scope === MCP_AUTO_SCOPE) return permissions.length > 0;
 		if (scope === MCP_SANDBOX_EXECUTE_SCOPE) return direct;
 		return false;
 	});
@@ -298,6 +305,12 @@ export function effectiveGrantScopes(
 		(!config || scopeEnabled(MCP_SANDBOX_EXECUTE_SCOPE, config))
 	)
 		allowed.add(MCP_SANDBOX_EXECUTE_SCOPE);
+	if (
+		permissions.length &&
+		grant.sandbox_execution !== true &&
+		(!config || scopeEnabled(MCP_AUTO_SCOPE, config))
+	)
+		allowed.add(MCP_AUTO_SCOPE);
 	return scopes.filter((scope) => allowed.has(scope));
 }
 
@@ -423,6 +436,7 @@ function normalizePermissionSelection(values: readonly unknown[]): McpPermission
 export function parseMcpConsentSelection(input: {
 	permissions?: unknown;
 	sandboxExecution?: unknown;
+	autoExecution?: unknown;
 }): McpConsentSelection {
 	let permissions: McpPermission[] = [];
 	if (input.permissions !== undefined) {
@@ -432,7 +446,13 @@ export function parseMcpConsentSelection(input: {
 	}
 	if (input.sandboxExecution !== undefined && typeof input.sandboxExecution !== "boolean")
 		throw new MerchantError("INVALID_REQUEST", "sandboxExecution must be a boolean.");
-	return { permissions, sandboxExecution: input.sandboxExecution === true };
+	if (input.autoExecution !== undefined && typeof input.autoExecution !== "boolean")
+		throw new MerchantError("INVALID_REQUEST", "autoExecution must be a boolean.");
+	return {
+		permissions,
+		sandboxExecution: input.sandboxExecution === true,
+		...(input.autoExecution === true ? { autoExecution: true } : {}),
+	};
 }
 
 /**
@@ -505,10 +525,24 @@ export function resolveMcpConsentSelection(input: {
 				403,
 			);
 	}
+	const auto = input.selection.autoExecution === true;
+	if (
+		auto &&
+		(sandboxExecution ||
+			!selected.length ||
+			!kept.has(MCP_AUTO_SCOPE) ||
+			!requested.has(MCP_AUTO_SCOPE) ||
+			!mcp?.autoExecutionEnabled)
+	)
+		throw new MerchantError(
+			"INVALID_REQUEST",
+			"Auto requires separate consent, a write permission and the quotum.auto scope.",
+		);
 	const scopes = retained.filter((scope) => {
 		if (scope === MCP_READ_SCOPE || scope === MCP_OFFLINE_SCOPE) return true;
 		if (scope === MCP_WRITE_SCOPE) return hasBilling;
 		if (scope === MCP_MANAGEMENT_SCOPE) return hasManagement;
+		if (scope === MCP_AUTO_SCOPE) return auto;
 		if (scope === MCP_SANDBOX_EXECUTE_SCOPE) return sandboxExecution;
 		return false;
 	});

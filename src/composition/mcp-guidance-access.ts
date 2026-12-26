@@ -34,6 +34,7 @@ export type McpGuidanceGrant = Pick<
 	| "scopes"
 	| "permissions"
 	| "sandbox_execution"
+	| "auto_settings"
 	| "member"
 >;
 export type McpGuidanceGrantMember = McpGuidanceGrant["member"];

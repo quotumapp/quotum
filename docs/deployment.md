@@ -164,8 +164,8 @@ API, the provider webhooks and every worker, and nothing else.
 
 - `/api/*`, merchant sign-in, onboarding, teams, step-up confirmation and merchant email do not
   exist. Those paths answer like any other unknown path. Remote MCP needs merchant sign-in, so
-  `QUOTUM_MCP_ENABLED=true`, `QUOTUM_MCP_WRITES_ENABLED=true` and
-  `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED=true` are refused at startup. The stdio
+  `QUOTUM_MCP_ENABLED=true`, `QUOTUM_MCP_WRITES_ENABLED=true`,
+  `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED=true` and `QUOTUM_MCP_AUTO_EXECUTION_ENABLED=true` are refused at startup. The stdio
   [MCP server](mcp.md) still works.
 - `QUOTUM_AUTH_SECRET`, `MERCHANT_*` and `QUOTUM_EMAIL_*` become optional for the server, which
   ignores them when set, except that the retired names in the next section are still refused. The
@@ -509,6 +509,7 @@ in its allowlist. Keep arbitrary `/api/auth/*` routes inaccessible through the W
 | `QUOTUM_MCP_ENABLED` | Enables browser authorization and `/mcp`. Default `false`. Requires `QUOTUM_CONSOLE_ENABLED=true` and `QUOTUM_MCP_PUBLIC_ORIGIN`. |
 | `QUOTUM_MCP_PUBLIC_ORIGIN` | Exact HTTPS API origin for OAuth metadata and `/mcp`, without a path or trailing slash. Tests may use loopback HTTP. |
 | `QUOTUM_MCP_WRITES_ENABLED` | Enables explicit billing change and management permission consent. Default `false`. Requires `QUOTUM_MCP_ENABLED=true`. |
+| `QUOTUM_MCP_AUTO_EXECUTION_ENABLED` | Enables separate `quotum.auto` consent for [per-action settings](mcp.md#approval-settings). Default `false`. Requires writes. |
 | `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` | Enables opt-in `quotum.sandbox.execute` consent for additive sandbox catalog publication and create-only sandbox entities. Default `false`. Requires `QUOTUM_MCP_WRITES_ENABLED=true`. |
 
 Remote permissions are role- and scope-capped per organization and granted only by explicit
@@ -516,9 +517,9 @@ consent. Clients need `quotum.read`, and requests for writes and direct sandbox 
 matching optional scopes. See [MCP server](mcp.md#propose-billing-changes) for the complete
 permission, consent and browser contract guide.
 
-Only opt-in authorized execution of additive sandbox catalog publication and create-only sandbox
-entities can proceed unattended. All other changes need same-user browser approval and applicable
-step-up. Read grants cannot execute billing operations or expose provider secrets, authorization
+Auto applies only to selected actions on the exact connection and target. The separate legacy
+sandbox consent covers additive catalog publication and create-only entities. Ask requires
+same-user browser approval and applicable step-up. Read grants cannot execute billing operations or expose provider secrets, authorization
 material or credential values. Only `operations.write` unlocks `get_billing_configuration`.
 Browser secret workflows stay browser-only. Grants without saved permission selections stay
 read-only, including after refresh, and their pending approvals are refused. Reconnect before
@@ -528,7 +529,7 @@ For a first deployment, prepare the matching schema (see the
 [schema policy](operations.md#schema-and-upgrade-policy)), deploy the API with MCP disabled, deploy
 the matching UI/BFF contract and routes, then enable MCP. `004_merchant.sql` adds OAuth provider
 tables, signing keys, immutable grants, public coding-client registrations, proof binding, saved
-permission selections and sandbox execution consent. Browser-approved changes also rely on atomic
+permission selections, per-target approval settings and sandbox execution consent. Browser-approved changes also rely on atomic
 billing receipts in `003_metering_and_pricing.sql`. Existing populated deployments require the
 reviewed data-preserving transition in
 [role-based remote MCP access](upgrade-transitions.md#role-based-remote-mcp-access) using a fresh
@@ -537,7 +538,8 @@ database backup and restore. Do not bypass migration checksums or reset producti
 Use remote MCP only on a matching schema, upgraded merchant API and matching console build. Run
 smoke tests covering browser authorization, explicit consent, reads and change review before
 enabling `QUOTUM_MCP_WRITES_ENABLED`. Enable `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` separately only
-after smoke tests cover direct sandbox execution. Disable the flags to stop remote ingress or
+after smoke tests cover direct sandbox execution. Enable Auto only after testing new consent,
+settings confirmation, execution, revocation and secure pickup with the matching console. Disable the flags to stop remote ingress or
 proposals while rolling the console back. Pending authorization flows from the older
 environment-scoped transition must restart from the client.
 

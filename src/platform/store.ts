@@ -24,6 +24,12 @@ import {
 	tokenHash,
 } from "./security";
 
+export interface McpAutoActor {
+	principalId: string;
+	authorizeAuto(tx: MerchantSql): Promise<void>;
+}
+export type MerchantActor = MerchantIdentity | McpAutoActor;
+
 export interface MerchantIdentity {
 	principalId: string;
 	authUserId: string;
@@ -95,6 +101,8 @@ export class MerchantStore {
 		readonly config: MerchantConfig,
 		readonly now: () => Date = () => new Date(),
 	) {
+		if (config.mcp?.autoExecutionEnabled && !config.mcp.writesEnabled)
+			throw new Error("MCP Auto requires MCP writes");
 		if (config.mcp) proposalTtlSeconds(config.mcp.proposalTtlSeconds);
 		if (config.mcp?.sandboxExecutionEnabled === true && config.mcp.writesEnabled !== true)
 			throw new Error("MCP sandbox execution requires MCP writes");
@@ -506,15 +514,16 @@ export class MerchantStore {
 		});
 	}
 	async idempotent<T>(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		key: string,
 		input: unknown,
 		operation: (tx: MerchantSql) => Promise<T>,
 	): Promise<T> {
 		const requestHash = digest(JSON.stringify(input));
 		return this.sql.begin(async (tx) => {
-			// Check the session inside the same transaction as the mutation. Logout/revocation cannot race through.
-			if (!(await lockValidSession(tx, identity, this.now())))
+			// Recheck the session or delegated authority in the mutation transaction.
+			if ("authorizeAuto" in identity) await identity.authorizeAuto(tx);
+			else if (!(await lockValidSession(tx, identity, this.now())))
 				throw new MerchantError("SESSION_EXPIRED", "Sign in again to continue.", 401);
 			await tx`INSERT INTO platform_idempotency(principal_id,key,request_hash) VALUES(${identity.principalId},${key},${requestHash}) ON CONFLICT DO NOTHING`;
 			const [row] = await tx<

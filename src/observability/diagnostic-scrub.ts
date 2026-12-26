@@ -86,6 +86,7 @@ const PAIR_COLLECTIONS = new Set(["auto-topups", "contracts", "operator-grants"]
 
 /** Static route segments, including enum values, that sit where a collection takes an id. */
 const STATIC_AFTER_COLLECTION = new Set([
+	"preferences",
 	"accept",
 	"apple",
 	"generate",
