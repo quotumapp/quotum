@@ -3,12 +3,14 @@ import { z } from "zod";
 import { operationDetail } from "../../shared/http";
 import type { MerchantAuth } from "../auth";
 import { MerchantRoleSchema, MerchantScopeSchema } from "../schemas";
-import { MERCHANT_JSON_PARSE, MerchantError } from "../security";
+import { idempotencyKey, MERCHANT_JSON_PARSE, MerchantError } from "../security";
+import type { MerchantStepUp } from "../step-up";
 import type { MerchantStore } from "../store";
 import { McpAuthorizations } from "./authorization";
 import { changeDisclosureKinds } from "./change-disclosure";
 import type { McpChanges } from "./changes";
 import { McpPermissionSchema } from "./permissions";
+import { preferencesInput, preferencesTarget, preferencesView } from "./preferences";
 
 const queryBody = z.strictObject({ oauth_query: z.string().min(1).max(8192) });
 const organizationScope = z.strictObject({ organizationSlug: z.string().min(1).max(100) });
@@ -37,12 +39,64 @@ export function registerMcpRoutes(
 	store: MerchantStore,
 	auth: MerchantAuth,
 	changes?: McpChanges,
+	stepUp?: MerchantStepUp,
 ) {
 	{
 		const enabled = () => {
 			if (!changes) throw new MerchantError("NOT_FOUND", "MCP changes are unavailable.", 404);
 			return changes;
 		};
+		const base = "/api/platform/mcp/connections/preferences";
+		app.post(
+			base,
+			async ({ request, body }) => ({
+				success: true,
+				data: await enabled().preferences.read(
+					await store.authenticate(request),
+					preferencesTarget.parse(body),
+				),
+			}),
+			route("getMcpPreferences", base, preferencesTarget, preferencesView),
+		);
+		app.post(
+			`${base}/challenge`,
+			async ({ request, body }) => {
+				if (!stepUp) throw new MerchantError("NOT_FOUND", "Confirmation unavailable.", 404);
+				return {
+					success: true,
+					data: await enabled().preferences.challenge(
+						await store.authenticate(request),
+						preferencesInput.parse(body),
+						idempotencyKey(request),
+						stepUp,
+					),
+				};
+			},
+			route(
+				"challengeMcpPreferences",
+				`${base}/challenge`,
+				preferencesInput,
+				z.object({ id: z.uuid() }),
+			),
+		);
+		app.post(
+			`${base}/update`,
+			async ({ request, body }) => ({
+				success: true,
+				data: await enabled().preferences.update(
+					await store.authenticate(request),
+					preferencesInput.parse(body),
+					idempotencyKey(request),
+					request.headers.get("x-quotum-step-up-grant"),
+				),
+			}),
+			route(
+				"updateMcpPreferences",
+				`${base}/update`,
+				preferencesInput,
+				z.object({ revision: z.uuid() }),
+			),
+		);
 		const params = z.object({ id: z.uuid() });
 		const view = z.object({
 			id: z.uuid(),
@@ -63,6 +117,7 @@ export function registerMcpRoutes(
 			approvalUrl: z.string(),
 			stepUp: z.object({ action: z.string(), target: z.string() }).nullable(),
 			directEligible: z.boolean(),
+			pickupRequired: z.boolean().optional(),
 		});
 		const disclosure = z.object({
 			kind: z.enum(changeDisclosureKinds),
@@ -84,11 +139,11 @@ export function registerMcpRoutes(
 				}),
 			},
 		);
-		for (const decision of ["approve", "reject"] as const) {
+		for (const decision of ["approve", "reject", "pickup"] as const) {
 			const path = `/api/platform/mcp/changes/:id/${decision}`;
 			const body = z.object({ requestHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
 			const response =
-				decision === "approve" ? view.extend({ disclosure: disclosure.optional() }) : view;
+				decision !== "reject" ? view.extend({ disclosure: disclosure.optional() }) : view;
 			app.post(
 				path,
 				async ({ request, params, body: raw }) => {
@@ -102,12 +157,17 @@ export function registerMcpRoutes(
 							decision === "approve",
 							request.headers.get("x-quotum-step-up-grant"),
 							input.requestHash,
+							decision === "pickup",
 						),
 					};
 				},
 				{
 					...route(
-						decision === "approve" ? "approveMcpBillingChange" : "rejectMcpBillingChange",
+						decision === "pickup"
+							? "pickupMcpChange"
+							: decision === "approve"
+								? "approveMcpBillingChange"
+								: "rejectMcpBillingChange",
 						path,
 						body,
 						response,

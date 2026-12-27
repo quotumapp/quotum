@@ -164,6 +164,7 @@ export interface RemoteAuthorizeOptions extends RemoteSignInOptions {
 	consentScope?: string;
 	permissions?: readonly string[];
 	sandboxExecution?: boolean;
+	autoExecution?: boolean;
 	omitNewFields?: boolean;
 	beforeConsent?: () => Promise<void>;
 }
@@ -215,6 +216,7 @@ export async function authorize(
 				? {}
 				: {
 						...(options.write || options.permissions !== undefined ? { permissions } : {}),
+						...(options.autoExecution ? { autoExecution: true } : {}),
 						...(options.sandboxExecution === undefined
 							? {}
 							: { sandboxExecution: options.sandboxExecution }),

@@ -12,7 +12,7 @@ import {
 	randomToken,
 	requireCapability,
 } from "./security";
-import type { MerchantIdentity, MerchantStore } from "./store";
+import type { MerchantActor, MerchantIdentity, MerchantStore } from "./store";
 
 interface InviteRow {
 	id: string;
@@ -303,7 +303,7 @@ export class MerchantTeam {
 		};
 	}
 	async setSessionTimeout(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		key: string,
 		input: Pick<TeamView, "organizationSlug" | "idleTimeoutMinutes">,
 		expectation?: SessionTimeoutExpectation,
@@ -349,7 +349,7 @@ export class MerchantTeam {
 		);
 	}
 	async invite(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		key: string,
 		input: { organizationSlug: string; email: string; role: Exclude<MerchantRole, "Owner"> },
 		replaceId?: string,
@@ -432,7 +432,7 @@ export class MerchantTeam {
 					{ role: input.role },
 				);
 				sendEmail = true;
-				return this.view(await this.byToken(token, tx), identity, tx, true);
+				return this.view(await this.byToken(token, tx), null, tx, true);
 			},
 		);
 		if (sendEmail) {
@@ -460,7 +460,7 @@ export class MerchantTeam {
 		return result;
 	}
 	async resend(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		key: string,
 		id: string,
 		slug: string,
@@ -480,7 +480,7 @@ export class MerchantTeam {
 		);
 	}
 	async revoke(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		key: string,
 		id: string,
 		slug: string,
@@ -509,7 +509,7 @@ export class MerchantTeam {
 		});
 	}
 	async updateMember(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		key: string,
 		id: string,
 		input: {

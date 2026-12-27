@@ -1,8 +1,13 @@
 import type { MerchantEnvironment } from "../platform/contracts";
-import { MCP_SANDBOX_EXECUTE_SCOPE, MCP_WRITE_SCOPE } from "../platform/mcp/permissions";
+import {
+	MCP_AUTO_SCOPE,
+	MCP_SANDBOX_EXECUTE_SCOPE,
+	MCP_WRITE_SCOPE,
+} from "../platform/mcp/permissions";
+import { alwaysNeedsPickup } from "../platform/mcp/preferences";
 import { boundedText } from "./mcp-workflow-guards";
 import type { McpWorkflowActionDefinition } from "./mcp-workflow-metadata";
-import type { McpWorkflowPermissionSnapshot } from "./mcp-workflow-policy";
+import { autoForAction, type McpWorkflowPermissionSnapshot } from "./mcp-workflow-policy";
 import { prepareChangeSchemaForAction } from "./mcp-workflow-schemas";
 import type { SanitizedChangeView } from "./mcp-workflow-views";
 
@@ -119,11 +124,66 @@ function directExecutionPolicy(
 	};
 }
 
-function approvalPolicyForAction(
+function autoPolicy(
 	definition: McpWorkflowActionDefinition,
 	environments: readonly MerchantEnvironment[],
+	view?: SanitizedChangeView,
+) {
+	const pickup = view?.pickupRequired === true;
+	const confirmed = !!view;
+	const available = confirmed
+		? view.directEligible === true
+		: !alwaysNeedsPickup(definition.action);
+	const mode = confirmed ? "auto" : "conditional";
+	const approvalRequired = confirmed ? false : null;
+	const description = pickup
+		? "Give approvalUrl to the connected user so they can finish and collect the one-time result in Quotum."
+		: confirmed
+			? "Use execute_quotum_change with this proposal's id and requestHash."
+			: "Auto is configured for this action on at least one target. Check the prepared proposal for the exact inputs and target.";
+	const permissionScope = definition.resolvePolicy(environments[0]).permissionScope;
+	return {
+		mode,
+		approvalRequired,
+		browserApprovalRequired: approvalRequired,
+		mcpCanApprove: false,
+		description,
+		approver: null,
+		directExecution: {
+			eligible: available,
+			available,
+			tool: available ? "execute_quotum_change" : null,
+			requiresScopes: [permissionScope, MCP_AUTO_SCOPE],
+			decidingField: "directEligible",
+			...(view ? { status: view.status, directEligible: view.directEligible } : {}),
+		},
+		stepUp: confirmed
+			? { required: false, requiredIn: [], description: "No additional verification is required." }
+			: stepUpPolicy(definition, environments),
+		byEnvironment: environments.map((environment) => ({
+			environment,
+			approvalRequired,
+			approvalMode: mode,
+			directExecutionAvailable: available,
+			stepUpRequired: !confirmed && definition.stepUp.requiredIn.includes(environment),
+		})),
+	};
+}
+
+function approvalPolicyForAction(
+	definition: McpWorkflowActionDefinition,
+	permitted: readonly MerchantEnvironment[],
 	snapshot: McpWorkflowPermissionSnapshot,
 ) {
+	// Permissions span environments. An Auto setting belongs to one project instance.
+	const environments =
+		definition.scope === "environment" && snapshot.auto && snapshot.targetEnvironment
+			? [snapshot.targetEnvironment]
+			: permitted;
+	if (autoForAction(snapshot, definition)) {
+		const policy = autoPolicy(definition, environments);
+		return snapshot.targetEnvironment ? policy : { ...policy, byEnvironment: undefined };
+	}
 	const stepUp = stepUpPolicy(definition, environments);
 	const directExecution = directExecutionPolicy(definition, environments, snapshot);
 	const byEnvironment =
@@ -177,6 +237,8 @@ function approvalPolicyForView(
 	const environments = targetEnvironment === undefined ? [] : [targetEnvironment];
 	const stepUp = stepUpPolicy(definition, environments);
 	const pending = view.status === "pending";
+	if (pending && snapshot.auto && (view.directEligible || view.pickupRequired))
+		return autoPolicy(definition, environments, view);
 	const directAvailable =
 		pending &&
 		definition.directExecutable &&
@@ -233,6 +295,7 @@ function changeNextSteps(
 	switch (view.status) {
 		case "pending": {
 			const cancelStep = "Use cancel_quotum_change with this change id to withdraw the proposal.";
+			if (policy.mode === "auto") return [policy.description, cancelStep];
 			if (directAvailable) {
 				const browserReview = stepUpRequired
 					? "Optionally, the connected user can review and approve or reject the proposal in the Quotum browser console and complete any required step-up."
@@ -290,14 +353,16 @@ export function mutationDetail(input: {
 	const metadata = definition.metadata;
 	const permissionInfo = actionPermissionInfo(definition, environments);
 	const approvalPolicy = approvalPolicyForAction(definition, environments, snapshot);
-	const nextSteps = [
-		...metadata.nextSteps,
-		...(approvalPolicy.directExecution.available
-			? [
-					"A pending sandbox proposal can use execute_quotum_change when its directEligible value is true.",
-				]
-			: []),
-	];
+	const nextSteps = autoForAction(snapshot, definition)
+		? [approvalPolicy.description]
+		: [
+				...metadata.nextSteps,
+				...(approvalPolicy.directExecution.available
+					? [
+							"A pending sandbox proposal can use execute_quotum_change when its directEligible value is true.",
+						]
+					: []),
+			];
 	return {
 		action: definition.action,
 		kind: "mutation" as const,

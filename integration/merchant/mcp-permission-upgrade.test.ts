@@ -33,6 +33,7 @@ const seedScopes = [
 	"offline_access",
 	"quotum.management",
 	"quotum.sandbox.execute",
+	"quotum.auto",
 ];
 const oldSeedScopes = ["quotum.read", "quotum.billing.write", "offline_access"];
 
@@ -661,6 +662,16 @@ describe("role-based remote MCP restore transition", () => {
 		);
 		expect(seedStart.origin).toBe(testConfig.origin);
 		expect(seedStart.pathname).toBe("/sign-in");
+	});
+
+	it("upgrades the previous five-scope seed without adding Auto to an authorization", async () => {
+		await seedLegacyState();
+		await f.sql`UPDATE platform_auth_oauth_clients SET scopes = ARRAY['quotum.read','quotum.billing.write','offline_access','quotum.management','quotum.sandbox.execute'] WHERE client_id='quotum-cursor'`;
+		await runSqlBlock(await transitionBlock());
+		expect((await readClientJson("quotum-cursor")).scopes).toEqual(seedScopes);
+		expect(
+			await f.sql`SELECT id FROM platform_mcp_authorizations WHERE scopes @> '["quotum.auto"]'::jsonb OR auto_settings <> '[]'::jsonb`,
+		).toHaveLength(0);
 	});
 
 	it("leaves narrowed built-in clients unchanged and still restricted", async () => {

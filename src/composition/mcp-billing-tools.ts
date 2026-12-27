@@ -161,6 +161,7 @@ const CHANGE_VIEW_KEYS = [
 	"createdAt",
 	"approvalUrl",
 	"stepUp",
+	"pickupRequired",
 	"directEligible",
 ] as const;
 
@@ -274,6 +275,7 @@ export function sanitizeChangeView(value: unknown): unknown {
 				if (stepUp !== undefined) sanitized[key] = stepUp;
 				break;
 			}
+			case "pickupRequired":
 			case "directEligible":
 				if (typeof item === "boolean") sanitized[key] = item;
 				break;
@@ -349,7 +351,7 @@ function transformCapabilities(
 				stepUpAction: descriptor.stepUpAction,
 				alwaysSensitive: descriptor.alwaysSensitive,
 				available: item.available === true && held.has(permission),
-				approvalRequired: true,
+				approvalRequired: item.approvalRequired === null ? null : true,
 			},
 		];
 	});

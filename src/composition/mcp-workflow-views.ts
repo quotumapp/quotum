@@ -353,6 +353,7 @@ export interface SanitizedChangeView {
 	readonly after?: unknown;
 	readonly result?: unknown;
 	readonly directEligible?: boolean;
+	readonly pickupRequired?: boolean;
 }
 
 const actionPattern = /^[a-z0-9][a-z0-9._-]{0,119}$/u;
@@ -501,6 +502,7 @@ export function sanitizeWorkflowChangeView(
 			...(includeSnapshots && Object.hasOwn(sanitized, "after") ? { after: sanitized.after } : {}),
 			...(result === undefined ? {} : { result }),
 			...(directEligible === undefined ? {} : { directEligible }),
+			...(raw.pickupRequired === true ? { pickupRequired: true } : {}),
 		};
 	} catch {
 		return null;

@@ -33,6 +33,8 @@ export interface ChangeRow {
 	sensitive: boolean;
 	scope: unknown;
 	direct_eligible: boolean;
+	auto_revision?: string | null;
+	pickup_required?: boolean;
 	status: string;
 	result: unknown;
 	created_at: Date;
@@ -59,6 +61,8 @@ export interface ChangeListRow {
 	expires_at: Date;
 	created_at: Date;
 	direct_eligible: boolean;
+	auto_revision?: string | null;
+	pickup_required?: boolean;
 	sensitive: boolean;
 	step_up_action: string | null;
 	preview_action: string | null;
@@ -323,7 +327,7 @@ export async function listChangeSummaries(
 	return await executor<ChangeListRow[]>`
 		SELECT c.id,c.authorization_id,c.principal_id,c.project_instance_id,c.action,
 			c.parameters,c.reason,c.scope,c.request_hash,c.status,c.expires_at,c.created_at,
-			c.direct_eligible,c.sensitive,c.step_up_action,
+			c.direct_eligible,c.auto_revision,c.pickup_required,c.sensitive,c.step_up_action,
 			c.preview->'input'->>'action' AS preview_action,
 			(c.preview->'input'->'parameters' = c.parameters
 				AND c.preview->'input'->'body' = c.body

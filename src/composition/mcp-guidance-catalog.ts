@@ -6,14 +6,33 @@ import type { AuthoredCatalogIntent } from "../catalog/types";
 import { sanitizeMcpResultValue } from "../mcp/results";
 import { mcpTargetSchema } from "../mcp/target";
 import {
+	effectiveGrantScopes,
 	effectiveSandboxExecutionForToken,
+	MCP_AUTO_SCOPE,
 	MCP_SANDBOX_EXECUTE_SCOPE,
 	MCP_WRITE_SCOPE,
 	type McpPermission,
 } from "../platform/mcp/permissions";
+import { autoSettings, preferenceKeys } from "../platform/mcp/preferences";
 import { capabilitiesFor } from "../platform/security";
 import { comparePublishedCatalogs, nonBindingCatalogPreview } from "./mcp-catalog-tools";
-import { guidanceError, type McpGuidanceRuntime } from "./mcp-guidance-access";
+import {
+	guidanceError,
+	type McpGuidanceEnvironmentAccess,
+	type McpGuidanceRuntime,
+} from "./mcp-guidance-access";
+
+function catalogAuto(runtime: McpGuidanceRuntime, access: McpGuidanceEnvironmentAccess) {
+	return (
+		runtime.tokenScopes.includes(MCP_AUTO_SCOPE) &&
+		effectiveGrantScopes(access.grant, runtime.store.config).includes(MCP_AUTO_SCOPE) &&
+		autoSettings(access.grant.auto_settings).some(
+			(setting) =>
+				setting.instanceId === access.context.projectInstanceId &&
+				preferenceKeys("catalog.publish").some((key) => setting.auto.includes(key)),
+		)
+	);
+}
 
 export const validateCatalogInputSchema = z.strictObject({
 	...previewSchema.shape,
@@ -86,18 +105,20 @@ export function createCatalogGuidanceHandlers(runtime: McpGuidanceRuntime) {
 			environment === "production" ? "catalog.publish.production" : "catalog.publish.sandbox";
 		const livePermissions = runtime.effectivePermissions(access.grant, access.member.role);
 		const canPublish = livePermissions.includes(publishPermission);
-		const conditionalSandboxDirect =
-			environment === "sandbox" &&
-			input.environment === "sandbox" &&
-			livePermissions.includes("catalog.publish.sandbox") &&
-			effectiveSandboxExecutionForToken(
-				access.grant,
-				runtime.tokenScopes,
-				access.member.role,
-				store.config,
-			);
-		const browserApprovalRequired: boolean | null = conditionalSandboxDirect ? null : true;
-		const approvalMode = conditionalSandboxDirect
+		const auto = canPublish && catalogAuto(runtime, access);
+		const conditionalDirect =
+			auto ||
+			(environment === "sandbox" &&
+				input.environment === "sandbox" &&
+				livePermissions.includes("catalog.publish.sandbox") &&
+				effectiveSandboxExecutionForToken(
+					access.grant,
+					runtime.tokenScopes,
+					access.member.role,
+					store.config,
+				));
+		const browserApprovalRequired: boolean | null = conditionalDirect ? null : true;
+		const approvalMode = conditionalDirect
 			? "browser_approval_unless_prepared_direct_eligible"
 			: environment === "production"
 				? "browser_approval_and_step_up"
@@ -108,23 +129,27 @@ export function createCatalogGuidanceHandlers(runtime: McpGuidanceRuntime) {
 			mode: approvalMode,
 			requiredPermission: publishPermission,
 			browserApprovalRequired,
-			stepUpRequired: environment === "production",
-			directExecution: conditionalSandboxDirect
+			stepUpRequired: auto ? null : environment === "production",
+			directExecution: conditionalDirect
 				? {
 						conditional: true,
 						tool: "execute_quotum_change",
 						requiresPreparedDirectEligible: true,
 						requiresPreparedIdAndRequestHash: true,
-						requiredPermission: "catalog.publish.sandbox",
-						requiredScopes: [MCP_WRITE_SCOPE, MCP_SANDBOX_EXECUTE_SCOPE],
-						note: "Only a strictly additive sandbox catalog.publish proposal returned by prepare_quotum_change that explicitly reports directEligible: true may be applied with execute_quotum_change using its immutable id and requestHash. Validation does not create a proposal or promise execution.",
+						requiredPermission: publishPermission,
+						requiredScopes: [MCP_WRITE_SCOPE, auto ? MCP_AUTO_SCOPE : MCP_SANDBOX_EXECUTE_SCOPE],
+						note: auto
+							? "Follow the approval policy of the prepared catalog change."
+							: "Only a strictly additive sandbox catalog.publish proposal returned by prepare_quotum_change that explicitly reports directEligible: true may be applied with execute_quotum_change using its immutable id and requestHash. Validation does not create a proposal or promise execution.",
 					}
 				: { conditional: false },
-			note: conditionalSandboxDirect
-				? "Sandbox catalog publication requires browser approval unless the separately prepared proposal reports directEligible: true. Production catalog publication always requires browser confirmation and step-up."
-				: environment === "production"
-					? "Production catalog publication always requires the connected user to confirm the prepared proposal in the browser and complete step-up."
-					: "This sandbox catalog publication requires connected-user browser approval for this connection.",
+			note: auto
+				? "Only use execute_quotum_change when the prepared change reports directEligible true."
+				: conditionalDirect
+					? "Sandbox catalog publication requires browser approval unless the separately prepared proposal reports directEligible: true. Production catalog publication always requires browser confirmation and step-up."
+					: environment === "production"
+						? "Production catalog publication always requires the connected user to confirm the prepared proposal in the browser and complete step-up."
+						: "This sandbox catalog publication requires connected-user browser approval for this connection.",
 		};
 		const readyToPropose = valid && revisionMatches;
 		const nextSteps: string[] = [];
@@ -137,11 +162,11 @@ export function createCatalogGuidanceHandlers(runtime: McpGuidanceRuntime) {
 			nextSteps.push(
 				"Prepare a catalog.publish change with prepare_quotum_change using action catalog.publish and this expectedRevision on the explicit projectKey and environment.",
 			);
-			if (environment === "production")
+			if (environment === "production" && !auto)
 				nextSteps.push(
 					"The prepared response returns an immutable proposal id, requestHash and approvalUrl. The connected user must confirm the proposal in the browser and complete production step-up before publication. MCP never approves or applies it.",
 				);
-			else if (conditionalSandboxDirect)
+			else if (conditionalDirect)
 				nextSteps.push(
 					"Only when that prepared proposal explicitly reports directEligible: true may execute_quotum_change apply it using the immutable proposal id and requestHash. Otherwise the connected user must approve the proposal in the browser.",
 				);
@@ -196,7 +221,7 @@ export function createCatalogGuidanceHandlers(runtime: McpGuidanceRuntime) {
 				requiredPermission: publishPermission,
 				browserApprovalRequired,
 				approvalPolicy: approvalMode,
-				note: conditionalSandboxDirect
+				note: conditionalDirect
 					? "Validation creates no draft, proposal or publication. Direct execution remains conditional on the separately prepared proposal explicitly reporting directEligible: true."
 					: environment === "production"
 						? "Validation creates no draft, proposal or publication. Production publication always requires browser confirmation and step-up after a separate prepared change."
@@ -272,6 +297,7 @@ export function createCatalogGuidanceHandlers(runtime: McpGuidanceRuntime) {
 		const canPublish = runtime
 			.effectivePermissions(access.grant, access.member.role)
 			.includes("catalog.publish.production");
+		const auto = canPublish && catalogAuto(runtime, access);
 		return {
 			tool: "prepare_catalog_promotion",
 			target: {
@@ -289,15 +315,19 @@ export function createCatalogGuidanceHandlers(runtime: McpGuidanceRuntime) {
 				action: "catalog.publish",
 				requiredPermission: "catalog.publish.production",
 				requiredCapability: "catalog.publish.production",
-				browserApprovalRequired: true,
+				browserApprovalRequired: auto ? null : true,
 				remappingRequired: true,
-				note: "This preview is non-binding and has removed sandbox provider ids. Remap provider bindings in the browser, then prepare a catalog.publish change for production. Production publication always requires catalog.publish.production plus browser confirmation and step-up. Nothing was published or prepared by this preview.",
+				note: auto
+					? "Remap provider bindings before preparing a proposal. Check its directEligible value before execution."
+					: "This preview is non-binding and has removed sandbox provider ids. Remap provider bindings in the browser, then prepare a catalog.publish change for production. Production publication always requires catalog.publish.production plus browser confirmation and step-up. Nothing was published or prepared by this preview.",
 			},
 			nextSteps: [
 				"Remap provider products and prices in the production catalog in the browser. Sandbox provider ids were removed from this preview.",
-				canPublish
-					? "Prepare a catalog.publish change with prepare_quotum_change using action catalog.publish on the explicit projectKey and environment production with expectedRevision equal to targetRevision. The prepared response returns approvalUrl for the connected user to confirm in the browser and complete step-up. This preview does not prepare or apply a change."
-					: "Production publishing always requires catalog.publish.production. Ask an Owner or Admin with that permission to remap provider bindings, prepare the catalog.publish change and complete browser confirmation and step-up. This preview does not prepare or apply a change.",
+				auto
+					? "Prepare a production catalog.publish change and follow its approval policy."
+					: canPublish
+						? "Prepare a catalog.publish change with prepare_quotum_change using action catalog.publish on the explicit projectKey and environment production with expectedRevision equal to targetRevision. The prepared response returns approvalUrl for the connected user to confirm in the browser and complete step-up. This preview does not prepare or apply a change."
+						: "Production publishing always requires catalog.publish.production. Ask an Owner or Admin with that permission to remap provider bindings, prepare the catalog.publish change and complete browser confirmation and step-up. This preview does not prepare or apply a change.",
 				"Nothing was published or changed by this preview.",
 			],
 		};

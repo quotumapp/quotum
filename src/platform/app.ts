@@ -1028,7 +1028,7 @@ export function createMerchantApp({
 	);
 
 	if (connections) registerConnectionRoutes(app, store, connections, stripeOAuth);
-	registerMcpRoutes(app, store, auth, mcpChanges);
+	registerMcpRoutes(app, store, auth, mcpChanges, stepUp);
 	registerSecondFactorRoutes(app, store, auth, mailer);
 
 	return app;
@@ -1052,9 +1052,11 @@ export function createMerchantApp({
 			consentSelection = parseMcpConsentSelection({
 				permissions: input.permissions,
 				sandboxExecution: input.sandboxExecution,
+				autoExecution: input.autoExecution,
 			});
 			delete input.permissions;
 			delete input.sandboxExecution;
+			delete input.autoExecution;
 		}
 		const ip = request.headers.get("x-quotum-client-ip") ?? "unknown";
 		if (typeof input.email === "string") input.email = normalizeEmail(input.email);

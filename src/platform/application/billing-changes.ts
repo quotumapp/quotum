@@ -1,5 +1,6 @@
 import type { PreviewOptions } from "../../shared/preview-lifetime";
 import type { MerchantCapability } from "../contracts";
+import type { McpAutoActor } from "../store";
 
 export interface BillingChangeInput {
 	action: string;
@@ -36,7 +37,7 @@ export interface BillingChangeContext {
 	projectInstanceId: string;
 	actor: string;
 	/**
-	 * The caller-resolved project environment. Direct execution requires `sandbox` and fails
+	 * The caller-resolved project environment. Legacy direct sandbox execution requires `sandbox` and fails
 	 * closed when this is absent or names another environment.
 	 */
 	environment?: "sandbox" | "production";
@@ -44,6 +45,8 @@ export interface BillingChangeContext {
 export interface BillingChangeApplyOptions {
 	/** Restricted autonomous write path; callers must validate scope, role, hash and expiry. */
 	direct?: boolean;
+	/** Recheck this proposal's live authority under lock in the mutation transaction. */
+	auto?: McpAutoActor;
 }
 export interface BillingChangesPort {
 	actions: readonly BillingChangeDescriptor[];

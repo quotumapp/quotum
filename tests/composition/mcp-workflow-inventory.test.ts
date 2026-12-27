@@ -275,7 +275,7 @@ function validateHandoffCoverage(
 	if ("approvalRoute" in coverage) {
 		expect(coverage.approvalRoute).toBe("/mcp/changes/{id}");
 		expect(route).toMatch(
-			/^(?:GET \/api\/platform\/mcp\/changes\/\{id\}|POST \/api\/platform\/mcp\/changes\/\{id\}\/(?:approve|reject))$/,
+			/^(?:GET \/api\/platform\/mcp\/changes\/\{id\}|POST \/api\/platform\/mcp\/changes\/\{id\}\/(?:approve|reject|pickup))$/,
 		);
 		return;
 	}
@@ -312,7 +312,7 @@ function configurationResourcesFromSchema(): readonly string[] {
 
 describe("merchant console MCP workflow inventory", () => {
 	it("pins every committed /api operation and resolves billing paths from the operation table", () => {
-		expect(openApiOperations).toHaveLength(140);
+		expect(openApiOperations).toHaveLength(144);
 		expect(openApiOperations.length).toBeGreaterThan(0);
 		expect(new Set(openApiRoutes).size).toBe(openApiRoutes.length);
 		const billingRoutes = openApiOperations
@@ -614,6 +614,7 @@ describe("merchant console MCP workflow inventory", () => {
 		expect(approvalRoutes.sort(([left], [right]) => left.localeCompare(right))).toEqual([
 			["GET /api/platform/mcp/changes/{id}", "/mcp/changes/{id}"],
 			["POST /api/platform/mcp/changes/{id}/approve", "/mcp/changes/{id}"],
+			["POST /api/platform/mcp/changes/{id}/pickup", "/mcp/changes/{id}"],
 			["POST /api/platform/mcp/changes/{id}/reject", "/mcp/changes/{id}"],
 		]);
 

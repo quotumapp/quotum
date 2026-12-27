@@ -68,7 +68,8 @@ in the existing connection-secret rotation command and are cleared from setup st
 
 Remote MCP extends `004_merchant.sql` with the OAuth provider tables, JWKS storage, immutable
 authorizations, public desktop-client registrations, a transient proof-binding column, saved
-permission selections and sandbox execution consent. It also adds direct-execution eligibility
+permission selections, sandbox execution consent and per-target Auto choices. It records each
+Auto proposal’s settings revision and browser pickup requirement, adds direct-execution eligibility
 and makes the environment target and step-up action nullable for organization-only proposals.
 Two platform status triggers permanently revoke grants and refresh replay responses on principal
 or membership suspension. Deploy the matching schema before an MCP-enabled API, and follow the

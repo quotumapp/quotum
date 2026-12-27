@@ -9,7 +9,7 @@ import {
 	isMcpChangeApprovalBinding,
 	mcpChangeApprovalTarget,
 } from "../step-up";
-import type { MerchantIdentity, MerchantStore } from "../store";
+import type { MerchantActor, MerchantIdentity, MerchantStore } from "../store";
 import {
 	type ConnectionGate,
 	ConnectionLifecycle,
@@ -43,7 +43,7 @@ export class MerchantConnections {
 	}
 	/** The merchant's hooks into the lifecycle, bound to one member, scope and step-up grant. */
 	private gate(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		scope: MerchantScope,
 		grant: ConnectionConfirmation = null,
 	): ConnectionGate {
@@ -130,7 +130,7 @@ export class MerchantConnections {
 		return this.lifecycle.list(this.readGate(identity, scope));
 	}
 	async draft(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		scope: MerchantScope,
 		kind: ConnectionKind,
 		key: string,
@@ -138,16 +138,11 @@ export class MerchantConnections {
 	) {
 		return this.lifecycle.draft(this.gate(identity, scope), kind, key, input);
 	}
-	async validate(
-		identity: MerchantIdentity,
-		scope: MerchantScope,
-		kind: ConnectionKind,
-		id: string,
-	) {
+	async validate(identity: MerchantActor, scope: MerchantScope, kind: ConnectionKind, id: string) {
 		return this.lifecycle.validate(this.gate(identity, scope), kind, id);
 	}
 	async commit(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		scope: MerchantScope,
 		kind: ConnectionKind,
 		id: string,
@@ -157,7 +152,7 @@ export class MerchantConnections {
 		return this.lifecycle.commit(this.gate(identity, scope, grant), kind, id, key);
 	}
 	async disable(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		scope: MerchantScope,
 		kind: ConnectionKind,
 		key: string,
@@ -174,7 +169,7 @@ export class MerchantConnections {
 	 * production step-up grant is bound to the kind; see `ConnectionLifecycle.rotateCredential`.
 	 */
 	async rotateCredential(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		scope: MerchantScope,
 		key: string,
 		grant: ConnectionConfirmation,
@@ -195,7 +190,7 @@ export class MerchantConnections {
 	}
 	/** Withdraws the read-only key without minting a replacement. */
 	async revokeCredential(
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		scope: MerchantScope,
 		key: string,
 		grant: ConnectionConfirmation,
@@ -205,10 +200,11 @@ export class MerchantConnections {
 	}
 	private async lock(
 		tx: MerchantSql,
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		scope: MerchantScope,
 		capability?: MerchantCapability,
 	) {
+		if ("authorizeAuto" in identity) await identity.authorizeAuto(tx);
 		const member = await this.store.membership(
 			tx,
 			identity.principalId,
@@ -220,12 +216,13 @@ export class MerchantConnections {
 	}
 	async confirm(
 		tx: MerchantSql,
-		identity: MerchantIdentity,
+		identity: MerchantActor,
 		scope: MerchantScope,
 		action: string,
 		target: string,
 		grant: ConnectionConfirmation,
 	) {
+		if ("authorizeAuto" in identity) return identity.authorizeAuto(tx);
 		if (typeof grant === "object" && grant !== null) {
 			if (!isMcpChangeApprovalBinding(grant))
 				throw new MerchantError("ACTION_REJECTED", "Invalid confirmation binding.");

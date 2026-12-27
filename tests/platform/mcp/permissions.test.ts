@@ -11,6 +11,7 @@ import {
 	grantPermissions,
 	grantScopes,
 	isLegacyWriteGrant,
+	MCP_AUTO_SCOPE,
 	MCP_BILLING_PERMISSIONS,
 	MCP_MANAGEMENT_PERMISSIONS,
 	MCP_MANAGEMENT_SCOPE,
@@ -36,7 +37,7 @@ const deployment = (writesEnabled = false, sandboxExecutionEnabled = false) => (
 	},
 });
 const config = deployment(true, true);
-const requested = [...MCP_SUPPORTED_SCOPES];
+const requested = MCP_SUPPORTED_SCOPES.filter((scope) => scope !== MCP_AUTO_SCOPE);
 const empty = { permissions: [], sandboxExecution: false } as const;
 
 describe("MCP permission map", () => {
@@ -502,6 +503,49 @@ describe("MCP consent resolution", () => {
 		grantedScopes: requested,
 		config,
 	};
+	it("requires Auto scope, opt-in, deployment and a separate write permission", () => {
+		const enabled = { mcp: { ...config.mcp, autoExecutionEnabled: true } };
+		const request = {
+			...base,
+			requestedScopes: MCP_SUPPORTED_SCOPES,
+			grantedScopes: MCP_SUPPORTED_SCOPES,
+			config: enabled,
+		};
+		const selection = {
+			permissions: ["operations.write"] as const,
+			sandboxExecution: false,
+			autoExecution: true,
+		};
+		const grant = resolveMcpConsentSelection({ ...request, selection });
+		expect(grant.scopes).toContain(MCP_AUTO_SCOPE);
+		expect(effectiveGrantScopes(grant, config)).not.toContain(MCP_AUTO_SCOPE);
+		expect(effectiveGrantScopes(grant, enabled)).toContain(MCP_AUTO_SCOPE);
+		expect(
+			resolveMcpConsentSelection({ ...request, selection: { ...selection, autoExecution: false } })
+				.scopes,
+		).not.toContain(MCP_AUTO_SCOPE);
+		const invalidAuto =
+			"Auto requires separate consent, a write permission and the quotum.auto scope.";
+		expect(() =>
+			resolveMcpConsentSelection({ ...request, selection: { ...selection, permissions: [] } }),
+		).toThrow(invalidAuto);
+		expect(() =>
+			resolveMcpConsentSelection({
+				...request,
+				selection: { ...selection, sandboxExecution: true },
+			}),
+		).toThrow(invalidAuto);
+		expect(() =>
+			resolveMcpConsentSelection({ ...request, selection, grantedScopes: requested }),
+		).toThrow(invalidAuto);
+		expect(() => resolveMcpConsentSelection({ ...base, selection })).toThrow(invalidAuto);
+		expect(() => validateMcpRequestedScopes(MCP_SUPPORTED_SCOPES, config)).toThrow(
+			"MCP Auto is disabled.",
+		);
+		expect(() => parseMcpConsentSelection({ autoExecution: "yes" })).toThrow(
+			"autoExecution must be a boolean.",
+		);
+	});
 	it("drops optional scopes without an explicit selection, including old consents", () => {
 		expect(resolveMcpConsentSelection({ ...base, selection: empty })).toEqual({
 			scopes: ["quotum.read", "offline_access"],

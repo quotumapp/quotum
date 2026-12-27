@@ -17,6 +17,7 @@
       "code": "ACTION_MISMATCH",
       "sources": [
         "src/platform/mcp/changes.ts",
+        "src/platform/mcp/preferences.ts",
         "src/platform/step-up.ts"
       ]
     },
@@ -615,6 +616,7 @@
         "src/platform/mcp/changes.ts",
         "src/platform/mcp/management.ts",
         "src/platform/mcp/permissions.ts",
+        "src/platform/mcp/preferences.ts",
         "src/platform/security.ts",
         "src/platform/store.ts"
       ]
@@ -827,6 +829,7 @@
         "src/platform/mcp/management-actions.ts",
         "src/platform/mcp/management.ts",
         "src/platform/mcp/permissions.ts",
+        "src/platform/mcp/preferences.ts",
         "src/platform/step-up.ts",
         "src/providers/apple/service.ts",
         "src/providers/google/service.ts",
@@ -996,6 +999,7 @@
       "code": "NOT_CONFIGURED",
       "sources": [
         "src/app/catalog-routes.ts",
+        "src/composition/billing-changes.ts",
         "src/composition/remote-mcp.ts"
       ]
     },

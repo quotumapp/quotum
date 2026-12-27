@@ -276,11 +276,11 @@ expose secrets, credentials or authorization material. Browser secret workflows 
 policy/access/records and management actions/receipts. Composition derives role-capped
 registration, discovery schemas and execution checks from the same descriptors. Discovery lists
 allowed descriptors only and execution rechecks live grant, token, role and target.
-`QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` defaults off and requires writes. Only opt-in authorized
-execution of strictly additive sandbox `catalog.publish` and create-only sandbox `entities.write`
-can proceed unattended, after immutable permission-checked preparation with proposal ID and
-`requestHash` from the stored snapshot and validated input. All other changes need same-user
-browser approval and applicable step-up.
+`QUOTUM_MCP_AUTO_EXECUTION_ENABLED` and `QUOTUM_MCP_SANDBOX_EXECUTION_ENABLED` default
+off and require writes. Legacy sandbox consent covers additive catalog publication and new
+entities only. With separate `quotum.auto` consent, connection owners choose Ask (default) or Auto
+per action and target. Preserve exact ID, hash, preview, live authority and settings revision
+checks. One-time disclosures finish in the owner's browser. See [approval settings](docs/mcp.md#approval-settings).
 
 Keep workflow inventory, metadata, registration and tests together. Add reads and actions to the
 descriptor registry, role-filtered discovery schemas, handlers, redaction/bounds and

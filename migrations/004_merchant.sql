@@ -455,8 +455,8 @@ CREATE INDEX platform_auth_oauth_clients_user_id_idx ON platform_auth_oauth_clie
 
 INSERT INTO platform_auth_oauth_clients(client_id,name,redirect_uris,scopes,grant_types,response_types,token_endpoint_auth_method,require_p_k_c_e,skip_consent,created_at,updated_at)
 VALUES
-('quotum-claude-code','Claude Code',ARRAY['http://localhost:8788/callback'],ARRAY['quotum.read','quotum.billing.write','offline_access','quotum.management','quotum.sandbox.execute'],ARRAY['authorization_code','refresh_token'],ARRAY['code'],'none',true,false,now(),now()),
-('quotum-cursor','Cursor',ARRAY['http://localhost:8787/callback'],ARRAY['quotum.read','quotum.billing.write','offline_access','quotum.management','quotum.sandbox.execute'],ARRAY['authorization_code','refresh_token'],ARRAY['code'],'none',true,false,now(),now());
+('quotum-claude-code','Claude Code',ARRAY['http://localhost:8788/callback'],ARRAY['quotum.read','quotum.billing.write','offline_access','quotum.management','quotum.sandbox.execute','quotum.auto'],ARRAY['authorization_code','refresh_token'],ARRAY['code'],'none',true,false,now(),now()),
+('quotum-cursor','Cursor',ARRAY['http://localhost:8787/callback'],ARRAY['quotum.read','quotum.billing.write','offline_access','quotum.management','quotum.sandbox.execute','quotum.auto'],ARRAY['authorization_code','refresh_token'],ARRAY['code'],'none',true,false,now(),now());
 
 CREATE TABLE platform_auth_oauth_resources (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -575,6 +575,7 @@ CREATE TABLE platform_mcp_authorizations (
 	scopes jsonb NOT NULL DEFAULT '["quotum.read","offline_access"]'::jsonb,
 	permissions jsonb,
 	sandbox_execution boolean NOT NULL DEFAULT false,
+	auto_settings jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(auto_settings)='array'),
 	proof_session_id uuid UNIQUE REFERENCES platform_auth_sessions(id) ON DELETE SET NULL,
 	code_hash text UNIQUE,
 	created_at timestamptz NOT NULL DEFAULT now(),
@@ -639,6 +640,10 @@ CREATE TABLE platform_mcp_changes (
  sensitive boolean NOT NULL,
  scope jsonb NOT NULL,
  direct_eligible boolean NOT NULL DEFAULT false,
+ auto_revision uuid,
+ pickup_required boolean NOT NULL DEFAULT false,
+ CHECK (NOT pickup_required OR auto_revision IS NOT NULL),
+ CHECK (auto_revision IS NULL OR direct_eligible),
  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','applying','completed','rejected','cancelled','expired','stale','failed','needs_review')),
  result jsonb,
  created_at timestamptz NOT NULL DEFAULT now(),
@@ -671,7 +676,7 @@ CREATE TABLE platform_mcp_changes (
       AND (scope - 'kind' - 'organizationSlug') = '{}'::jsonb
      )
     ) AND (
-     direct_eligible = false
+     direct_eligible = false OR auto_revision IS NOT NULL
      OR (
       scope->>'kind' = 'merchant'
       AND scope->>'environment' = 'sandbox'
@@ -700,7 +705,7 @@ BEGIN
  RETURN NEW;
 END;
 $$;
-CREATE TRIGGER platform_mcp_change_storage_trigger BEFORE INSERT OR UPDATE OF parameters,body,preview,result,status,scope,reason,authorization_id,direct_eligible ON platform_mcp_changes
+CREATE TRIGGER platform_mcp_change_storage_trigger BEFORE INSERT OR UPDATE OF parameters,body,preview,result,status,scope,reason,authorization_id,direct_eligible,auto_revision,pickup_required ON platform_mcp_changes
  FOR EACH ROW EXECUTE FUNCTION platform_mcp_change_storage();
 CREATE INDEX platform_mcp_changes_org_idx ON platform_mcp_changes(organization_id,status,expires_at) INCLUDE(storage_bytes);
 CREATE TABLE platform_mcp_proposal_admissions (

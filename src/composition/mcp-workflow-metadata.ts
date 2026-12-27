@@ -212,7 +212,7 @@ const billingActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 		summary: "Set a billing account's automatic top-up policy, amount and trigger.",
 		parameters: ["billingAccountId"],
 		impact:
-			"Changes automatic top-up behavior and may charge the configured payment method when triggered after approval.",
+			"Changes automatic top-up behavior and may charge the configured payment method when triggered after the change takes effect.",
 		readiness: [
 			"Read the top-up policy with get_billing_configuration resource topups and inspect payment readiness before proposing.",
 		],
@@ -318,8 +318,7 @@ const billingActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 		summary:
 			"Generate 1 to 10,000 random codes under one promotion. Include createPromotion only for a new offer.",
 		parameters: ["promotionKey"],
-		impact:
-			"One browser approval creates the whole batch. Each code has one total use across all customers.",
+		impact: "One change creates the whole batch. Each code has one total use across all customers.",
 		readiness: [
 			"Check the promotion, product or plan, discount, expiry and optional prefix. Leave hostedCheckoutEnabled off for codes collected by your backend.",
 			"After completion, use the batchId from the receipt to download the CSV in the console or page promotions.codes with query.batchId in get_billing_configuration.",
@@ -353,7 +352,7 @@ const billingActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 		summary: "Correct a recorded usage event for a billing account.",
 		parameters: ["billingAccountId", "usageEventId"],
 		impact:
-			"Adjusts recorded usage and can change balances or charges. Requires browser step-up in every environment.",
+			"Adjusts recorded usage and can change balances or charges. Requires verification to approve or enable Auto in every environment.",
 		readiness: [
 			"Read the usage event with get_usage_operation or list_usage_events and confirm the exact event and correction.",
 		],
@@ -363,7 +362,7 @@ const billingActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 		summary: "Replay a stored billing event to projections for recovery.",
 		parameters: ["eventId"],
 		impact:
-			"Queues recovery work and may re-deliver projection state. Always sensitive and requires browser step-up.",
+			"Queues recovery work and may re-deliver projection state. Requires verification to approve or enable Auto.",
 		readiness: [
 			"Read the event with get_store_event and check projection state with list_projection_jobs before replaying.",
 		],
@@ -373,7 +372,7 @@ const billingActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 		summary: "Retry a failed projection job for delivery recovery.",
 		parameters: ["jobId"],
 		impact:
-			"Requeues projection delivery for the job's customer. Always sensitive and requires browser step-up.",
+			"Requeues projection delivery for the job's customer. Requires verification to approve or enable Auto.",
 		readiness: ["Read the job with list_projection_jobs and confirm it is failed before retrying."],
 	}),
 };
@@ -389,7 +388,7 @@ const webhookActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 			"Read existing endpoints with list_webhook_endpoints and webhook event types before adding a destination.",
 		],
 		nextSteps: [
-			"The connected user approves the proposal in the browser to create the endpoint. Copy any signing secret in the browser.",
+			"The connected user finishes in the browser and copies the signing secret there.",
 			commonNextStep,
 		],
 	}),
@@ -419,7 +418,7 @@ const webhookActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 			"Read the endpoint with get_webhook_endpoint and prepare the receiver to accept the rotated secret before approval.",
 		],
 		nextSteps: [
-			"The connected user approves the proposal in the browser to rotate the secret. Retrieve and store the new secret in the browser.",
+			"The connected user finishes in the browser and stores the new secret securely.",
 			commonNextStep,
 		],
 	}),
@@ -468,7 +467,7 @@ const managementActionMetadata: Readonly<Record<string, McpWorkflowActionMetadat
 			"If provisioning stops, read the operation with get_provisioning_operation and prepare a projects.retry change when it is retryable.",
 		],
 		nextSteps: [
-			"After browser approval, poll get_provisioning_operation or list_projects until the project environments are active.",
+			"After completion, poll get_provisioning_operation or list_projects until the project environments are active.",
 			commonNextStep,
 		],
 	}),
@@ -549,7 +548,7 @@ const managementActionMetadata: Readonly<Record<string, McpWorkflowActionMetadat
 			"Prepare a secure secret store for the new credential. The browser review provides the credential material.",
 		],
 		nextSteps: [
-			"The connected user completes browser approval and any required step-up. Copy the issued credential in the browser and store it securely.",
+			"The connected user finishes in Quotum. Copy the issued credential in the browser and store it securely.",
 			commonNextStep,
 		],
 	}),
