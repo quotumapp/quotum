@@ -1,14 +1,22 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import type Stripe from "stripe";
+import Stripe from "stripe";
 import type { InvoiceAction } from "../../src/billing/invoicing";
 import { PlanGrantRepository } from "../../src/db/repository/plan-grants";
 import type { TransactionalQueryExecutor } from "../../src/db/repository/types";
 import type { RuntimeConnectionResolver } from "../../src/projects/connections";
-import { maintainInvoices } from "../../src/providers/stripe/invoice-maintenance";
+import {
+	maintainInvoices,
+	observeInvoiceEvent,
+	recoverInvoice,
+} from "../../src/providers/stripe/invoice-maintenance";
 import { StripeInvoicing } from "../../src/providers/stripe/invoicing";
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
+import {
+	stripeSubscriptionItemObject,
+	stripeSubscriptionObject,
+} from "./helpers/fake-provider-clients";
 import {
 	createLocalPostgresContext,
 	describeLocalPostgres,
@@ -54,29 +62,106 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 	let service: StripeInvoicing;
 	const invoices = new Map<string, ReturnType<typeof invoice>>();
 	const calls: string[] = [];
-	const customer = { id: "cus_a", balance: 0, email: "test@example.com", invoice_settings: {} };
+	const customer = {
+		id: "cus_a",
+		balance: 0,
+		email: "test@example.com",
+		address: { country: "US", state: null },
+		invoice_settings: {},
+	};
 	const notes: { id: string; invoice: string; amount: number; status: string }[] = [];
 	let lostPaymentResponse = false;
+	let authenticationRequired = false;
+	let taxMode = "disabled";
+	const price = {
+		id: "price_premium_monthly",
+		product: "prod_stripe_premium",
+		recurring: { interval: "month" as const, interval_count: 1 },
+		currency: "usd",
+	};
+	let metadata: Record<string, string> = {};
 	const stripe = {
+		prices: { retrieve: async () => price },
+		paymentMethods: {
+			retrieve: async (id: string) => ({ id, customer: id === "pm_a" ? "cus_a" : "cus_b" }),
+		},
 		invoiceRenderingTemplates: {
+			list: () => ({
+				autoPagingToArray: async () => [
+					{ id: "live", status: "active", nickname: "Q", version: 1 },
+					{ id: "old", status: "archived", nickname: "Q", version: 2 },
+				],
+			}),
 			retrieve: async (id: string) => ({ id, nickname: "Custom", status: "active", version: 2 }),
 		},
 		taxRates: { retrieve: async (id: string) => ({ id, active: true }) },
 		subscriptions: {
+			retrieve: async (id: string) =>
+				stripeSubscriptionObject({
+					id,
+					customer: "cus_a",
+					metadata,
+					collection_method: "send_invoice",
+					items: {
+						data: [
+							stripeSubscriptionItemObject({
+								price,
+								quantity: 1,
+								current_period_start: Math.floor(Date.now() / 1000) - 3600,
+								current_period_end: Math.floor(Date.now() / 1000) + 3600,
+							}),
+						],
+						has_more: false,
+					},
+				}),
+			update: async (id: string, input: Stripe.SubscriptionUpdateParams) => {
+				expect(input.proration_behavior).toBe("none");
+				calls.push("change");
+				metadata = input.metadata as Record<string, string>;
+				return { id };
+			},
 			create: async (input: Stripe.SubscriptionCreateParams) => {
 				expect(input.collection_method).toBe("send_invoice");
 				expect(input.days_until_due).toBe(45);
+				metadata = input.metadata as Record<string, string>;
 				calls.push("subscribe");
-				invoices.set("in_trial", invoice("in_trial", "draft"));
+				invoices.set("in_trial", {
+					...invoice("in_trial", "draft"),
+					...{
+						parent: { subscription_details: { subscription: "sub_trial" } },
+						billing_reason: "subscription_create",
+					},
+				});
 				return { id: "sub_trial", latest_invoice: "in_trial" };
 			},
 		},
-		customers: { retrieve: async () => customer },
+		customers: {
+			create: async () => ({ id: "cus_new" }),
+			retrieve: async () => customer,
+			update: async () => {
+				calls.push("details");
+				return customer;
+			},
+			createTaxId: async () => {
+				calls.push("tax");
+				return { id: "txi_a" };
+			},
+		},
 		invoices: {
 			retrieve: async (id: string) => structuredClone(invoices.get(id)),
+			removeLines: async () => calls.push("remove"),
 			createPreview: async () => ({
+				automatic_tax: { status: "complete" },
 				total: 1200,
-				lines: { data: [{ amount: 1200, description: "Monthly plan" }] },
+				lines: {
+					data: [
+						{
+							amount: 1200,
+							description: "Monthly plan",
+							parent: { subscription_item_details: { proration: true } },
+						},
+					],
+				},
 			}),
 			update: async (id: string) => invoices.get(id),
 			voidInvoice: async (id: string) => {
@@ -86,9 +171,10 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 				i.status = "void";
 				return i;
 			},
-			create: async () => {
+			create: async (input: Stripe.InvoiceCreateParams) => {
 				calls.push("create");
 				const draft = invoice("in_new", "draft");
+				draft.metadata = input.metadata ?? {};
 				invoices.set(draft.id, draft);
 				return draft;
 			},
@@ -105,6 +191,12 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 			sendInvoice: async () => calls.push("send"),
 			pay: async (id: string, params: Stripe.InvoicePayParams) => {
 				calls.push(params.paid_out_of_band ? "external" : "charge");
+				if (authenticationRequired)
+					throw new Stripe.errors.StripeCardError({
+						code: "authentication_required",
+						message: "Authentication required",
+						type: "card_error",
+					});
 				const i = invoices.get(id);
 				if (!i) throw new Error("Unknown invoice");
 				i.amount_paid = i.amount_remaining;
@@ -149,12 +241,14 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		notes.length = 0;
 		calls.length = 0;
 		lostPaymentResponse = false;
+		authenticationRequired = false;
+		taxMode = "disabled";
 		customer.balance = 0;
 		const resolver = {
 			resolve: async () => ({
 				accountIdentity: "acct_ar",
 				versionId: "11111111-1111-4111-8111-111111111111",
-				taxMode: "disabled",
+				taxMode,
 			}),
 		};
 		service = new StripeInvoicing(
@@ -177,8 +271,9 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		const receipt = await execute();
 		expect(receipt.status).toBe("succeeded");
 		expect((await execute()).id).toBe(receipt.id);
+		return service.operations.get(project, account, receipt.id);
 	}
-	it("bills a no-card trial once after expiry, using the reviewed terms", async () => {
+	async function seedPlan() {
 		const sql = context.sql;
 		await seedPhase3ControlCatalog(sql);
 		await sql`INSERT INTO plans(project_id,key,name) VALUES(${pid},'ar','AR')`;
@@ -186,6 +281,10 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		await sql`UPDATE plans p SET active_version_id=v.id FROM plan_versions v WHERE v.plan_id=p.id AND p.key='ar'`;
 		await sql`INSERT INTO price_components(project_id,plan_version_id,key,component_kind,charge_timing,currency,unit_amount_minor,billing_units,billing_interval,minimum_quantity,maximum_quantity) SELECT project_id,active_version_id,'base','base','in_advance','USD',1200,1,'month',1,1 FROM plans WHERE key='ar'`;
 		await sql`INSERT INTO provider_price_bindings(project_id,price_component_id,store_product_id,provider,channel,status) SELECT pc.project_id,pc.id,sp.id,'stripe','web','published' FROM price_components pc JOIN store_products sp ON sp.project_id=pc.project_id WHERE sp.external_price_id='price_premium_monthly'`;
+	}
+	it("bills a no-card trial once after expiry, using the reviewed terms", async () => {
+		const sql = context.sql;
+		await seedPlan();
 		await perform(
 			{
 				kind: "start_trial",
@@ -250,6 +349,291 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		expect(receipt.status).toBe(200);
 		expect((await receipt.json()).data.status).toBe("succeeded");
 		expect(calls).toEqual(["create", "add"]);
+	});
+	it("mirrors verified events, paginates payments and lines, and reconciles open invoices", async () => {
+		const live = project.environment === "production";
+		const signal = {
+			type: "invoice.finalized",
+			livemode: live,
+			data: { object: { id: "in_pages", customer: "cus_a" } },
+		};
+		const page = {
+			...invoice("in_pages"),
+			lines: { data: [], has_more: true },
+			payments: { has_more: true, data: [] },
+			metadata: { quotum_threshold: "true" },
+		};
+		const expanded = {
+			...stripe,
+			invoices: {
+				...stripe.invoices,
+				retrieve: async () => structuredClone(page),
+				listLineItems: () => ({ autoPagingToArray: async () => invoice("in_pages").lines.data }),
+			},
+			invoicePayments: {
+				list: () => ({
+					autoPagingToArray: async () => [
+						{ id: "ip_1", status: "paid", amount_paid: 100, currency: "usd" },
+					],
+				}),
+			},
+		};
+		const receiver = new StripeInvoicing(
+			service.database,
+			service.connections,
+			[pid],
+			() => expanded as unknown as Stripe,
+		);
+		await observeInvoiceEvent(receiver, project, { ...signal, livemode: !live });
+		await observeInvoiceEvent(receiver, project, { unexpected: true });
+		expect((await list()).items).toHaveLength(1);
+		await observeInvoiceEvent(receiver, project, signal);
+		const row = (await list()).items.find((i) => i.externalInvoiceId === "in_pages");
+		expect(row?.lines).toHaveLength(1);
+		expect(row?.details).toMatchObject({
+			kind: "threshold",
+			payments: [{ id: "ip_1", status: "paid", amountPaid: 100, currency: "usd" }],
+		});
+		await observeInvoiceEvent(receiver, project, {
+			...signal,
+			type: "credit_note.created",
+			data: { object: { id: "cn_2", invoice: "in_pages", customer: "cus_a" } },
+		});
+		await context.sql`UPDATE billing_invoices SET updated_at=now()-interval '10 minutes' WHERE external_invoice_id='in_a'`;
+		invoices.set("in_a", { ...invoice("in_a"), amount_remaining: 400 });
+		await maintainInvoices(service, context.projectContextResolver);
+		expect(
+			(await list()).items.find((i) => i.externalInvoiceId === "in_a")?.details.remaining,
+		).toBe(400);
+	});
+	it("recovers only a checkpointed payment on the same Stripe identity and version", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		const op = await perform(
+			{
+				kind: "pay",
+				invoiceId,
+				reason: "collect",
+				payment: { mode: "charge", paymentMethodId: "pm_a" },
+			},
+			"recover",
+		);
+		expect(await recoverInvoice(service, project, op)).toMatchObject({
+			status: "succeeded",
+			providerObjectId: "in_a",
+		});
+		expect(
+			await recoverInvoice(service, project, { ...op, connectionVersionId: crypto.randomUUID() }),
+		).toMatchObject({ status: "requires_review", errorCode: "INVOICE_CONNECTION_CHANGED" });
+		await context.sql`UPDATE provider_operations SET checkpoint='{}' WHERE id=${op.id}`;
+		expect(await recoverInvoice(service, project, op)).toMatchObject({
+			status: "requires_review",
+			errorCode: "INVOICE_RECONCILIATION_REQUIRED",
+		});
+		expect(calls).toEqual(["charge"]);
+	});
+	it("lists active templates and checks customer and catalog references", async () => {
+		const { app, authHeaders } = createIntegrationApp({
+			env: context.env,
+			repository: context.repository,
+			invoicing: service,
+		});
+		const headers = new Headers(authHeaders());
+		headers.set("X-Billing-Operator-Key", context.env.operatorApiKey ?? "");
+		const result = await testRequest(app, "/v1/admin/invoice-templates", { headers });
+		expect((await result.json()).data).toEqual([{ id: "live", name: "Q", version: 1 }]);
+		await perform(
+			{
+				kind: "billing_details",
+				reason: "tax details",
+				details: {
+					email: "test@example.com",
+					name: "Customer",
+					address: { country: "GB", city: "London", line1: "1 Example", postal_code: "SW1A 1AA" },
+					taxIds: [{ type: "gb_vat", value: "GB123456789" }],
+				},
+			},
+			"details",
+		);
+		expect(calls).toEqual(["details", "tax"]);
+		await seedPlan();
+		const create: InvoiceAction = {
+			kind: "create",
+			currency: "usd",
+			reason: "quote",
+			catalogLines: [{ planKey: "ar", version: 1, priceKey: "base", quantity: "1" }],
+		};
+		expect((await service.review(project, account, create)).preview.subtotalMinor).toBe(1200);
+		await expect(service.review(project, account, { ...create, currency: "eur" })).rejects.toThrow(
+			"Catalog price unavailable",
+		);
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		await expect(
+			service.review(project, account, {
+				kind: "pay",
+				invoiceId,
+				reason: "collect",
+				payment: { mode: "charge", paymentMethodId: "pm_b" },
+			}),
+		).rejects.toThrow("not owned");
+	});
+	it("changes an invoice subscription after issuance without a second proration", async () => {
+		await seedPlan();
+		await perform(
+			{
+				kind: "subscribe",
+				planKey: "ar",
+				netTermsDays: 45,
+				issueMethod: "finalize",
+				reason: "approved",
+				customLineItems: [{ amountMinor: 1200, description: "Pilot" }],
+			},
+			"subscribe",
+		);
+		const change: InvoiceAction = {
+			kind: "change",
+			subscriptionId: "sub_trial",
+			planKey: "ar",
+			netTermsDays: 45,
+			reason: "update",
+			issueMethod: "finalize",
+			customLineItems: [{ amountMinor: 1200, description: "Upgrade" }],
+		};
+		await expect(
+			service.review(project, account, { ...change, issueMethod: "draft" }),
+		).rejects.toThrow("must be finalized");
+		await perform(change, "change");
+		expect(calls).toEqual([
+			"subscribe",
+			"remove",
+			"add",
+			"finalize",
+			"create",
+			"add",
+			"finalize",
+			"change",
+		]);
+		expect((await list()).items.find((i) => i.externalInvoiceId === "in_new")?.subscriptionId).toBe(
+			"sub_trial",
+		);
+	});
+	it("limits draft payment methods, replaces its lines and sends after finalization", async () => {
+		invoices.set("in_a", {
+			...invoice("in_a", "draft"),
+			payment_settings: { payment_method_types: ["card", "us_bank_account"] },
+		});
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		await perform(
+			{
+				kind: "update",
+				invoiceId,
+				reason: "revised",
+				excludedPaymentMethodTypes: ["card"],
+				customLineItems: [{ amountMinor: 1200, description: "Revised" }],
+			},
+			"revise",
+		);
+		await perform({ kind: "finalize", invoiceId, reason: "approve", send: true }, "finalize");
+		await perform({ kind: "send", invoiceId, reason: "resend" }, "resend");
+		expect(calls).toEqual(["remove", "add", "finalize", "send", "send"]);
+	});
+	it("checks Stripe Tax prerequisites and customer setup before charging", async () => {
+		const action: InvoiceAction = {
+			kind: "create",
+			reason: "tax",
+			tax: { mode: "automatic" },
+			currency: "usd",
+			addLines: [{ description: "Service", amountMinor: 1200 }],
+		};
+		await expect(service.review(project, account, action)).rejects.toThrow(
+			"Automatic tax requires",
+		);
+		taxMode = "registered";
+		expect((await service.review(project, account, action)).preview.automaticTax).toBe(true);
+		const other = "unlinked";
+		await context.sql`INSERT INTO customers(project_id,billing_account_id) VALUES(${pid},${other})`;
+		await expect(service.review(project, other, action)).rejects.toThrow(
+			"Save billing details first",
+		);
+		const details: InvoiceAction = {
+			kind: "billing_details",
+			reason: "new",
+			details: {
+				name: "New",
+				email: "new@example.com",
+				address: { country: "US", line1: "1 Example", city: "Austin", postal_code: "78701" },
+			},
+		};
+		const review = await service.review(project, other, details);
+		expect(
+			(
+				await service.execute(
+					project,
+					other,
+					details,
+					review.preview.previewToken,
+					"customer",
+					"merchant",
+				)
+			).status,
+		).toBe("succeeded");
+		expect((await service.repo.owner(pid, other, "acct_ar")).external).toBe("cus_new");
+	});
+	it("reports required card authentication without recording payment", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		const pay: InvoiceAction = {
+			kind: "pay",
+			invoiceId,
+			reason: "charge",
+			payment: { mode: "charge" },
+		};
+		authenticationRequired = true;
+		const { preview } = await service.review(project, account, pay);
+		const result = await service.execute(
+			project,
+			account,
+			pay,
+			preview.previewToken,
+			"challenge",
+			"merchant",
+		);
+		expect(result).toMatchObject({
+			status: "failed",
+			errorCode: "INVOICE_AUTHENTICATION_REQUIRED",
+		});
+		expect((await list()).items[0]?.status).toBe("open");
+	});
+	it("voids only an unpaid original after staging its replacement", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		await perform({ kind: "reissue", invoiceId, reason: "correct references" }, "replace-open");
+		expect(calls).toEqual(["create", "add", "void", "finalize"]);
+		expect((await list()).items.find((i) => i.id === invoiceId)?.status).toBe("void");
+	});
+	it("routes a line credit and a separately recorded external settlement", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		await perform(
+			{ kind: "pay", invoiceId, reason: "collect", payment: { mode: "charge" } },
+			"settle",
+		);
+		await perform(
+			{
+				kind: "issue_credit_note",
+				reason: "transfer",
+				invoiceId,
+				amountMinor: 100,
+				destination: "external",
+				externalReference: "bank-2",
+			},
+			"refund-bank",
+		);
+		const preview = await service.review(project, account, {
+			kind: "issue_credit_note",
+			reason: "partial",
+			invoiceId,
+			destination: "refund",
+			lines: [{ lineId: "il_1", amountMinor: 100 }],
+		});
+		expect(preview.preview.previousStatus).toBe("paid");
+		expect(calls).toEqual(["charge", "credit"]);
 	});
 	it("previews an isolated draft, finalizes, sends and replays without duplicate delivery", async () => {
 		await perform(

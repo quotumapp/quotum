@@ -7,6 +7,7 @@ import {
 	type PricedLine,
 	refuse,
 } from "../../billing/invoicing";
+import type { DomainEventType } from "../../events/types";
 import { stripeInvoiceView } from "../../providers/stripe/invoice-view";
 import { RepositoryModule } from "./base";
 import { recordBillingEvent } from "./domain-event-facts";
@@ -251,10 +252,7 @@ export class InvoiceRepository extends RepositoryModule {
 				subscriptionId: row.subscription_id,
 				externalSubscriptionId: subscription,
 			};
-			const emit = (
-				type: Extract<import("../../events/types").DomainEventType, `invoice.${string}`>,
-				key = i.id,
-			) =>
+			const emit = (type: Extract<DomainEventType, `invoice.${string}`>, key = i.id) =>
 				recordBillingEvent(tx, project, {
 					type,
 					sourceKey: `${type}:${key}`,
