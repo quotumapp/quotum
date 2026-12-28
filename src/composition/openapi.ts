@@ -596,7 +596,7 @@ export async function generateOpenApi(version: string) {
 		};
 	}
 	for (const [path, item] of Object.entries(
-		rewriteStaffOperationsForMerchantBilling(document) as Record<string, PathItemObject>,
+		rewriteStaffOperationsForMerchantBilling(document, renderer) as Record<string, PathItemObject>,
 	)) {
 		if (document.paths?.[path]) throw new Error(`Duplicate merchant billing path: ${path}`);
 		document.paths = { ...document.paths, [path]: item };

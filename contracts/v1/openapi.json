@@ -51727,14 +51727,14 @@
                     "pattern": "^[a-zA-Z]{3}$",
                     "type": "string"
                   },
-                  "reviewHash": {
+                  "previewToken": {
                     "maxLength": 64,
                     "minLength": 64,
                     "type": "string"
                   }
                 },
                 "required": [
-                  "reviewHash"
+                  "previewToken"
                 ],
                 "type": "object"
               }
@@ -52001,6 +52001,11 @@
                         "pendingAccounts": {
                           "type": "number"
                         },
+                        "previewToken": {
+                          "maxLength": 64,
+                          "minLength": 64,
+                          "type": "string"
+                        },
                         "reviewHash": {
                           "type": "string"
                         },
@@ -52027,7 +52032,8 @@
                         "pending",
                         "locked",
                         "reviewRequired",
-                        "reviewHash"
+                        "reviewHash",
+                        "previewToken"
                       ],
                       "type": "object"
                     },

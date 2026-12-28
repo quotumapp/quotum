@@ -22,6 +22,9 @@ export const currencyReport = z.object({
 	reviewRequired: z.boolean(),
 	reviewHash: z.string(),
 });
+const previewToken = z.string().length(64);
+export const merchantPricingExecution = currencyReview.extend({ previewToken });
+export const merchantPricingPreview = currencyReport.extend({ previewToken });
 export type CurrencyReview = z.infer<typeof currencyReview>;
 export function unavailable(): never {
 	throw new BillingError(

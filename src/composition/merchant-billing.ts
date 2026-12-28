@@ -58,7 +58,7 @@ import {
 import { listAccountReferralsQuerySchema } from "../app/referral-routes";
 import type { ProjectProviderServiceResolver } from "../app/types";
 import { refuseEmbeddedCheckout, refuseRefund } from "../billing/commercial";
-import { currencyReview } from "../billing/currency";
+import { currencyReview, merchantPricingExecution } from "../billing/currency";
 import {
 	contact,
 	directoryQuery,
@@ -330,10 +330,7 @@ export function createMerchantBillingPort(
 				return ok({ ...data, previewToken: data.reviewHash });
 			}
 			case "pricing.execute": {
-				const { previewToken, ...query } = parse(
-					currencyReview.extend({ previewToken: z.string().length(64) }),
-					command.body,
-				);
+				const { previewToken, ...query } = parse(merchantPricingExecution, command.body);
 				return ok(
 					await repo.customers.pricing(project, actor, query, {
 						reviewHash: previewToken,
