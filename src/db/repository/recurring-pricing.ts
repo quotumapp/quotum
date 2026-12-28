@@ -69,6 +69,7 @@ interface ChangeContextRow {
 }
 
 interface ChangePriceRow {
+	component_count: number;
 	price_key: string;
 	component_kind: "base" | "licensed";
 	feature_key: string | null;
@@ -1917,7 +1918,7 @@ async function changePrices(
 	const rows = await executeRows<ChangePriceRow>(
 		executor,
 		drizzleSql`
-			SELECT price.key AS price_key, price.component_kind, feature.key AS feature_key,
+			SELECT (SELECT count(*)::integer FROM price_components all_pc WHERE all_pc.project_id=price.project_id AND all_pc.plan_version_id=price.plan_version_id AND all_pc.component_kind IN ('base','licensed')) AS component_count, price.key AS price_key, price.component_kind, feature.key AS feature_key,
 				store.external_price_id, price.minimum_quantity, price.maximum_quantity,
 				coalesce((book->>'unitAmountMinor')::bigint,price.unit_amount_minor) unit_amount_minor,coalesce(book->>'currency',price.currency) currency,price.billing_interval,
 				price.billing_interval_count, price.pricing_model
@@ -1938,7 +1939,8 @@ async function changePrices(
 			ORDER BY CASE price.component_kind WHEN 'base' THEN 0 ELSE 1 END, price.id
 		`,
 	);
-	if (selected && !rows.length) unavailable();
+	if ((selected && !rows.length) || (rows[0] && rows[0].component_count !== rows.length))
+		unavailable();
 	if (rows.length === 0) throw planNotPurchasableViaStripe(targetPlanKey);
 	for (const row of rows) {
 		const quantity = row.component_kind === "base" ? 1 : quantities[row.feature_key ?? ""];
@@ -2052,6 +2054,7 @@ async function buildChangeOperation(
 		`,
 	);
 	const target = await executeRows<{
+		component_count: number;
 		external_price_id: string;
 		component_kind: "base" | "licensed";
 		feature_key: string | null;
@@ -2060,7 +2063,7 @@ async function buildChangeOperation(
 	}>(
 		executor,
 		drizzleSql`
-			SELECT sp.external_price_id, price.component_kind, feature.key AS feature_key,
+			SELECT (SELECT count(*)::integer FROM price_components all_pc WHERE all_pc.project_id=price.project_id AND all_pc.plan_version_id=price.plan_version_id AND all_pc.component_kind IN ('base','licensed')) AS component_count, sp.external_price_id, price.component_kind, feature.key AS feature_key,
 				price.minimum_quantity, price.maximum_quantity
 			FROM price_components price
 			JOIN provider_price_bindings binding
@@ -2075,7 +2078,7 @@ async function buildChangeOperation(
 			ORDER BY CASE price.component_kind WHEN 'base' THEN 0 ELSE 1 END, price.id
 		`,
 	);
-	if (target.length === 0) throw new Error("Target plan has no Stripe recurring prices");
+	if (target[0]?.component_count !== target.length) unavailable();
 	const usedProviderItems = new Set<string>();
 	const items: SubscriptionChangeOperation["items"] = target.map((targetItem) => {
 		const slot = current.find(

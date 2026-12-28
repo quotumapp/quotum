@@ -18,6 +18,7 @@ import {
 	controlIdentityWindowsSql,
 	controlReachSql,
 	controlWindowBounds,
+	controlWindowKey,
 	eventInControlReachSql,
 	openingControlConsumptionSql,
 	readAlertWindowUsage,
@@ -110,15 +111,7 @@ async function evaluateControls(
 			now,
 		}),
 	]);
-	if (
-		input.currency &&
-		effectiveControls.some((c) => c.controlKind === "spend_limit") &&
-		!effectiveControls.some(
-			(c) => c.controlKind === "spend_limit" && c.currency === input.currency?.toUpperCase(),
-		) &&
-		(await pricingEnabled(executor, input.projectId))
-	)
-		throw new BillingError("No matching spend cap", "CURRENCY_CAP_MISSING", 409);
+	await requireCapCoverage(executor, input.projectId, effectiveControls, input.currency);
 	const controls = effectiveControls
 		.filter(
 			(control) =>
@@ -321,6 +314,28 @@ interface ControlIdentityRow {
 	entity_id: string | number | bigint | null;
 }
 
+/** Each independent entity or account window must have a spend cap in the charge currency. */
+async function requireCapCoverage(
+	executor: QueryExecutor,
+	projectId: string,
+	limits: ControlLimit[],
+	currency?: string | null,
+) {
+	if (!currency) return;
+	const covered = new Set<string>();
+	const required = new Set<string>();
+	for (const c of limits) {
+		if (c.controlKind !== "spend_limit") continue;
+		const key = [
+			c.source === "entity" ? "entity" : "account",
+			controlWindowKey(c.interval, c.intervalCount),
+		].join(":");
+		required.add(key);
+		if (c.currency === currency.toUpperCase()) covered.add(key);
+	}
+	if (required.size !== covered.size && (await pricingEnabled(executor, projectId)))
+		throw new BillingError("No matching spend cap", "CURRENCY_CAP_MISSING", 409);
+}
 /** Controls of one kind, feature, currency and entity scope count the same usage. */
 function controlIdentityKey(row: ControlIdentityRow): string {
 	return [
@@ -383,6 +398,7 @@ export async function confirmControlHolds(
 			now: now,
 		}),
 	]);
+	await requireCapCoverage(executor, input.projectId, resolvedControls, input.currency);
 	const activeControls = resolvedControls
 		.filter(
 			(control) =>

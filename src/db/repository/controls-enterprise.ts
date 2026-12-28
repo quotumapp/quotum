@@ -523,7 +523,10 @@ export class ControlsEnterpriseRepository
 				"thresholdQuantity",
 				feature.credit_scale,
 			);
-			const selected = await selectWebCurrency(tx, projectId, input.billingAccountId);
+			const web = input.provider === "stripe" || input.provider === "paddle";
+			const selected = web
+				? await selectWebCurrency(tx, projectId, input.billingAccountId)
+				: undefined;
 			const option = await executeOne<{
 				currency: string | null;
 				id: string | number | bigint;
@@ -543,7 +546,7 @@ export class ControlsEnterpriseRepository
 				JOIN store_products store ON store.project_id = binding.project_id
 					AND store.id = binding.store_product_id
 				WHERE option.project_id = ${projectId} AND option.key = ${requiredText(input.topupKey, "topupKey", 120)}
-					AND option_feature.id = ${feature.id}::bigint AND (CASE WHEN ${selected ?? null}::text IS NULL THEN NOT EXISTS(SELECT 1 FROM jsonb_array_elements(option.price_book) book WHERE book->>'currency'=upper(store.currency)) ELSE upper(store.currency)=${selected ?? null} END)
+					AND option_feature.id = ${feature.id}::bigint AND (store.channel<>'web' OR CASE WHEN ${selected ?? null}::text IS NULL THEN NOT EXISTS(SELECT 1 FROM jsonb_array_elements(option.price_book) book WHERE book->>'currency'=upper(store.currency)) ELSE upper(store.currency)=${selected ?? null} END)
 				LIMIT 1
 			`,
 			);

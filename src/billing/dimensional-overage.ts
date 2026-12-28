@@ -21,12 +21,31 @@ export interface MonetaryRate {
 }
 const units = (q: string) => decimalToUnits(q, 9);
 
+/** Exact running totals for append-only quotes. Volume prices need the weighted units
+ * and the first billable event's multiplier to change bands without replaying the period.
+ * Persist integers as strings so neither JSON nor the SQL driver rounds the accumulator. */
+export interface PriceState {
+	usageQuantity: string;
+	amountMinor: string;
+	denominator: string;
+	total: string;
+	weighted: string;
+	firstFactor: string;
+}
+
 /** Consume the one shared allowance in ledger order. Round the running total, so the
  * differences attributed to dimension groups always add up to the settled amount. */
-export function priceEntries(price: MonetaryRate, included: string, entries: RatedEntry[]) {
-	let allowance = units(included);
-	const usage = entries.reduce((n, r) => n + units(r.quantity), 0n);
-	const billable = usage > allowance ? usage - allowance : 0n;
+export function priceEntries(
+	price: MonetaryRate,
+	included: string,
+	entries: RatedEntry[],
+	prior?: PriceState,
+) {
+	const initial = units(prior?.usageQuantity ?? "0");
+	const limit = units(included);
+	let allowance = limit > initial ? limit - initial : 0n;
+	const usage = entries.reduce((n, r) => n + units(r.quantity), initial);
+	const billable = usage > limit ? usage - limit : 0n;
 	const billingUnits = units(price.billingUnits);
 	const tiers = price.tiers.map((t) => ({
 		...t,
@@ -37,11 +56,16 @@ export function priceEntries(price: MonetaryRate, included: string, entries: Rat
 			? tiers.find((t) => t.end === null || t.end >= billable)
 			: undefined;
 	const lines = new Map<string, RatedLine>();
-	let denominator = 1n,
-		total = 0n,
-		amount = 0n,
-		offset = 0n,
+	let denominator = BigInt(prior?.denominator ?? 1),
+		weighted = BigInt(prior?.weighted ?? 0),
+		firstFactor = BigInt(prior?.firstFactor ?? 0),
+		total = BigInt(prior?.total ?? 0),
+		amount = BigInt(prior?.amountMinor ?? 0),
+		offset = initial > limit ? initial - limit : 0n,
 		tierIndex = 0;
+	if (volume)
+		total = weighted * volume.unitAmountMinor + firstFactor * volume.flatAmountMinor * billingUnits;
+	else while ((tiers[tierIndex]?.end ?? offset + 1n) <= offset) tierIndex++;
 	for (const entry of entries) {
 		const qty = units(entry.quantity);
 		if (qty <= allowance) {
@@ -50,6 +74,7 @@ export function priceEntries(price: MonetaryRate, included: string, entries: Rat
 		}
 		const excess = qty - allowance;
 		allowance = 0n;
+		const firstBillable = offset === 0n;
 		let remaining = excess;
 		let numerator = 0n;
 		while (remaining > 0n) {
@@ -67,10 +92,16 @@ export function priceEntries(price: MonetaryRate, included: string, entries: Rat
 		}
 		const factor = factorRatio(entry.pricing);
 		if (factor.denominator > denominator) {
-			total *= factor.denominator / denominator;
+			const ratio = factor.denominator / denominator;
+			total *= ratio;
+			weighted *= ratio;
+			firstFactor *= ratio;
 			denominator = factor.denominator;
 		}
-		total += numerator * factor.numerator * (denominator / factor.denominator);
+		const scaled = factor.numerator * (denominator / factor.denominator);
+		if (firstBillable) firstFactor = scaled;
+		weighted += excess * scaled;
+		total += numerator * scaled;
 		const divisor = billingUnits * denominator;
 		const next = (total + divisor / 2n) / divisor;
 		const dimensions = entry.pricing.dimensions;
@@ -86,6 +117,14 @@ export function priceEntries(price: MonetaryRate, included: string, entries: Rat
 		amount = next;
 	}
 	return {
+		state: {
+			usageQuantity: unitsToDecimal(usage, 9),
+			amountMinor: String(amount),
+			total: String(total),
+			denominator: String(denominator),
+			weighted: String(weighted),
+			firstFactor: String(firstFactor),
+		} satisfies PriceState,
 		amountMinor: amount,
 		usageQuantity: unitsToDecimal(usage, 9),
 		billableQuantity: unitsToDecimal(billable, 9),
@@ -100,8 +139,9 @@ export function monetaryDelta(
 	pricing: RatingTrace,
 	quantity: string,
 	hold = false,
+	prior?: PriceState,
 ) {
-	const current = priceEntries(price, included, entries);
+	const current = priceEntries(price, included, entries, prior);
 	const candidates = [quantity];
 	if (hold && price.pricingModel === "volume") {
 		for (const tier of price.tiers) {
@@ -113,7 +153,7 @@ export function monetaryDelta(
 	let delta: bigint | undefined = hold ? 0n : undefined;
 	for (const q of candidates) {
 		const change =
-			priceEntries(price, included, [...entries, { quantity: q, eventId: "", pricing }])
+			priceEntries(price, included, [{ quantity: q, eventId: "", pricing }], current.state)
 				.amountMinor - current.amountMinor;
 		if (delta === undefined || change > delta) delta = change;
 	}

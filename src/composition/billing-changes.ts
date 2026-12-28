@@ -154,6 +154,12 @@ export function createBillingChangesPort(
 	) => {
 		const a = descriptor(input);
 		const query: Record<string, string> = {};
+		if (
+			a.action === "pricing.execute" &&
+			isRecord(input.body) &&
+			typeof input.body.billingAccountId === "string"
+		)
+			query.billingAccountId = input.body.billingAccountId;
 		if (a.action === "entities.edit") query.includeArchived = "true";
 		if (a.read === "topups" && isRecord(input.body) && typeof input.body.featureKey === "string")
 			query.featureKey = input.body.featureKey;

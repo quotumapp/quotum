@@ -55,6 +55,20 @@ localDescribe("spend controls under concurrent metered consumption", () => {
 		await context.sql.close();
 	});
 
+	it("reserves only the remaining shared allowance across dimensions", async () => {
+		await context.sql`UPDATE price_components SET rating_policy='{"dimensions":[{"key":"gpu","type":"string","values":["A100","H100"]}]}' WHERE component_kind='metered_overage'`;
+		const hold = (gpu: string) =>
+			context.repository.reserveUsage(project, {
+				billingAccountId: account,
+				featureKey: overageFeatureKey(account),
+				quantity: "75",
+				dimensions: { gpu },
+				idempotencyKey: gpu,
+				expiresInSeconds: 300,
+			});
+		expect(await hold("A100")).toMatchObject({ allowed: true });
+		expect(await hold("H100")).toMatchObject(expectedDenial);
+	});
 	it("prices the second consume from the committed window", async () => {
 		expect(await consume("serial:first")).toMatchObject({
 			allowed: true,

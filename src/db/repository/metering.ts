@@ -1546,14 +1546,21 @@ async function reverseMeterLimitUsageIfEligible(
 		window.subscription_id === null ||
 		window.anchor_plan_item_id === null
 			? { consumed: usage }
-			: await readMeterLimitSpendBalance(executor, projectId, customerId, {
-					...meterLimit,
-					subscriptionId: window.subscription_id,
-					planItemId:
-						window.anchor_plan_item_id === null ? null : String(window.anchor_plan_item_id),
-					windowStartAt: new Date(expectedStart),
-					windowEndAt: new Date(expectedEnd),
-				});
+			: await readMeterLimitSpendBalance(
+					executor,
+					projectId,
+					customerId,
+					{
+						...meterLimit,
+						subscriptionId: window.subscription_id,
+						planItemId:
+							window.anchor_plan_item_id === null ? null : String(window.anchor_plan_item_id),
+						windowStartAt: new Date(expectedStart),
+						windowEndAt: new Date(expectedEnd),
+					},
+					null,
+					true,
+				);
 	const correctedSpendUsage = unitsToDecimal(
 		decimalToUnits(spendBalance.consumed, feature.credit_scale) -
 			decimalToUnits(walletQuantity, feature.credit_scale),

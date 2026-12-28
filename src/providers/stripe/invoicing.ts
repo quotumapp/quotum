@@ -743,6 +743,7 @@ export class StripeInvoicing {
 				actor: String(op.request.actor),
 				idempotencyKey: `ar:${op.id}`,
 				conversion: {
+					currency: preview.currency ?? undefined,
 					planVersionId: plan.planVersionId,
 					providerAccountId: op.providerAccountId,
 					terms: {

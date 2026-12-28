@@ -633,7 +633,14 @@ export class StripeBillingService
 		if (input.promotionRedemptionId !== undefined) {
 			metadata = { ...metadata, quotumPromotionRedemptionId: input.promotionRedemptionId };
 		}
-		const stripeCustomerId = await this.getOrCreateCustomer(billingAccountId, email);
+		const stripeCustomerId = await this.getOrCreateCustomer(billingAccountId, email).catch(
+			async (error: unknown) => {
+				// The Checkout API has not been called yet. Only an unresolved session creation must keep its hold.
+				if (guarded && idempotencyKey)
+					await this.dependencies.repository.releaseCurrency?.(billingAccountId, idempotencyKey);
+				throw error;
+			},
+		);
 		const params: Stripe.Checkout.SessionCreateParams = {
 			customer: stripeCustomerId,
 			...(input.expiresAt === undefined ? {} : { expires_at: input.expiresAt }),
@@ -2935,14 +2942,17 @@ export class StripeBillingService
 					command.eventType.startsWith("checkout.session.") &&
 					isRecord(command.rawPayload) &&
 					typeof command.rawPayload.id === "string" &&
-					command.rawPayload.payment_status === "paid" &&
-					Number(command.rawPayload.amount_total) > 0 &&
-					typeof command.rawPayload.currency === "string"
+					((command.rawPayload.payment_status === "paid" &&
+						Number(command.rawPayload.amount_total) > 0 &&
+						typeof command.rawPayload.currency === "string") ||
+						((command.rawPayload.payment_status === "no_payment_required" ||
+							command.rawPayload.payment_status === "paid") &&
+							command.rawPayload.amount_total === 0))
 				) {
 					await this.dependencies.repository.finishCurrency?.(
 						command.billingAccountId,
 						command.rawPayload.id,
-						command.rawPayload.currency,
+						command.rawPayload.amount_total === 0 ? null : String(command.rawPayload.currency),
 					);
 				}
 				if (command.promotion !== undefined && command.promotion !== null) {

@@ -31,6 +31,7 @@ export interface TrialRecord {
 
 export interface TrialStartInput {
 	conversion?: {
+		currency?: string;
 		planVersionId: string;
 		providerAccountId: string;
 		terms: import("./invoicing").InvoiceTerms;

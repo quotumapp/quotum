@@ -147,6 +147,34 @@ describe("Dimension rules and exact charges", () => {
 		]);
 		expect(half.amountMinor).toBe(1n);
 	});
+	it("resumes the exact ledger across allowance, tier and multiplier changes", () => {
+		const values = [
+			entry("1.1", true),
+			entry("2", true),
+			entry("3.9"),
+			entry("0.01", true),
+			entry("15"),
+			entry("7.4", true),
+		];
+		for (const model of ["flat", "graduated", "volume"] as const) {
+			const rate = {
+				...price,
+				pricingModel: model,
+				tiers: model === "flat" ? [] : tiers,
+				billingUnits: "1.3",
+			};
+			let checkpoint = priceEntries(rate, "2", []).state;
+			for (const [i, event] of values.entries()) {
+				const next = priceEntries(rate, "2", [event], checkpoint);
+				const full = priceEntries(rate, "2", values.slice(0, i + 1));
+				expect(next.state).toEqual(full.state);
+				expect(monetaryDelta(rate, "2", [], event.pricing, event.quantity, false, checkpoint)).toBe(
+					full.amountMinor - BigInt(checkpoint.amountMinor),
+				);
+				checkpoint = JSON.parse(JSON.stringify(next.state));
+			}
+		}
+	});
 	it("shares graduated boundaries, charges each tier fee once and covers volume peaks", () => {
 		const graduated = { ...price, pricingModel: "graduated" as const, tiers };
 		const charge = priceEntries(graduated, "0", [entry("4"), entry("4", true)]);

@@ -3938,6 +3938,7 @@ export const usagePriceEntries = pgTable(
 		eventId: uuid("event_id").notNull(),
 		remaining: numeric("remaining", { precision: 28, scale: 9 }).notNull(),
 		pricing: jsonb("pricing").notNull(),
+		closingState: jsonb("closing_state"),
 	},
 	(table) => [
 		check("usage_price_entries_remaining_check", sql`remaining>=0`),

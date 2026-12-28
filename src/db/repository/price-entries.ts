@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { RatedEntry } from "../../billing/dimensional-overage";
+import type { PriceState, RatedEntry } from "../../billing/dimensional-overage";
 import type { RatingTrace } from "../../billing/dimensions";
 import { executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
@@ -29,11 +29,12 @@ export async function appendPriceEntry(
 	eventId: string,
 	qty: string,
 	pricing?: RatingTrace,
+	state?: PriceState,
 ) {
 	if (pricing)
 		await executeRows(
 			executor,
-			sql`INSERT INTO usage_price_entries (project_id,window_id,event_id,remaining,pricing)
- VALUES (${projectId},${windowId}::bigint,${eventId},${qty}::numeric,${jsonb(pricing)})`,
+			sql`INSERT INTO usage_price_entries (project_id,window_id,event_id,remaining,pricing,closing_state)
+ VALUES (${projectId},${windowId}::bigint,${eventId},${qty}::numeric,${jsonb(pricing)},${state ? jsonb(state) : null})`,
 		);
 }

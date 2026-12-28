@@ -400,6 +400,11 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 			},
 			"trial",
 		);
+		expect(
+			(
+				await sql`SELECT invoice_conversion->>'currency' AS currency FROM plan_grants WHERE origin='trial'`
+			)[0].currency,
+		).toBe("usd");
 		expect(await recoverInvoice(service, project, op)).toMatchObject({
 			status: "succeeded",
 			result: { status: "trialing" },

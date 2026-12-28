@@ -526,9 +526,9 @@ export class PaddleBillingRepository extends RepositoryModule {
 						tx,
 						sql`
 						INSERT INTO subscription_items(project_id, subscription_id, price_component_id, quantity, unit_amount_minor, currency, active, starts_at)
-						SELECT ${projectId}, ${subscriptionId}, pc.id, 1, pc.unit_amount_minor, pc.currency, true, ${start.toISOString()}
+						SELECT ${projectId}, ${subscriptionId}, pc.id, 1, ${sub.items[0]?.price.unit_price.amount}::bigint, ${sub.currency_code}, true, ${start.toISOString()}
 						FROM price_components pc WHERE pc.project_id = ${projectId} AND pc.id = ${pin.priceComponentId}::bigint
-						ON CONFLICT(project_id, subscription_id, price_component_id) DO UPDATE SET quantity=1, active=true, ends_at=NULL, updated_at=now()
+						ON CONFLICT(project_id, subscription_id, price_component_id) DO UPDATE SET quantity=1, unit_amount_minor=EXCLUDED.unit_amount_minor, currency=EXCLUDED.currency, active=true, ends_at=NULL, updated_at=now()
 						RETURNING id
 					`,
 					);

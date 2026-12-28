@@ -38,6 +38,7 @@ async function accounts(tx: QueryExecutor, projectId: string, account?: string) 
  UNION SELECT upper(sp.currency) FROM subscriptions s JOIN store_products sp ON sp.project_id=s.project_id AND sp.id=s.store_product_id
  WHERE s.project_id=c.project_id AND s.customer_id=c.id AND s.channel='web' AND sp.currency IS NOT NULL AND (s.status IN ('active','billing_retry','grace_period') OR (s.status='cancelled' AND s.expires_at>now())) ORDER BY 1) obligations,
  ARRAY(SELECT selected_currency FROM checkout_requests WHERE project_id=c.project_id AND customer_id=c.id AND currency_released_at IS NULL AND selected_currency IS NOT NULL
+ UNION SELECT upper(g.invoice_conversion->>'currency') FROM plan_grants g WHERE g.project_id=c.project_id AND g.customer_id=c.id AND g.origin='trial' AND g.status IN ('active','expired') AND g.invoice_conversion->>'status'='pending' AND g.invoice_conversion->>'currency' IS NOT NULL
  UNION SELECT upper(currency) FROM auto_topup_jobs WHERE project_id=c.project_id AND customer_id=c.id AND status IN ('pending','processing','requires_review','provider_action_required') AND currency IS NOT NULL
  UNION SELECT target->'binding'->>'currency' FROM paddle_checkout_reservations WHERE project_id=c.project_id AND billing_account_id=c.billing_account_id AND closed_at IS NULL
  UNION SELECT upper(request->>'purchaseCurrency') FROM provider_operations WHERE project_id=c.project_id AND billing_account_id=c.billing_account_id AND status NOT IN ('failed','succeeded') AND request->>'purchaseCurrency' IS NOT NULL ORDER BY 1) pending,
@@ -97,7 +98,7 @@ async function report(tx: QueryExecutor, id: string, query: CurrencyReview, acto
 	}>(
 		tx,
 		sql`
- WITH active AS (SELECT pc.* FROM price_components pc JOIN plans p ON p.project_id=pc.project_id AND p.active_version_id=pc.plan_version_id AND p.active WHERE pc.project_id=${id}),
+ WITH active AS (SELECT pc.* FROM price_components pc JOIN plans p ON p.project_id=pc.project_id AND p.active_version_id=pc.plan_version_id AND p.active WHERE pc.project_id=${id} AND EXISTS (SELECT 1 FROM provider_price_bindings web WHERE web.project_id=pc.project_id AND web.price_component_id=pc.id AND web.channel='web')),
  prices AS (SELECT a.id,a.project_id,a.plan_version_id,a.currency FROM active a UNION ALL SELECT a.id,a.project_id,a.plan_version_id,b->>'currency' FROM active a CROSS JOIN LATERAL jsonb_array_elements(a.price_book) b)
  SELECT cr.revision::integer revision,
  (SELECT count(*)::integer FROM prices p WHERE NOT EXISTS (SELECT 1 FROM provider_price_bindings b JOIN store_products s ON s.project_id=b.project_id AND s.id=b.store_product_id WHERE b.project_id=p.project_id AND b.price_component_id=p.id AND b.channel='web' AND b.status='published' AND s.active AND upper(s.currency)=p.currency AND s.external_price_id IS NOT NULL)) "missingBindings",

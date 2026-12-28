@@ -1156,6 +1156,7 @@ CREATE TABLE IF NOT EXISTS usage_price_entries (
  event_id UUID NOT NULL,
  remaining NUMERIC(28,9) NOT NULL CHECK (remaining>=0),
  pricing JSONB NOT NULL,
+ closing_state JSONB,
  CONSTRAINT usage_price_entries_event_unique UNIQUE(project_id,event_id),
  CONSTRAINT usage_price_entries_window_fk FOREIGN KEY(project_id,window_id) REFERENCES usage_windows(project_id,id) ON DELETE CASCADE
 );

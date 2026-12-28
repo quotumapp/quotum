@@ -1920,7 +1920,7 @@ async function publishPlans(
 						${component.price.billingUnits}::numeric, ${component.price.billingInterval},
 						${component.price.billingIntervalCount ?? 1},
 						${component.price.minimumQuantity}, ${component.price.maximumQuantity},
-						${component.price.taxBehavior}, ${component.price.pricingModel ?? "flat"},${component.price.thresholdBilling?.amountMinor ?? null},${component.price.multipliers?.length && "dimensions" in component ? JSON.stringify({ dimensions: component.dimensions, multipliers: component.price.multipliers }) : null}::text::jsonb,${component.price.priceBook ? JSON.stringify(component.price.priceBook) : null}::text::jsonb
+						${component.price.taxBehavior}, ${component.price.pricingModel ?? "flat"},${component.price.thresholdBilling?.amountMinor ?? null},${"dimensions" in component && component.dimensions?.length ? JSON.stringify({ dimensions: component.dimensions, multipliers: component.price.multipliers }) : null}::text::jsonb,${component.price.priceBook ? JSON.stringify(component.price.priceBook) : null}::text::jsonb
 					)
 					RETURNING id
 				`,
@@ -2055,7 +2055,7 @@ async function publishRateCards(
 					${requireMap(featureIds, entry.walletFeatureKey)}::bigint,
 					${canonicalDecimal(entry.ratePerUnit, "ratePerUnit", 18)}::numeric,
 					${entry.pricingModel ?? "flat"},
- ${entry.rates?.length || entry.multipliers?.length ? JSON.stringify({ dimensions: catalog.features.find((f) => f.key === entry.meterFeatureKey)?.dimensions, rates: entry.rates, multipliers: entry.multipliers }) : null}::text::jsonb
+ ${catalog.features.find((f) => f.key === entry.meterFeatureKey)?.dimensions?.length ? JSON.stringify({ dimensions: catalog.features.find((f) => f.key === entry.meterFeatureKey)?.dimensions, rates: entry.rates, multipliers: entry.multipliers }) : null}::text::jsonb
 				)
 				RETURNING id
 			`,
@@ -2406,7 +2406,7 @@ async function resolveTopupBinding(
 				AND sp.channel = ${binding.channel}
 				AND sp.active = true
 				AND p.active = true
-				AND p.type = 'consumable' AND (${alternate !== undefined} OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(${JSON.stringify(topup.priceBook ?? [])}::text::jsonb) b WHERE b->>'currency'=upper(sp.currency))) AND (${alternate?.currency ?? null}::text IS NULL OR (upper(sp.currency)=${alternate?.currency ?? null} AND sp.price_amount=${alternate?.unitAmountMinor ?? null} AND sp.external_price_id IS NOT NULL))
+				AND p.type = 'consumable' AND (sp.channel <> 'web' OR ${alternate !== undefined} OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(${JSON.stringify(topup.priceBook ?? [])}::text::jsonb) b WHERE b->>'currency'=upper(sp.currency))) AND (${alternate?.currency ?? null}::text IS NULL OR (upper(sp.currency)=${alternate?.currency ?? null} AND sp.price_amount=${alternate?.unitAmountMinor ?? null} AND sp.external_price_id IS NOT NULL))
  LIMIT 1
 		`,
 	);

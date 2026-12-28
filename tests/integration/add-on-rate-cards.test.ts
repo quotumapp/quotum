@@ -28,6 +28,28 @@ localDescribe("rate cards across an account's pinned revisions", () => {
 		await context.sql.close();
 	});
 
+	it("persists declared dimensions when the base rate needs no overrides", async () => {
+		const intent = catalog("1", [plan("pro", "base", 3), plan("boost", "addon")]);
+		const meter = intent.features.find((f) => f.key === "model_tokens");
+		if (!meter) throw new Error("Missing fixture");
+		meter.dimensions = [{ key: "gpu", type: "string", values: ["H100"] }];
+		await publish(intent, 2);
+		await subscribe(context.sql, "declared", "pro", 3);
+		await grantCredits("declared");
+		const subject = { billingAccountId: "declared", featureKey: "model_tokens", quantity: "10" };
+		expect(
+			await context.repository.checkUsage(integrationProjectContext(), {
+				...subject,
+				dimensions: { gpu: "H100" },
+			}),
+		).toMatchObject({
+			walletQuantity: "10",
+			rateCard: { pricing: { dimensions: { gpu: "H100" }, rule: null } },
+		});
+		await expect(
+			context.repository.checkUsage(integrationProjectContext(), subject),
+		).rejects.toThrow("Missing pricing dimension");
+	});
 	it("pins dimensional prices, holds, and replay to the authored rules", async () => {
 		const intent = catalog("1", [plan("pro", "base", 3), plan("boost", "addon")]);
 		const meter = intent.features.find((f) => f.key === "model_tokens");

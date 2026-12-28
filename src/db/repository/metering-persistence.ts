@@ -6,7 +6,12 @@ import {
 	stableJson,
 	unitsToDecimal,
 } from "../../billing/decimal";
-import { monetaryDelta, type RatedEntry } from "../../billing/dimensional-overage";
+import {
+	monetaryDelta,
+	type PriceState,
+	priceEntries,
+	type RatedEntry,
+} from "../../billing/dimensional-overage";
 import {
 	type Dimensions,
 	type RatingPolicy,
@@ -134,7 +139,11 @@ export interface MixedScopeSource {
 	subscriptionId: string | null;
 }
 
-type SpendBalance = MeteringBalance & { entries?: RatedEntry[] };
+type SpendBalance = MeteringBalance & {
+	entries?: RatedEntry[];
+	prior?: PriceState;
+	holds?: RatedEntry[];
+};
 export function rateMeterLimit(limit: MeterLimitDecision, dimensions?: Dimensions) {
 	const price = limit.overagePrice;
 	limit.pricing = selectRating(
@@ -477,16 +486,14 @@ export function meterLimitSpendDelta(
 		return { spendMinorDelta: "0", currency: null };
 	}
 	const scale = meterLimit.feature.credit_scale;
-	if (meterLimit.pricing && balance.entries) {
-		const spendMinorDelta = String(
-			monetaryDelta(
-				meterLimit.overagePrice,
-				meterLimit.limit,
-				balance.entries,
-				meterLimit.pricing,
-				quantity,
-			),
+	if (meterLimit.pricing && balance.prior) {
+		const closing = priceEntries(
+			meterLimit.overagePrice,
+			meterLimit.limit,
+			[{ eventId: "", quantity, pricing: meterLimit.pricing }],
+			balance.prior,
 		);
+		const spendMinorDelta = String(closing.amountMinor - BigInt(balance.prior.amountMinor));
 		const currency = meterLimit.overagePrice.currency;
 		Object.assign(meterLimit.pricing, { currency, amountMinor: spendMinorDelta });
 		return { currency, spendMinorDelta };
@@ -514,13 +521,18 @@ export function meterLimitReservationSpend(
 ): { spendMinorDelta: string; currency: string | null } {
 	const price = meterLimit.overagePrice;
 	const scale = meterLimit.feature.credit_scale;
-	if (price && meterLimit.pricing && balance.entries)
+	if (price && meterLimit.pricing && balance.prior) {
+		const pricing = meterLimit.pricing;
+		const quote = (holds: RatedEntry[]) =>
+			monetaryDelta(price, meterLimit.limit, holds, pricing, quantity, true, balance.prior);
+		const afterHolds = quote(balance.holds ?? []);
+		// A provisional hold cannot earn a volume discount. Cover the peak with and without it.
+		const standalone = price.pricingModel === "volume" && balance.holds?.length ? quote([]) : 0n;
 		return {
 			currency: price.currency,
-			spendMinorDelta: String(
-				monetaryDelta(price, meterLimit.limit, balance.entries, meterLimit.pricing, quantity, true),
-			),
+			spendMinorDelta: String(afterHolds > standalone ? afterHolds : standalone),
 		};
+	}
 	if (price?.pricingModel !== "volume") {
 		// Monotone prices can quote the next hold after the quantities already reserved.
 		return meterLimitSpendDelta(
@@ -626,7 +638,7 @@ export interface LockedMeterLimitWindow {
 	held: string;
 	scope: MeterLimitScope;
 	balance: MeteringBalance;
-	spendBalance: MeteringBalance;
+	spendBalance: SpendBalance;
 	decision: MeteringDecision;
 }
 
@@ -745,6 +757,7 @@ export async function applyMeterLimitConsumption(
 		event.id,
 		input.quantity,
 		rate.pricing,
+		closingState(locked.spendBalance, input.meterLimit, input.quantity),
 	);
 	await recordLateUsageAdjustment(executor, {
 		projectId: input.projectId,
@@ -963,17 +976,20 @@ export async function readMeterLimitSpendBalance(
 	customerId: string,
 	meterLimit: MeterLimitDecision,
 	excludeReservationId: string | null = null,
+	correction = false,
 ): Promise<SpendBalance> {
 	if (meterLimit.overagePrice === null) return meterLimitBalance(meterLimit, "0");
 	if (meterLimit.subscriptionId === null || meterLimit.planItemId === null) {
 		throw new Error("Meter-limit spend balance requires a subscription and plan item");
 	}
-	const row = await executeOne<{ usage: unknown; held: unknown }>(
+	const row = await executeOne<{ usage: unknown; held: unknown; prior: PriceState | null }>(
 		executor,
 		drizzleSql`
 		SELECT COALESCE(sum(w.usage), 0)::text AS usage,
+ (array_agg(last_entry.closing_state ORDER BY last_entry.id DESC NULLS LAST))[1] AS prior,
 			COALESCE(sum(h.held), 0)::text AS held
 		FROM usage_windows w
+ LEFT JOIN LATERAL (SELECT e.id,e.closing_state FROM usage_price_entries e WHERE e.project_id=w.project_id AND e.window_id=w.id AND ${!!meterLimit.overagePrice.policy} ORDER BY e.id DESC LIMIT 1) last_entry ON true
 		LEFT JOIN LATERAL (
 			SELECT sum(r.held_quantity) AS held FROM reservations r
 			WHERE r.project_id = w.project_id AND r.usage_window_id = w.id
@@ -989,15 +1005,48 @@ export async function readMeterLimitSpendBalance(
 	);
 	const balance = meterLimitBalance(meterLimit, row?.usage ?? "0", row?.held ?? "0");
 	if (!meterLimit.overagePrice.policy) return balance;
-	const entries = await readPriceEntries(
-		executor,
-		projectId,
-		meterLimit.subscriptionId,
-		meterLimit.planItemId,
-		meterLimit.windowStartAt,
-		meterLimit.windowEndAt,
-	);
-	return { ...balance, entries };
+	// The feature lock serializes commits across all scopes. A correction reduces usage,
+	// invalidating the last checkpoint until the next append reconstructs it.
+	const previous = row?.prior;
+	const valid =
+		previous && decimalToUnits(previous.usageQuantity, 9) === decimalToUnits(balance.consumed, 9);
+	const entries =
+		!correction && (valid || balance.consumed === "0")
+			? []
+			: await readPriceEntries(
+					executor,
+					projectId,
+					meterLimit.subscriptionId,
+					meterLimit.planItemId,
+					meterLimit.windowStartAt,
+					meterLimit.windowEndAt,
+				);
+	if (correction) return { ...balance, entries };
+	const prior = valid
+		? previous
+		: priceEntries(meterLimit.overagePrice, meterLimit.limit, entries).state;
+	const holds =
+		balance.held === "0" || excludeReservationId
+			? []
+			: await executeRows<RatedEntry>(
+					executor,
+					drizzleSql`
+ SELECT r.id AS "eventId",r.held_quantity::text AS quantity,r.rating_trace AS pricing
+ FROM usage_windows w JOIN reservations r ON r.project_id=w.project_id AND r.usage_window_id=w.id
+ WHERE w.project_id=${projectId} AND w.subscription_id=${meterLimit.subscriptionId}::uuid AND w.anchor_plan_item_id=${meterLimit.planItemId}::bigint
+ AND w.window_start_at=${meterLimit.windowStartAt.toISOString()}::timestamptz AND w.window_end_at=${meterLimit.windowEndAt.toISOString()}::timestamptz
+ AND r.status='active' AND r.expires_at>now() ORDER BY r.created_at,r.id`,
+				);
+	return { ...balance, prior, holds };
+}
+function closingState(balance: SpendBalance, limit: MeterLimitDecision, quantity: string) {
+	if (!limit.overagePrice || !limit.pricing || !balance.prior) return;
+	return priceEntries(
+		limit.overagePrice,
+		limit.limit,
+		[{ eventId: "", quantity, pricing: limit.pricing }],
+		balance.prior,
+	).state;
 }
 
 /** Also protects windows that do not exist yet when another filter/entity starts consuming. */
@@ -2839,6 +2888,7 @@ export async function confirmMeterLimitReservation(
 		event.id,
 		quantity,
 		rate.pricing,
+		closingState(spendBalance, meterLimit, quantity),
 	);
 	await recordLateUsageAdjustment(executor, {
 		projectId: reservation.project_id,
