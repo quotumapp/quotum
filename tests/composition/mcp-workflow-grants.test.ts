@@ -18,8 +18,14 @@ const webhooks = list(
 	"webhooks.endpoints.create webhooks.endpoints.update webhooks.endpoints.delete webhooks.endpoints.rotate-secret webhooks.endpoints.test webhooks.endpoints.replay webhooks.deliveries.retry",
 );
 const PERMISSION_ACTIONS = {
-	"catalog.publish.sandbox": { actions: ["catalog.publish"], target: ["sandbox"] },
-	"catalog.publish.production": { actions: ["catalog.publish"], target: ["production"] },
+	"catalog.publish.sandbox": {
+		actions: ["catalog.publish", "pricing.execute"],
+		target: ["sandbox"],
+	},
+	"catalog.publish.production": {
+		actions: ["catalog.publish", "pricing.execute"],
+		target: ["production"],
+	},
 	"operations.write": {
 		actions: list(`
 			contracts.publish migrations.publish commercial.execute controls.write customers.create customers.update entities.edit entities.write

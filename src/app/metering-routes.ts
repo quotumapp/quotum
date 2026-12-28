@@ -229,6 +229,7 @@ export function registerMeteringRoutes({
 				operationId: requireIdempotencyKey(request.headers.get("idempotency-key")),
 				expiresInSeconds: body.expiresInSeconds,
 				featureId: body.featureId,
+				dimensions: body.dimensions,
 				value: body.value,
 				entityId: body.entityId,
 			});

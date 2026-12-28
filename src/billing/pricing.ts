@@ -1,5 +1,6 @@
 import type { ChangeBillingPolicy } from "../shared/provider-capabilities";
 import { canonicalDecimal, decimalToUnits, unitsToDecimal } from "./decimal";
+import { factorRatio, type RatingTrace } from "./dimensions";
 import { InvalidRequestError } from "./errors";
 
 export type StripeProrationBehavior = "always_invoice" | "create_prorations" | "none";
@@ -59,7 +60,9 @@ export type PricingModel = "flat" | "graduated" | "volume";
 
 export function calculateRateCardQuantity(input: {
 	quantity: string;
-	pricingModel: "flat" | "graduated";
+	pricingModel: PricingModel;
+	rating?: RatingTrace;
+	hold?: boolean;
 	ratePerUnit: string;
 	tiers?: RateCardTier[];
 	meterScale?: number;
@@ -76,13 +79,34 @@ export function calculateRateCardQuantity(input: {
 			throw new InvalidRequestError("Flat rate-card pricing cannot use tiers");
 		}
 		return rateNumeratorToQuantity(
-			quantity * decimalToUnits(canonicalDecimal(input.ratePerUnit, "ratePerUnit", 18), 18),
+			quantity *
+				decimalToUnits(
+					canonicalDecimal(input.rating?.ratePerUnit ?? input.ratePerUnit, "ratePerUnit", 18),
+					18,
+				),
 			meterScale,
 			walletScale,
+			input.rating,
 		);
 	}
 
 	const tiers = normalizeRateCardTiers(input.tiers ?? [], meterScale);
+	if (input.pricingModel === "volume") {
+		let peak = 0n;
+		for (const tier of tiers) {
+			const end = tier.upTo === null || tier.upTo >= quantity ? quantity : tier.upTo;
+			const cost = end * tier.ratePerUnit;
+			if (cost > peak) peak = cost;
+			if (end === quantity)
+				return rateNumeratorToQuantity(
+					input.hold ? peak : cost,
+					meterScale,
+					walletScale,
+					input.rating,
+				);
+		}
+		throw new InvalidRequestError("Rate table does not cover usage");
+	}
 	let lowerBound = 0n;
 	let numerator = 0n;
 	for (const tier of tiers) {
@@ -92,7 +116,7 @@ export function calculateRateCardQuantity(input: {
 		if (upperBound === quantity) break;
 		lowerBound = upperBound;
 	}
-	return rateNumeratorToQuantity(numerator, meterScale, walletScale);
+	return rateNumeratorToQuantity(numerator, meterScale, walletScale, input.rating);
 }
 
 /**
@@ -104,8 +128,11 @@ function rateNumeratorToQuantity(
 	numerator: bigint,
 	meterScale: number,
 	walletScale: number,
+	rating?: RatingTrace,
 ): string {
-	const denominator = 10n ** BigInt(meterScale + 18 - walletScale);
+	const factor = factorRatio(rating);
+	numerator *= factor.numerator;
+	const denominator = 10n ** BigInt(meterScale + 18 - walletScale) * factor.denominator;
 	return unitsToDecimal((numerator + denominator - 1n) / denominator, walletScale);
 }
 

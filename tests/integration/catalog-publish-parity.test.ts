@@ -5,6 +5,7 @@ import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
 import {
 	createLocalPostgresContext,
 	describeLocalPostgres,
+	integrationProjectContext,
 	type LocalPostgresContext,
 } from "./helpers/local-postgres";
 
@@ -106,6 +107,9 @@ localDescribe("catalog preview and publish parity", () => {
 			return { status: response.status, body: (await response.json()) as Json };
 		};
 		return {
+			call,
+			app,
+			headers,
 			preview: (catalogBody: unknown, expectedRevision: number | null = null) =>
 				call("/v1/admin/catalog/preview", { expectedRevision, catalog: catalogBody }),
 			publish: (
@@ -121,6 +125,121 @@ localDescribe("catalog preview and publish parity", () => {
 		};
 	}
 
+	it("binds activation to operator, project, review and key through the HTTP contract", async () => {
+		const { app, headers, call } = operator();
+		const report = await call("/v1/admin/catalog/pricing/preview", {});
+		expect(report.status).toBe(200);
+		const route = "/v1/admin/catalog/pricing/execute";
+		const body = { reviewHash: report.body.data.reviewHash };
+		const response = await testRequest(app, route, {
+			method: "POST",
+			headers: { ...headers, "idempotency-key": "activate" },
+			body: JSON.stringify(body),
+		});
+		expect(response.status).toBe(200);
+		const read = await testRequest(app, "/v1/pricing", { headers });
+		expect(((await read.json()) as Json).data.enabled).toBeTrue();
+		const inspect = await testRequest(app, "/v1/pricing?billingAccountId=missing", { headers });
+		expect(inspect.status).toBe(404);
+		const input = catalog();
+		input.features.push({
+			...creditsFeature,
+			key: "gpu",
+			dimensions: [{ key: "spot", type: "boolean", values: [true, false] }],
+		});
+		input.rateCards.push({
+			meterFeatureKey: "gpu",
+			walletFeatureKey: "ai_credits",
+			ratePerUnit: "20",
+			multipliers: [{ key: "spot", when: { spot: true }, factor: "0.3" }],
+		});
+		const quote = await call("/v1/pricing/simulate", {
+			catalog: input,
+			featureKey: "gpu",
+			quantity: "10",
+			dimensions: { spot: true },
+		});
+		expect(quote.body.data).toMatchObject({ walletQuantity: "60" });
+	});
+	it("reviews price books and serializes a first purchase across currencies", async () => {
+		const project = integrationProjectContext(),
+			r = context.repository;
+		const intent = catalog();
+		const variants = [];
+		for (const [currency, amount] of [
+			["EUR", 888],
+			["JPY", 1350],
+		] as const) {
+			const key = `premium_${currency.toLowerCase()}`;
+			await context.sql`WITH p AS(INSERT INTO products(project_id,key,entitlement_key,type) VALUES(${project.projectInstanceId},${key},'premium','subscription') RETURNING id,project_id)
+ INSERT INTO store_products(project_id,product_id,provider,channel,external_product_id,external_price_id,billing_period,currency,price_amount) SELECT p.project_id,p.id,'stripe','web',${`prod_${key}`},${`price_${key}`},'month',${currency.toLowerCase()},${amount} FROM p`;
+			variants.push({
+				currency,
+				unitAmountMinor: amount,
+				providerBindings: [{ productKey: key, provider: "stripe", channel: "web" }],
+			});
+		}
+		intent.plans[0].basePrice.priceBook = variants;
+		const { preview, publish } = operator();
+		const draft = await preview(intent);
+		expect(draft.body.data).toBeDefined();
+		expect((await publish(intent, draft.body.data.previewToken)).status).toBe(200);
+		const account = "buyer",
+			actor = "admin";
+		const plan = (currency?: string) =>
+			r.getStripeRecurringCheckoutPlanByKey(project, "premium", account, currency);
+		await expect(plan("EUR")).rejects.toThrow("Activate");
+		const status = await r.customers.pricing(project, actor, {});
+		expect(status).toMatchObject({ enabled: false, missingBindings: 0 });
+		const receipt = { reviewHash: status.reviewHash, key: "enable" };
+		await expect(r.customers.pricing(project, "different", {}, receipt)).rejects.toThrow(
+			"Review pricing",
+		);
+		const enabled = await r.customers.pricing(project, actor, {}, receipt);
+		expect(enabled.enabled).toBeTrue();
+		expect(await r.customers.pricing(project, actor, {}, receipt)).toEqual(enabled);
+		expect((await plan()).components[0]?.currency).toBe("USD");
+		await expect(plan("GBP")).rejects.toThrow("No published");
+		const eur = await plan("eur");
+		expect(eur.components[0]).toMatchObject({
+			unitAmountMinor: 888,
+			externalPriceId: "price_premium_eur",
+			currency: "EUR",
+		});
+		expect((await plan("JPY")).components[0]?.unitAmountMinor).toBe(1350);
+		const race = await Promise.allSettled(
+			["EUR", "JPY"].map((currency) =>
+				r.prepareStripeCheckoutRequest(project, {
+					billingAccountId: account,
+					currency,
+					planVersionId: eur.planVersionId,
+					storeProductId: null,
+					idempotencyKey: currency,
+					requestHash: "f".repeat(64),
+				}),
+			),
+		);
+		expect(race.filter((s) => s.status === "fulfilled")).toHaveLength(1);
+		const current = await r.customers.pricing(project, actor, { billingAccountId: account });
+		expect(current.pending).toHaveLength(1);
+		expect((await plan()).components[0]?.currency).toBe(current.pending[0]);
+		await expect(plan("USD")).rejects.toThrow("Currency");
+		await r.customers.releaseCurrency(project, account, current.pending[0] ?? "");
+		expect((await plan()).components[0]?.currency).toBe("USD");
+		for (const c of ["eur", "jpy"]) {
+			await context.sql`INSERT INTO billing_invoices(project_id,customer_id,external_invoice_id,status,amount_paid,currency,paid_at,provider_created_at) SELECT project_id,id,${`in_${c}`},'paid',100,${c},now(),now() FROM customers WHERE billing_account_id=${account} AND project_id=${project.projectInstanceId}`;
+			if (c === "eur") expect((await plan()).components[0]?.currency).toBe("EUR");
+		}
+		await expect(plan()).rejects.toThrow("operator");
+		const choice = { billingAccountId: account, currency: "JPY" };
+		const review = await r.customers.pricing(project, actor, choice);
+		expect(review.reviewRequired).toBeTrue();
+		await r.customers.pricing(project, actor, choice, {
+			reviewHash: review.reviewHash,
+			key: "resolve",
+		});
+		expect((await plan()).components[0]?.currency).toBe("JPY");
+	});
 	it("refuses an integer a Postgres column cannot hold at preview, not at publish", async () => {
 		const { preview } = operator();
 		const tooLarge = 2 ** 31;

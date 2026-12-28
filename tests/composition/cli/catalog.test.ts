@@ -40,6 +40,27 @@ describe("catalog CLI", () => {
 		expect(fixture.calls[0]?.headers.has("x-billing-actor")).toBe(false);
 	});
 
+	it("simulates prices and executes only a keyed pricing review", async () => {
+		const fixture = catalogServer();
+		const dir = await mkdtemp(join(tmpdir(), "pricing-"));
+		temporaryDirectories.push(dir);
+		const file = join(dir, "pricing.json");
+		await writeFile(file, JSON.stringify({ currency: "JPY" }));
+		for (const action of ["simulate", "preview", "execute"]) {
+			const result = await runCli(
+				["pricing", action, file, ...(action === "execute" ? ["activate"] : [])],
+				fixture.baseUrl,
+			);
+			expect(result.exitCode, result.stderr).toBe(0);
+			const call = fixture.calls.at(-1);
+			expect(call?.pathname).toBe(
+				action === "simulate" ? "/v1/pricing/simulate" : `/v1/admin/catalog/pricing/${action}`,
+			);
+			expect(call?.headers.has("x-billing-operator-key")).toBe(action !== "simulate");
+			expect(call?.headers.has("idempotency-key")).toBe(action === "execute");
+		}
+		expect((await runCli(["pricing", "execute", file], fixture.baseUrl)).exitCode).not.toBe(0);
+	});
 	it("adopts bindings with operator attribution and a stable request key", async () => {
 		const fixture = catalogServer();
 		const directory = await mkdtemp(join(tmpdir(), "billing-binding-test-"));
@@ -236,6 +257,7 @@ function catalogServer(options: { previewConflict?: boolean; unchanged?: boolean
 				headers: request.headers,
 				body,
 			});
+			if (url.pathname.includes("/pricing/")) return Response.json({ success: true, data: {} });
 			if (url.pathname === "/v1/admin/catalog/bindings/adopt")
 				return Response.json({
 					success: true,
@@ -340,6 +362,27 @@ describe("catalog command in process", () => {
 		};
 	};
 
+	it("allows pricing reads and carries the reviewed request into a keyed execution", async () => {
+		const f = catalogServer();
+		const dir = await mkdtemp(join(tmpdir(), "pricing-cli-"));
+		temporaryDirectories.push(dir);
+		const file = join(dir, "request.json");
+		await writeFile(file, JSON.stringify({ reviewHash: "a".repeat(64) }));
+		const operator = env(f, { BILLING_OPERATOR_API_KEY: "operator-secret" });
+		for (const action of ["preview", "simulate", "execute"])
+			expect(
+				await runCatalogCommand(
+					["pricing", action, file, ...(action === "execute" ? ["execute-id"] : [])],
+					operator,
+					captured().output,
+				),
+			).toBe(0);
+		expect(f.calls[2]?.headers.get("idempotency-key")).toBe("execute-id");
+		expect(f.calls[2]?.body).toEqual({ reviewHash: "a".repeat(64) });
+		expect(await runCatalogCommand(["pricing", "execute", file], operator, captured().output)).toBe(
+			64,
+		);
+	});
 	it("reads the status without the operator key", async () => {
 		const fixture = catalogServer();
 		const result = captured();

@@ -199,8 +199,19 @@ export class PaddleBillingRepository extends RepositoryModule {
 		);
 		return row?.id ?? null;
 	}
-	plan(project: ProjectInstanceContext, billingAccountId: string, planKey: string) {
-		return paddlePlanTarget(this.database, project.projectInstanceId, billingAccountId, planKey);
+	plan(
+		project: ProjectInstanceContext,
+		billingAccountId: string,
+		planKey: string,
+		currency?: string,
+	) {
+		return paddlePlanTarget(
+			this.database,
+			project.projectInstanceId,
+			billingAccountId,
+			planKey,
+			currency,
+		);
 	}
 	async product(
 		project: ProjectInstanceContext,

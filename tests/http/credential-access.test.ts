@@ -40,6 +40,8 @@ const readOnlyOperations = [
 	"getV1BillingAccountsByBillingAccountIdUsageReceiptsByReceiptIdDeductions",
 	"getV1AdminCatalog",
 	"getV1AdminCustomers",
+	"getPricing",
+	"simulatePricing",
 	"getV1CustomerProfile",
 	"getV1AdminCustomersByBillingAccountByBillingAccountId",
 	"getV1AdminCustomersByCustomerId",
@@ -120,7 +122,8 @@ describe("read-only credential route inventory", () => {
 					neverReadOnly.includes(route.path) ||
 					!(
 						route.method === "GET" ||
-						(route.method === "POST" && route.path.endsWith("/usage/check"))
+						(route.method === "POST" &&
+							(route.path.endsWith("/usage/check") || route.path === "/v1/pricing/simulate"))
 					),
 			)
 			.map((route) => `${route.method} ${route.path}`);

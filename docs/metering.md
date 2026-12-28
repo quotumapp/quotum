@@ -182,6 +182,9 @@ after that. Account usage without an entity spends the shared pool only.
 
 ## Pricing usage
 
+[Dimensional pricing](pricing.md) covers typed usage dimensions, conditional rates, volume
+holds, ordered overage settlement and correction lines.
+
 Every subscription pins the catalog revision it was bought from, and the rate card of that
 revision prices the account's usage, whatever the catalog publishes later. When an account's
 subscriptions pin several revisions that price a meter, such as a base plan bought before a later

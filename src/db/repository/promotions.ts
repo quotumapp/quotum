@@ -1053,6 +1053,10 @@ export class PromotionRepository extends RepositoryModule implements PromotionSe
 		project: ProjectInstanceContext,
 		input: { checkoutSessionId: string; redemptionId: string | null },
 	): Promise<void> {
+		await executeRows(
+			this.database,
+			drizzleSql`UPDATE checkout_requests SET currency_released_at=now() WHERE project_id=${project.projectInstanceId} AND external_session_id=${input.checkoutSessionId} AND currency_released_at IS NULL`,
+		);
 		if (input.redemptionId === null) return;
 		const redemptionId = input.redemptionId;
 		await this.transaction(async (tx) => {

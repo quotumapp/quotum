@@ -14,6 +14,17 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Dimensional pricing and web price books
+
+From v0.45.0 both `002_billing_core.sql` and `003_metering_and_pricing.sql` change. Pause writers
+and workers, back up the database and follow the [fresh baseline restore](#stored-job-provider-identity).
+Preserve product and price IDs, subscriptions, usage windows and historical invoices. Compare
+the restored rows and verify that `pricing_reviews` and `usage_price_entries` start empty.
+Old prices have no alternate price book or rating policy. Web selection starts disabled.
+Reconcile outstanding checkouts and review [pricing activation](pricing.md#review-and-activate)
+separately in each environment before offering new currencies. No new environment variables
+are required. To roll back restore the old image and backup, then reconcile later writes.
+
 ## Customer management
 
 Upgrading from v0.44.0 changes `002_billing_core.sql` and `003_metering_and_pricing.sql`.

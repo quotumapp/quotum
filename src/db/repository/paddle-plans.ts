@@ -7,6 +7,7 @@ import {
 import { type BillingCadenceUnit, sameCadence } from "../../shared/cadence";
 import { executeOne } from "./query";
 import type { QueryExecutor } from "./types";
+import { selectWebCurrency } from "./web-currency";
 
 /** Left joins keep an unbound or unsupported component visible, so it cannot be silently dropped. */
 export async function paddlePlanTarget(
@@ -14,7 +15,9 @@ export async function paddlePlanTarget(
 	projectId: string,
 	billingAccountId: string,
 	planKey: string,
+	currency?: string,
 ): Promise<PaddleCommercialTarget> {
+	const selected = await selectWebCurrency(executor, projectId, billingAccountId, currency);
 	const row = await executeOne<{
 		id: string;
 		revision_id: string;
@@ -51,13 +54,14 @@ export async function paddlePlanTarget(
 			EXISTS (SELECT 1 FROM plan_items overage WHERE overage.project_id = pv.project_id AND overage.plan_version_id = pv.id AND (overage.overage_policy = 'allowed' OR (overage.item_kind = 'allocation' AND overage.allocation_scope = 'entity'))) AS unsupported_items,
 			pc.id::text AS price_id, pc.key AS price_key, pc.component_kind, pc.pricing_model,
 			COALESCE(pi.quantity, 1)::text AS quantity, pc.minimum_quantity, pc.maximum_quantity,
-			pc.unit_amount_minor, pc.currency, pc.billing_interval, pc.billing_interval_count,
+			coalesce((book->>'unitAmountMinor')::bigint,pc.unit_amount_minor) unit_amount_minor,coalesce(book->>'currency',pc.currency) currency,pc.billing_interval, pc.billing_interval_count,
 			sp.id AS store_product_id, product.key AS product_key, product.type AS product_type,
 			sp.external_price_id, sp.external_product_id, sp.price_amount, sp.currency AS store_currency, sp.billing_period, sp.billing_period_count
 		FROM plans p JOIN plan_versions pv ON pv.project_id = p.project_id AND pv.id = p.active_version_id
 		LEFT JOIN price_components pc ON pc.project_id = pv.project_id AND pc.plan_version_id = pv.id
 		LEFT JOIN plan_items pi ON pi.project_id = pc.project_id AND pi.id = pc.plan_item_id
-		LEFT JOIN provider_price_bindings ppb ON ppb.project_id = pc.project_id AND ppb.price_component_id = pc.id AND ppb.provider = 'paddle' AND ppb.channel = 'web' AND ppb.status = 'published'
+		LEFT JOIN provider_price_bindings ppb ON ppb.project_id = pc.project_id AND ppb.price_component_id = pc.id AND ppb.provider = 'paddle' AND ppb.channel = 'web' AND ppb.status = 'published' AND coalesce(nullif(ppb.book_currency,''),pc.currency)=coalesce(${selected ?? null}::text,pc.currency)
+ LEFT JOIN LATERAL jsonb_array_elements(pc.price_book) book ON book->>'currency'=ppb.book_currency
 		LEFT JOIN store_products sp ON sp.project_id = ppb.project_id AND sp.id = ppb.store_product_id AND sp.provider = 'paddle' AND sp.active = true
 		LEFT JOIN products product ON product.project_id = sp.project_id AND product.id = sp.product_id AND product.active = true
 		WHERE p.project_id = ${projectId} AND p.key = ${planKey} AND p.active = true AND pv.status = 'published'

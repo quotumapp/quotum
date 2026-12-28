@@ -250,11 +250,19 @@ interface StripeBillingRepositoryDependency
 		input: CompleteStripeCheckoutRequestInput,
 	): Promise<StripeCheckoutRequestState>;
 
-	getStripeWebStoreProductByKey(productKey: string): Promise<StripeWebStoreProductRow>;
+	pricingEnabled?(): Promise<boolean>;
+	finishCurrency?(account: string, session: string, paidCurrency: string | null): Promise<void>;
+	releaseCurrency?(account: string, key: string): Promise<void>;
+	getStripeWebStoreProductByKey(
+		productKey: string,
+		account?: string,
+		currency?: string,
+	): Promise<StripeWebStoreProductRow>;
 
 	getStripeRecurringCheckoutPlanByKey?(
 		planKey: string,
 		billingAccountId: string,
+		currency?: string,
 	): Promise<StripeRecurringCheckoutPlan>;
 
 	hasActiveBasePlan?(billingAccountId: string): Promise<boolean>;
@@ -393,6 +401,7 @@ export interface StripeBillingServiceDependencies {
 }
 
 export interface CreateStripeCheckoutSessionInput {
+	currency?: string;
 	billingAccountId: string;
 	productKey?: string;
 	planKey?: string;
@@ -496,13 +505,18 @@ export class StripeBillingService
 		const product =
 			productKey === null
 				? null
-				: await this.dependencies.repository.getStripeWebStoreProductByKey(productKey);
+				: await this.dependencies.repository.getStripeWebStoreProductByKey(
+						productKey,
+						billingAccountId,
+						input.currency,
+					);
 		const plan =
 			planKey === null
 				? null
 				: await requireRecurringPlanRepository(this.dependencies.repository)(
 						planKey,
 						billingAccountId,
+						input.currency,
 					);
 		if (product === null && plan === null) {
 			throw new BillingError("A Checkout target is required", "INVALID_REQUEST", 400);
@@ -543,7 +557,13 @@ export class StripeBillingService
 			throw new BillingError("Invalid Checkout expiration", "INVALID_REQUEST", 400);
 		}
 		const uiMode = checkoutUiMode(input);
-		const idempotencyKey = parseOptionalIdempotencyKey(input.idempotencyKey);
+		const guarded = await this.dependencies.repository.pricingEnabled?.();
+		if (plan) recurringCheckoutLines(plan, quantities);
+		if (input.discountCoupon !== undefined && input.allowPromotionCodes === true)
+			throw promotionError("PROMOTION_CODE_ENTRY_CONFLICT");
+		const currency = product?.currency ?? plan?.components[0]?.currency;
+		const idempotencyKey =
+			parseOptionalIdempotencyKey(input.idempotencyKey) ?? (guarded ? crypto.randomUUID() : null);
 		const successUrl = this.returnUrl(
 			input.successUrl,
 			this.dependencies.config.checkoutSuccessUrl,
@@ -552,8 +572,8 @@ export class StripeBillingService
 			},
 		);
 		const cancelUrl = this.returnUrl(input.cancelUrl, this.dependencies.config.checkoutCancelUrl);
-		const stripeCustomerId = await this.getOrCreateCustomer(billingAccountId, email);
 		const requestHash = checkoutRequestHash({
+			...(guarded ? { currency } : {}),
 			billingAccountId,
 			targetKey,
 			targetKind: product === null ? "plan" : "product",
@@ -574,6 +594,7 @@ export class StripeBillingService
 		});
 		if (idempotencyKey !== null) {
 			const receipt = await this.dependencies.repository.prepareStripeCheckoutRequest({
+				currency,
 				billingAccountId,
 				storeProductId: product?.storeProductId ?? null,
 				planVersionId: plan?.planVersionId ?? null,
@@ -608,12 +629,11 @@ export class StripeBillingService
 			metadata = checkoutMetadata(billingAccountId, product);
 			lineItems = [{ price: product.externalPriceId, quantity: 1 }];
 		}
-		if (input.discountCoupon !== undefined && input.allowPromotionCodes === true) {
-			throw promotionError("PROMOTION_CODE_ENTRY_CONFLICT");
-		}
+
 		if (input.promotionRedemptionId !== undefined) {
 			metadata = { ...metadata, quotumPromotionRedemptionId: input.promotionRedemptionId };
 		}
+		const stripeCustomerId = await this.getOrCreateCustomer(billingAccountId, email);
 		const params: Stripe.Checkout.SessionCreateParams = {
 			customer: stripeCustomerId,
 			...(input.expiresAt === undefined ? {} : { expires_at: input.expiresAt }),
@@ -654,15 +674,28 @@ export class StripeBillingService
 			}
 		}
 
-		const session = await this.dependencies.client.createCheckoutSession(
-			params,
-			idempotencyKey === null
-				? undefined
-				: stripeCheckoutIdempotencyKey(
-						this.dependencies.config.projectKey ?? "project",
-						idempotencyKey,
-					),
-		);
+		const session = await this.dependencies.client
+			.createCheckoutSession(
+				params,
+				idempotencyKey === null
+					? undefined
+					: stripeCheckoutIdempotencyKey(
+							this.dependencies.config.projectKey ?? "project",
+							idempotencyKey,
+						),
+			)
+			.catch(async (error: unknown) => {
+				// A transport failure can mask a successful charge. Only release on a definitive preflight rejection.
+				if (
+					guarded &&
+					idempotencyKey &&
+					error instanceof Error &&
+					"type" in error &&
+					error.type === "StripeInvalidRequestError"
+				)
+					await this.dependencies.repository.releaseCurrency?.(billingAccountId, idempotencyKey);
+				throw error;
+			});
 		if (uiMode === "embedded") {
 			const clientSecret = requireCheckoutClientSecret(session.client_secret);
 			if (idempotencyKey !== null) {
@@ -704,6 +737,7 @@ export class StripeBillingService
 	}
 
 	async createRecurringCheckoutSession(input: {
+		currency?: string;
 		billingAccountId: string;
 		planKey: string;
 		quantities?: Record<string, number>;
@@ -930,6 +964,7 @@ export class StripeBillingService
 				billingAccountId,
 				externalSubscriptionId: current.intent.externalSubscriptionId,
 				targetPlanKey: current.intent.targetPlanKey,
+				currency: current.intent.currency,
 				quantities: current.intent.quantities,
 				effectiveMode: current.intent.effectiveMode,
 				prorationBehavior: current.intent.prorationBehavior,
@@ -977,6 +1012,7 @@ export class StripeBillingService
 				});
 			}
 			const session = await this.createCheckoutSession({
+				currency: current.intent.currency,
 				billingAccountId,
 				...(current.intent.kind === "checkout_plan"
 					? { planKey: current.intent.planKey, quantities: current.intent.quantities }
@@ -1113,6 +1149,7 @@ export class StripeBillingService
 				billingAccountId,
 				externalSubscriptionId: normalized.externalSubscriptionId,
 				targetPlanKey: normalized.targetPlanKey,
+				currency: normalized.currency,
 				quantities: normalized.quantities,
 				effectiveMode: normalized.effectiveMode,
 				prorationBehavior: normalized.prorationBehavior,
@@ -1197,6 +1234,8 @@ export class StripeBillingService
 		if (normalized.kind === "checkout_product") {
 			const product = await this.dependencies.repository.getStripeWebStoreProductByKey(
 				normalized.productKey,
+				billingAccountId,
+				normalized.currency,
 			);
 			const promotion = await this.commercialPromotion(billingAccountId, normalized.promotionCode, {
 				kind: "product",
@@ -1257,6 +1296,7 @@ export class StripeBillingService
 		const plan = await requireRecurringPlanRepository(this.dependencies.repository)(
 			normalized.planKey,
 			billingAccountId,
+			normalized.currency,
 		);
 		const hasActiveBasePlan = await requireActiveBasePlanRepository(this.dependencies.repository)(
 			billingAccountId,
@@ -2191,7 +2231,20 @@ export class StripeBillingService
 					line.amount = job.amountMinor;
 				}
 				await beforeWrite?.();
-				await client.addInvoiceLines(confirmedInvoiceId, { lines: [line] }, `${scope}:line`);
+				const grouped = usageLines(job);
+				const items = grouped
+					? grouped.map((group, index) => {
+							const item = {
+								...line,
+								metadata: { ...metadata, pricingLine: String(index) },
+								description: `${job.featureKey} ${JSON.stringify(group.dimensions)} (${group.quantity} units)`,
+							};
+							delete item.price_data;
+							item.amount = Number(group.amountMinor);
+							return item;
+						})
+					: [line];
+				await client.addInvoiceLines(confirmedInvoiceId, { lines: items }, `${scope}:line`);
 			}
 			if (job.invoiceTerms?.issueMethod === "draft") return confirmedInvoiceId;
 			await beforeWrite?.();
@@ -2520,6 +2573,8 @@ export class StripeBillingService
 
 		const status = checkoutPaymentStatus(session.payment_status);
 		const sessionStatus = checkoutStatus(session.status);
+		if (sessionStatus === "expired")
+			await this.dependencies.repository.finishCurrency?.(billingAccountId, session.id, null);
 
 		return {
 			sessionId: session.id,
@@ -2876,6 +2931,20 @@ export class StripeBillingService
 					email: null,
 					...this.providerAccount(),
 				});
+				if (
+					command.eventType.startsWith("checkout.session.") &&
+					isRecord(command.rawPayload) &&
+					typeof command.rawPayload.id === "string" &&
+					command.rawPayload.payment_status === "paid" &&
+					Number(command.rawPayload.amount_total) > 0 &&
+					typeof command.rawPayload.currency === "string"
+				) {
+					await this.dependencies.repository.finishCurrency?.(
+						command.billingAccountId,
+						command.rawPayload.id,
+						command.rawPayload.currency,
+					);
+				}
 				if (command.promotion !== undefined && command.promotion !== null) {
 					await this.dependencies.repository.recordStripeCheckoutPromotion?.({
 						billingAccountId: command.billingAccountId,
@@ -3514,6 +3583,7 @@ function normalizeCommercialIntent(intent: CommercialActionIntent): CommercialAc
 	}
 	if (intent.kind === "subscription_change") {
 		return {
+			...(intent.currency ? { currency: intent.currency.toUpperCase() } : {}),
 			kind: intent.kind,
 			externalSubscriptionId: requireNonBlank(
 				intent.externalSubscriptionId,
@@ -3558,6 +3628,7 @@ function normalizeCommercialIntent(intent: CommercialActionIntent): CommercialAc
 	}
 	const uiMode = checkoutUiMode(intent);
 	const common = {
+		...(intent.currency ? { currency: intent.currency.toUpperCase() } : {}),
 		email: optionalNonBlankString(intent.email) ?? null,
 		successUrl: optionalNonBlankString(intent.successUrl) ?? null,
 		cancelUrl: optionalNonBlankString(intent.cancelUrl) ?? null,
@@ -3888,6 +3959,17 @@ function assertUsageInvoiceIdentity(
 	}
 }
 
+function usageLines(job: UsageInvoiceJob) {
+	const groups = job.pricedLines?.filter((line) => BigInt(line.amountMinor) !== 0n);
+	if (!groups) return null;
+	if (
+		groups.length > 100 ||
+		groups.some((l) => !Number.isSafeInteger(Number(l.amountMinor))) ||
+		groups.reduce((n, l) => n + BigInt(l.amountMinor), 0n) !== BigInt(job.amountMinor)
+	)
+		throw new Error("Usage lines require reconciliation");
+	return groups;
+}
 function hasUsageInvoiceLine(
 	snapshot: Record<string, unknown>,
 	expected: Record<string, string>,
@@ -3898,6 +3980,27 @@ function hasUsageInvoiceLine(
 		throw new Error("Stripe usage invoice line list is incomplete");
 	}
 	if (lines.data.length === 0) return false;
+	const groups = usageLines(job);
+	if (groups) {
+		const found = new Set<string>();
+		for (const item of lines.data) {
+			const id = isRecord(item) && isRecord(item.metadata) ? item.metadata.pricingLine : null;
+			if (
+				typeof id !== "string" ||
+				found.has(id) ||
+				!isRecord(item) ||
+				!groups[Number(id)] ||
+				String(Number(id)) !== id ||
+				item.amount !== Number(groups[Number(id)]?.amountMinor) ||
+				item.currency !== job.currency.toLowerCase() ||
+				!usageInvoiceMetadataMatches(item.metadata, expected)
+			)
+				throw new Error("Usage pricing line mismatch");
+			found.add(id);
+		}
+		if (found.size !== groups.length) throw new Error("Incomplete usage pricing lines");
+		return true;
+	}
 	const line = lines.data[0];
 	if (
 		lines.data.length !== 1 ||
@@ -3955,6 +4058,7 @@ function planTrialSkipped(plan: StripeRecurringCheckoutPlan): boolean {
 }
 
 function checkoutRequestHash(value: {
+	currency?: string | null;
 	billingAccountId: string;
 	targetKey: string;
 	targetKind: "product" | "plan";

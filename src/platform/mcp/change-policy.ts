@@ -102,7 +102,7 @@ export function billingActionPolicy(
 	if (descriptor.scope !== undefined && descriptor.scope !== MCP_WRITE_SCOPE)
 		throw unsupportedAction();
 	let permission: string;
-	if (descriptor.action === "catalog.publish") {
+	if (descriptor.action === "catalog.publish" || descriptor.action === "pricing.execute") {
 		permission =
 			environment === "production" ? "catalog.publish.production" : "catalog.publish.sandbox";
 		if (

@@ -332,6 +332,7 @@ CREATE TABLE IF NOT EXISTS rate_card_entries (
 	rate_per_unit NUMERIC(38, 18) NOT NULL CHECK (rate_per_unit > 0),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	pricing_model TEXT NOT NULL DEFAULT 'flat',
+ rating_policy JSONB,
 	CONSTRAINT rate_card_entries_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT rate_card_entries_project_meter_unique UNIQUE (
 		project_id,
@@ -346,7 +347,7 @@ CREATE TABLE IF NOT EXISTS rate_card_entries (
 		REFERENCES features(project_id, id),
 	CONSTRAINT rate_card_entries_distinct_features_check CHECK (meter_feature_id <> wallet_feature_id),
 	CONSTRAINT rate_card_entries_pricing_model_check CHECK (
-		pricing_model IN ('flat', 'graduated')
+		pricing_model IN ('flat', 'graduated','volume')
 	)
 );
 
@@ -370,6 +371,7 @@ CREATE TABLE IF NOT EXISTS provider_plan_bindings (
 );
 
 CREATE TABLE IF NOT EXISTS topup_options (
+ price_book JSONB,
 	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	catalog_revision_id BIGINT NOT NULL REFERENCES catalog_revisions(id) ON DELETE RESTRICT,
@@ -616,6 +618,7 @@ CREATE TABLE IF NOT EXISTS reservations (
 	wallet_feature_id BIGINT NOT NULL REFERENCES features(id) ON DELETE RESTRICT,
 	rate_card_entry_id BIGINT REFERENCES rate_card_entries(id) ON DELETE RESTRICT,
 	rate_card_revision_id BIGINT REFERENCES catalog_revisions(id) ON DELETE RESTRICT,
+	rating_trace JSONB,
 	rate_card_path TEXT NOT NULL CHECK (rate_card_path IN ('direct', 'pinned', 'additive')),
 	requested_quantity NUMERIC(28, 9) NOT NULL CHECK (requested_quantity > 0),
 	held_quantity NUMERIC(28, 9) NOT NULL CHECK (held_quantity >= 0),
@@ -933,6 +936,8 @@ CREATE INDEX IF NOT EXISTS idx_billing_usage_event_rollups_close
 	WHERE status = 'open';
 
 CREATE TABLE IF NOT EXISTS price_components (
+ rating_policy JSONB,
+ price_book JSONB,
  threshold_amount_minor BIGINT,
 	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
@@ -993,6 +998,7 @@ CREATE INDEX IF NOT EXISTS idx_billing_price_components_version
 	ON price_components (plan_version_id);
 
 CREATE TABLE IF NOT EXISTS provider_price_bindings (
+ book_currency TEXT NOT NULL DEFAULT '',
 	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	price_component_id BIGINT NOT NULL REFERENCES price_components(id) ON DELETE RESTRICT,
@@ -1007,7 +1013,7 @@ CREATE TABLE IF NOT EXISTS provider_price_bindings (
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	CONSTRAINT provider_price_bindings_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT provider_price_bindings_component_provider_unique UNIQUE (
-		project_id, price_component_id, provider, channel
+		project_id, price_component_id, provider, channel, book_currency
 	),
 	CONSTRAINT provider_price_bindings_project_component_fk
 		FOREIGN KEY (project_id, price_component_id)
@@ -1142,8 +1148,22 @@ CREATE INDEX IF NOT EXISTS idx_billing_usage_windows_closed_unbilled
 	ON usage_windows (window_end_at, project_id, subscription_id, anchor_plan_item_id)
 	WHERE subscription_id IS NOT NULL AND anchor_plan_item_id IS NOT NULL;
 
+-- Ordered, bounded pricing facts survive raw event partition retirement.
+CREATE TABLE IF NOT EXISTS usage_price_entries (
+ id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+ window_id BIGINT NOT NULL,
+ event_id UUID NOT NULL,
+ remaining NUMERIC(28,9) NOT NULL CHECK (remaining>=0),
+ pricing JSONB NOT NULL,
+ CONSTRAINT usage_price_entries_event_unique UNIQUE(project_id,event_id),
+ CONSTRAINT usage_price_entries_window_fk FOREIGN KEY(project_id,window_id) REFERENCES usage_windows(project_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_usage_price_entries_window ON usage_price_entries(project_id,window_id,id);
+
 CREATE TABLE IF NOT EXISTS usage_invoice_periods (
  segment INTEGER NOT NULL DEFAULT 0,
+ priced_lines JSONB,
  invoice_terms JSONB,
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
@@ -1209,6 +1229,7 @@ CREATE INDEX IF NOT EXISTS idx_billing_usage_invoice_periods_stale
 	WHERE status = 'processing';
 
 CREATE TABLE IF NOT EXISTS usage_invoice_adjustments (
+ priced_lines JSONB,
 	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	closed_period_id UUID NOT NULL REFERENCES usage_invoice_periods(id) ON DELETE RESTRICT,
@@ -1569,6 +1590,7 @@ CREATE INDEX IF NOT EXISTS idx_billing_usage_alert_events_customer
 	ON usage_alert_events (project_id, customer_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS auto_topup_policies (
+ selected_currency TEXT,
 	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,

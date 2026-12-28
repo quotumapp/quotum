@@ -95,9 +95,15 @@ describe("billing action policy", () => {
 
 	it("selects actions from billingChangeActions for one environment", () => {
 		const sandboxCatalog = allowedBillingActions(["catalog.publish.sandbox"]);
-		expect(sandboxCatalog.map((action) => action.action)).toEqual(["catalog.publish"]);
+		expect(sandboxCatalog.map((action) => action.action)).toEqual([
+			"pricing.execute",
+			"catalog.publish",
+		]);
 		const productionOnly = allowedBillingActions(["catalog.publish.production"]);
-		expect(productionOnly.map((action) => action.action)).toEqual(["catalog.publish"]);
+		expect(productionOnly.map((action) => action.action)).toEqual([
+			"pricing.execute",
+			"catalog.publish",
+		]);
 		expect(allowedBillingActions(["operations.recover"]).map((action) => action.action)).toEqual([
 			"events.replay",
 			"projections.retry",
@@ -126,14 +132,13 @@ describe("billing action policy", () => {
 		if (!developer) throw new Error("Expected sandbox catalog schema");
 		const developerSchema = jsonSchema(developer);
 		expect(ajv.validateSchema(developerSchema)).toBe(true);
-		expect(actionNamesFromSchema(developerSchema)).toEqual(["catalog.publish"]);
+		expect(actionNamesFromSchema(developerSchema)).toEqual(["catalog.publish", "pricing.execute"]);
 		const developerProperties = developerSchema.properties as Record<
 			string,
 			Record<string, unknown>
 		>;
 		const change = developerProperties.change;
-		expect(change?.type).toBe("object");
-		expect(change?.anyOf).toBeUndefined();
+		expect(change?.anyOf).toHaveLength(2);
 		expect(developerProperties.environment).toMatchObject({ enum: ["sandbox"] });
 		const writeEnvironment = (writeSchema.properties as Record<string, Record<string, unknown>>)
 			.environment;
@@ -143,7 +148,7 @@ describe("billing action policy", () => {
 		if (!productionOnly) throw new Error("Expected production catalog schema");
 		const productionSchema = jsonSchema(productionOnly);
 		expect(ajv.validateSchema(productionSchema)).toBe(true);
-		expect(actionNamesFromSchema(productionSchema)).toEqual(["catalog.publish"]);
+		expect(actionNamesFromSchema(productionSchema)).toEqual(["catalog.publish", "pricing.execute"]);
 		expect(
 			(productionSchema.properties as Record<string, Record<string, unknown>>).environment,
 		).toMatchObject({ enum: ["production"] });

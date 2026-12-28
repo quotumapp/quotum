@@ -53,6 +53,8 @@ export class UsageApiRepository extends RepositoryModule implements UsageApiServ
 		await resolveEntityId(this.database, projectId, account.id, input.entityId);
 		const feature = await requireActiveFeature(this.database, projectId, input.featureId);
 		if (feature.kind === "boolean") {
+			if (input.dimensions !== undefined)
+				throw new InvalidRequestError("Boolean features do not accept dimensions");
 			if (input.value !== undefined || input.occurredAt !== undefined)
 				throw new InvalidRequestError("Boolean checks omit value and occurredAt");
 			const snapshot = await getEntitlementSnapshot(
@@ -79,6 +81,7 @@ export class UsageApiRepository extends RepositoryModule implements UsageApiServ
 		const decision = await this.metering.check(project, {
 			billingAccountId: input.billingAccountId,
 			featureKey: input.featureId,
+			dimensions: input.dimensions,
 			quantity: publicUsageValue(input.value),
 			entityId: input.entityId,
 			occurredAt: input.occurredAt,

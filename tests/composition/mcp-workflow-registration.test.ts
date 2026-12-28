@@ -434,7 +434,7 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 					readAllowed: true,
 				});
 				expect(payload.total).toBe(payload.actions.length);
-				expect(payload.counts.mutation).toBe(53);
+				expect(payload.counts.mutation).toBe(54);
 				expect(payload.counts).toEqual({
 					mutation: mutationEntries(payload).length,
 					read: payload.actions.filter((entry) => entry.kind === "read").length,
@@ -872,7 +872,7 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 				for (const permitted of entry.permittedEnvironments ?? []) {
 					expect(permitted.environment, entry.action).toBe("sandbox");
 				}
-				expect(entry.stepUp?.required, entry.action).toBe(false);
+				expect(entry.stepUp?.required, entry.action).toBe(entry.action === "pricing.execute");
 			}
 			const browser = payload.actions.filter((entry) => entry.kind === "browser");
 			expect(browser.some((entry) => entry.action === "team.manage")).toBe(false);

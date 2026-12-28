@@ -5,8 +5,10 @@ import {
 	signedDecimalToUnits,
 	unitsToDecimal,
 } from "../../billing/decimal";
+import { lineDelta, priceEntries, type RatedLine } from "../../billing/dimensional-overage";
 import { calculateTieredUsageCharge, calculateUsageCharge } from "../../billing/pricing";
 import type { BillingProvider } from "../../billing/types";
+import { readPriceEntries } from "./price-entries";
 import { executeOne, executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
 
@@ -22,6 +24,11 @@ export interface UsageInvoicePeriodKey {
 
 export interface UsageInvoicePeriodRow {
 	id: string;
+	subscription_id?: string;
+	plan_item_id?: string;
+	period_start_at?: Date | string;
+	period_end_at?: Date | string;
+	priced_lines?: RatedLine[] | null;
 	customer_id: string;
 	price_component_id: string | number | bigint;
 	usage_quantity: unknown;
@@ -58,6 +65,7 @@ export async function materializeUsageInvoicePeriod(
 	const pricing = await executeOne<{
 		customer_id: string;
 		threshold_amount_minor: string | null;
+		rating_policy: unknown;
 		invoice_terms: Record<string, unknown> | null;
 		provider: BillingProvider;
 		provider_account_id: string | null;
@@ -73,8 +81,7 @@ export async function materializeUsageInvoicePeriod(
 			SELECT
 				subscription.customer_id, subscription.provider, subscription.provider_account_id,
 				price.id AS price_component_id, item.quantity::text AS included_quantity,
-				price.billing_units::text AS billing_units, price.unit_amount_minor, price.currency,
-				price.pricing_model,price.threshold_amount_minor,
+				price.billing_units::text AS billing_units, coalesce((book->>'unitAmountMinor')::bigint,price.unit_amount_minor) unit_amount_minor,coalesce(book->>'currency',price.currency) currency,price.pricing_model,coalesce((book->'thresholdBilling'->>'amountMinor')::bigint,price.threshold_amount_minor) threshold_amount_minor,price.rating_policy,
 				coalesce((
 					SELECT o.request->'terms' FROM provider_operations o
 					JOIN customers c ON c.project_id=o.project_id AND c.billing_account_id=o.billing_account_id
@@ -95,7 +102,9 @@ export async function materializeUsageInvoicePeriod(
 			JOIN price_components price
 				ON price.project_id = item.project_id AND price.plan_item_id = item.id
 				AND price.component_kind = 'metered_overage'
-			WHERE subscription.project_id = ${key.projectId}
+ JOIN store_products sp ON sp.project_id=subscription.project_id AND sp.id=subscription.store_product_id
+ LEFT JOIN LATERAL jsonb_array_elements(price.price_book) book ON book->>'currency'=upper(sp.currency)
+ WHERE subscription.project_id = ${key.projectId}
 				AND subscription.id = ${key.subscriptionId}
 				AND item.overage_policy = 'allowed'
 		`,
@@ -128,8 +137,35 @@ export async function materializeUsageInvoicePeriod(
 		includedQuantity: String(pricing.included_quantity),
 		billingUnits: String(pricing.billing_units),
 	};
-	const charge =
-		pricing.pricing_model === "flat"
+	const dimensional = pricing.rating_policy
+		? priceEntries(
+				{
+					billingUnits: commonCharge.billingUnits,
+					unitAmountMinor: BigInt(pricing.unit_amount_minor),
+					pricingModel: pricing.pricing_model,
+					tiers: await readPriceTiers(
+						executor,
+						key.projectId,
+						String(pricing.price_component_id),
+						pricing.currency,
+					),
+				},
+				commonCharge.includedQuantity,
+				await readPriceEntries(
+					executor,
+					key.projectId,
+					key.subscriptionId,
+					key.planItemId,
+					periodStartAt,
+					periodEndAt,
+				),
+			)
+		: null;
+	if (dimensional && decimalToUnits(dimensional.usageQuantity, 9) !== usageUnits)
+		throw new Error("Priced usage does not reconcile with the locked windows");
+	const charge = dimensional
+		? { ...commonCharge, ...dimensional }
+		: pricing.pricing_model === "flat"
 			? calculateUsageCharge({
 					...commonCharge,
 					unitAmountMinor: BigInt(pricing.unit_amount_minor),
@@ -137,7 +173,12 @@ export async function materializeUsageInvoicePeriod(
 			: calculateTieredUsageCharge({
 					...commonCharge,
 					pricingModel: pricing.pricing_model,
-					tiers: await readPriceTiers(executor, key.projectId, String(pricing.price_component_id)),
+					tiers: await readPriceTiers(
+						executor,
+						key.projectId,
+						String(pricing.price_component_id),
+						pricing.currency,
+					),
 				});
 	// The locked windows serialize threshold and closing claims. Segment zero is the sole closed-period basis for later corrections.
 	const settled = pricing.threshold_amount_minor
@@ -155,6 +196,7 @@ export async function materializeUsageInvoicePeriod(
 			amount < BigInt(pricing.threshold_amount_minor))
 	)
 		return null;
+	const lines = dimensional ? await dimensionDelta(executor, key, dimensional.lines) : null;
 	const segment = interim ? (settled?.last ?? 0) + 1 : 0;
 	const inserted = await executeOne<{ id: string }>(
 		executor,
@@ -163,7 +205,7 @@ export async function materializeUsageInvoicePeriod(
 				project_id, customer_id, subscription_id, provider, provider_account_id,
 				plan_item_id, price_component_id, period_start_at, period_end_at, usage_quantity,
 				included_quantity, billable_quantity, billing_units, unit_amount_minor,
-				amount_minor, currency, status, invoiced_at,segment,invoice_terms
+				amount_minor, currency, status, invoiced_at,segment,priced_lines,invoice_terms
 			)
 			VALUES (
 				${key.projectId}, ${pricing.customer_id}, ${key.subscriptionId},
@@ -174,7 +216,7 @@ export async function materializeUsageInvoicePeriod(
 				${charge.billableQuantity}::numeric, ${String(pricing.billing_units)}::numeric,
 				${pricing.unit_amount_minor}, ${amount.toString()}, ${pricing.currency},
 				${amount === 0n ? "credited" : "pending"},
-				${amount === 0n ? drizzleSql`now()` : null},${segment},${pricing.provider === "stripe" && pricing.invoice_terms?.collectionMethod === "send_invoice" ? jsonb(pricing.invoice_terms) : null}
+				${amount === 0n ? drizzleSql`now()` : null},${segment},${lines ? jsonb(lines) : null},${pricing.provider === "stripe" && pricing.invoice_terms?.collectionMethod === "send_invoice" ? jsonb(pricing.invoice_terms) : null}
 			)
 			ON CONFLICT (project_id, subscription_id, plan_item_id, period_start_at, period_end_at,segment)
 			DO NOTHING
@@ -184,7 +226,7 @@ export async function materializeUsageInvoicePeriod(
 	const period = await executeOne<UsageInvoicePeriodRow>(
 		executor,
 		drizzleSql`
-			SELECT id, customer_id, price_component_id, usage_quantity, included_quantity,
+			SELECT id,customer_id,priced_lines,subscription_id,plan_item_id,period_start_at::text,period_end_at::text,price_component_id,usage_quantity,included_quantity,
 				billing_units, unit_amount_minor, amount_minor, currency, status
 			FROM usage_invoice_periods
 			WHERE project_id = ${key.projectId} AND segment=${segment}
@@ -216,7 +258,7 @@ export async function lockUsageInvoicePeriod(
 	>(
 		executor,
 		drizzleSql`
-			SELECT period.id, period.customer_id, period.price_component_id, period.usage_quantity,
+			SELECT period.id, period.customer_id, period.price_component_id, period.usage_quantity,period.priced_lines,period.subscription_id,period.plan_item_id,period.period_start_at::text,period.period_end_at::text,
 				period.included_quantity, period.billing_units, period.unit_amount_minor,
 				period.amount_minor, period.currency, period.status, price.pricing_model
 			FROM usage_invoice_periods period
@@ -277,6 +319,7 @@ export async function recordUsageInvoicePeriodAdjustment(
 		pricingModel: input.pricingModel,
 		includedQuantity: String(period.included_quantity),
 		billingUnits: String(period.billing_units),
+		currency: period.currency,
 		unitAmountMinor: BigInt(period.unit_amount_minor),
 	};
 	const before = await calculatePersistedPriceCharge(executor, {
@@ -287,20 +330,59 @@ export async function recordUsageInvoicePeriodAdjustment(
 		...commonPrice,
 		usageQuantity: unitsToDecimal(adjustedUsageUnits, 9),
 	});
-	const amountDelta = after.amountMinor - before.amountMinor;
+	let lines: RatedLine[] | null = null;
+	if (
+		period.priced_lines &&
+		period.subscription_id &&
+		period.plan_item_id &&
+		period.period_start_at &&
+		period.period_end_at
+	) {
+		const key = {
+			projectId: input.projectId,
+			subscriptionId: period.subscription_id,
+			planItemId: String(period.plan_item_id),
+			periodStartAt: period.period_start_at,
+			periodEndAt: period.period_end_at,
+		};
+		const charge = priceEntries(
+			{
+				...commonPrice,
+				tiers: await readPriceTiers(
+					executor,
+					input.projectId,
+					commonPrice.priceComponentId,
+					period.currency,
+				),
+			},
+			commonPrice.includedQuantity,
+			await readPriceEntries(
+				executor,
+				key.projectId,
+				key.subscriptionId,
+				key.planItemId,
+				key.periodStartAt,
+				key.periodEndAt,
+			),
+		);
+		lines = await dimensionDelta(executor, key, charge.lines);
+	}
+	const amountDelta = lines
+		? lines.reduce((n, l) => n + BigInt(l.amountMinor), 0n)
+		: after.amountMinor - before.amountMinor;
 	await executeRows(
 		executor,
 		drizzleSql`
 			INSERT INTO usage_invoice_adjustments (
 				project_id, closed_period_id, usage_event_id, usage_event_recorded_at,
-				quantity, amount_minor, currency, status, invoiced_at
+				quantity, amount_minor, currency, status, invoiced_at,priced_lines
 			)
 			VALUES (
 				${input.projectId}, ${period.id}, ${input.usageEventId},
 				${input.usageEventRecordedAtExact}::timestamptz,
 				${input.quantityDelta}::numeric, ${amountDelta.toString()},
 				${period.currency}, ${amountDelta === 0n ? "credited" : "pending"},
-				${amountDelta === 0n ? drizzleSql`now()` : null}
+				${amountDelta === 0n ? drizzleSql`now()` : null},${lines ? jsonb(lines) : null}
 			)
 			ON CONFLICT (project_id, usage_event_recorded_at, usage_event_id) DO NOTHING
 		`,
@@ -318,6 +400,7 @@ export async function calculatePersistedPriceCharge(
 		includedQuantity: string;
 		billingUnits: string;
 		unitAmountMinor: bigint;
+		currency?: string;
 	},
 ) {
 	if (input.pricingModel === "flat") return calculateUsageCharge(input);
@@ -326,7 +409,7 @@ export async function calculatePersistedPriceCharge(
 		includedQuantity: input.includedQuantity,
 		billingUnits: input.billingUnits,
 		pricingModel: input.pricingModel,
-		tiers: await readPriceTiers(executor, input.projectId, input.priceComponentId),
+		tiers: await readPriceTiers(executor, input.projectId, input.priceComponentId, input.currency),
 	});
 }
 
@@ -338,6 +421,7 @@ export async function readPriceTiers(
 	executor: QueryExecutor,
 	projectId: string,
 	priceComponentId: string,
+	currency?: string,
 ): Promise<
 	Array<{ upToQuantity: string | null; unitAmountMinor: bigint; flatAmountMinor: bigint }>
 > {
@@ -348,9 +432,10 @@ export async function readPriceTiers(
 	}>(
 		executor,
 		drizzleSql`
-			SELECT up_to_quantity::text AS up_to_quantity, unit_amount_minor, flat_amount_minor
-			FROM price_tiers
-			WHERE project_id = ${projectId} AND price_component_id = ${priceComponentId}::bigint
+			SELECT t.up_to_quantity::text AS up_to_quantity, coalesce((book->'tiers'->t.ordinal->>'unitAmountMinor')::bigint,t.unit_amount_minor) unit_amount_minor,
+ CASE WHEN book IS NULL THEN t.flat_amount_minor ELSE coalesce((book->'tiers'->t.ordinal->>'flatAmountMinor')::bigint,0) END flat_amount_minor
+ FROM price_tiers t JOIN price_components pc ON pc.project_id=t.project_id AND pc.id=t.price_component_id LEFT JOIN LATERAL jsonb_array_elements(pc.price_book) book ON book->>'currency'=${currency ?? null}
+ WHERE t.project_id = ${projectId} AND t.price_component_id = ${priceComponentId}::bigint
 			ORDER BY ordinal
 		`,
 	);
@@ -359,4 +444,26 @@ export async function readPriceTiers(
 		unitAmountMinor: BigInt(row.unit_amount_minor),
 		flatAmountMinor: BigInt(row.flat_amount_minor),
 	}));
+}
+
+async function dimensionDelta(
+	executor: QueryExecutor,
+	key: UsageInvoicePeriodKey,
+	current: RatedLine[],
+) {
+	const prior = await executeRows<{ lines: RatedLine[] }>(
+		executor,
+		drizzleSql`
+ SELECT COALESCE(a.priced_lines,p.priced_lines) lines FROM usage_invoice_periods p
+ LEFT JOIN LATERAL (
+ SELECT p.priced_lines UNION ALL
+ SELECT adj.priced_lines FROM usage_invoice_adjustments adj WHERE adj.project_id=p.project_id AND adj.closed_period_id=p.id
+ ) a ON true
+ WHERE p.project_id=${key.projectId} AND p.subscription_id=${key.subscriptionId} AND p.plan_item_id=${key.planItemId}::bigint
+ AND p.period_start_at=${timestamptz(key.periodStartAt)}::timestamptz AND p.period_end_at=${timestamptz(key.periodEndAt)}::timestamptz ORDER BY p.segment`,
+	);
+	return lineDelta(
+		current,
+		prior.flatMap((p) => p.lines ?? []),
+	);
 }

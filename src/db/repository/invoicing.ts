@@ -136,7 +136,7 @@ export class InvoiceRepository extends RepositoryModule {
 				unit_amount_minor: string;
 			}>(
 				this.database,
-				sql`SELECT p.id::text,p.currency,p.pricing_model,p.billing_units::text,p.unit_amount_minor::text FROM price_components p JOIN plan_versions v ON v.id=p.plan_version_id AND v.project_id=p.project_id JOIN plans b ON b.id=v.plan_id AND b.project_id=p.project_id WHERE p.project_id=${project} AND b.key=${item.planKey} AND v.version=${item.version} AND v.status='published' AND (v.visibility='public' OR v.customer_id=${customer}) AND p.key=${item.priceKey}`,
+				sql`SELECT p.id::text,coalesce(book->>'currency',p.currency) currency,p.pricing_model,p.billing_units::text,coalesce(book->>'unitAmountMinor',p.unit_amount_minor::text) unit_amount_minor FROM price_components p LEFT JOIN LATERAL jsonb_array_elements(p.price_book) book ON book->>'currency'=${action.currency.toUpperCase()} AND EXISTS(SELECT 1 FROM pricing_reviews WHERE project_id=p.project_id AND customer_id IS NULL) JOIN plan_versions v ON v.id=p.plan_version_id AND v.project_id=p.project_id JOIN plans b ON b.id=v.plan_id AND b.project_id=p.project_id WHERE p.project_id=${project} AND b.key=${item.planKey} AND v.version=${item.version} AND v.status='published' AND (v.visibility='public' OR v.customer_id=${customer}) AND p.key=${item.priceKey}`,
 			);
 			if (
 				!price ||
@@ -147,6 +147,7 @@ export class InvoiceRepository extends RepositoryModule {
 			const charge = await calculatePersistedPriceCharge(this.database, {
 				projectId: project,
 				priceComponentId: price.id,
+				currency: price.currency,
 				pricingModel: price.pricing_model,
 				usageQuantity: item.quantity,
 				includedQuantity: "0",

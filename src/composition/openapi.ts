@@ -349,6 +349,7 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		const actor =
 			route.path.endsWith("/provider-operations/:operationId/reconcile") ||
 			((tags.includes("catalog") || tags.includes("controls")) &&
+				!route.path.endsWith("/pricing/simulate") &&
 				!route.path.endsWith("/entities") &&
 				!route.path.endsWith("/entities/:entityId")) ||
 			(tags.includes("promotions") && route.path.startsWith("/v1/admin/")) ||
@@ -380,6 +381,7 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 			route.path.endsWith("/promotion-redemptions/:redemptionId/apple-signatures") ||
 			route.path.endsWith("/promotions/:promotionKey/codes/generate") ||
 			route.path.endsWith("/catalog/bindings/adopt") ||
+			route.path.endsWith("/catalog/pricing/execute") ||
 			route.path.endsWith("/trials") ||
 			route.path.endsWith("/trials/:trialId/end");
 		if (actor)

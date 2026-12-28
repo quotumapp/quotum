@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { dimensionDefinitions, multipliers, rateRules } from "../../billing/dimensions";
+import { priceBookSchema } from "../../billing/price-books";
 import { billingCadenceUnits, cadenceUnits } from "../../shared/cadence";
 import { billingProviderValues } from "./provider-enum";
 import { CatalogProviderCompatibilitySchema } from "./provider-responses";
@@ -12,6 +14,7 @@ const providerBindingSchema = z.object({
 });
 
 const priceSchema = z.object({
+	priceBook: priceBookSchema.optional(),
 	key: z.string(),
 	currency: z.string(),
 	thresholdBilling: z.object({ amountMinor: z.number() }).optional(),
@@ -22,6 +25,7 @@ const priceSchema = z.object({
 	minimumQuantity: z.number(),
 	maximumQuantity: z.union([z.null(), z.number()]),
 	taxBehavior: z.enum(["inclusive", "exclusive", "unspecified"]),
+	multipliers: multipliers.optional(),
 	pricingModel: z.enum(["flat", "graduated", "volume"]),
 	tiers: z.array(
 		z.object({
@@ -97,6 +101,7 @@ export const CanonicalCatalogSchema = z.object({
 			meterKind: z.union([z.null(), z.literal("consumable"), z.literal("non_consumable")]),
 			unit: z.string(),
 			creditScale: z.number(),
+			dimensions: dimensionDefinitions.optional(),
 			filterDimensions: z.array(z.string()),
 		}),
 	),
@@ -138,6 +143,7 @@ export const CanonicalCatalogSchema = z.object({
 	),
 	topups: z.array(
 		z.object({
+			priceBook: priceBookSchema.optional(),
 			key: z.string(),
 			featureKey: z.string(),
 			quantity: z.string(),
@@ -150,7 +156,9 @@ export const CanonicalCatalogSchema = z.object({
 			meterFeatureKey: z.string(),
 			walletFeatureKey: z.string(),
 			ratePerUnit: z.string(),
-			pricingModel: z.enum(["flat", "graduated"]),
+			rates: rateRules.optional(),
+			multipliers: multipliers.optional(),
+			pricingModel: z.enum(["flat", "graduated", "volume"]),
 			tiers: z.array(
 				z.object({
 					upToQuantity: z.union([z.null(), z.string()]),

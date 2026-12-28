@@ -138,6 +138,28 @@ async function catalogCommand(
 	dependencies: CatalogCommandDependencies,
 ): Promise<unknown> {
 	const [command, ...allArguments] = argv;
+	if (command === "pricing") {
+		const [action, file, key] = allArguments;
+		if (
+			!file ||
+			!["preview", "execute", "simulate"].includes(action ?? "") ||
+			(action === "execute" && !key)
+		)
+			throw new CliUsageError(
+				"Use catalog pricing simulate|preview|execute request.json [idempotency-key]",
+			);
+		const body = await Bun.file(file).json();
+		const client = new BillingClient({
+			baseUrl: requiredEnv(env, "BILLING_BASE_URL"),
+			apiKey: env.BILLING_PROJECT_API_KEY,
+			projectKey: env.BILLING_PROJECT_KEY,
+			operatorKey: env.BILLING_OPERATOR_API_KEY,
+			actor: env.BILLING_ACTOR ?? "catalog-cli",
+		});
+		if (action === "simulate") return client.catalog.simulate(body);
+		if (action === "execute" && key) return client.catalog.executePricing(body, key);
+		return client.catalog.previewPricing(body);
+	}
 	if (command === "provision")
 		throw new CliUsageError(
 			"provision reads the database directly; run `quotum catalog provision` or `bun run catalog:provision`.",

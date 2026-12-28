@@ -1,5 +1,6 @@
 import { sql as drizzleSql } from "drizzle-orm";
 import type { CommercialCarryOver, CommercialPreviewCarryOver } from "../../billing/commercial";
+import { unavailable } from "../../billing/currency";
 import {
 	databaseDecimal,
 	decimalToUnits,
@@ -43,6 +44,7 @@ import { RECURRING_JOB_MAX_ATTEMPTS, recurringRetryDue } from "./recurring-retry
 import { planNotPurchasableViaStripe } from "./stripe-purchasability";
 import type { QueryExecutor } from "./types";
 import { materializeUsageInvoicePeriod } from "./usage-invoice-periods";
+import { selectWebCurrency } from "./web-currency";
 
 interface ChangeContextRow {
 	project_key: string;
@@ -92,6 +94,7 @@ interface ResolvedSubscriptionChange {
 }
 
 interface ChangeRow {
+	selected_currency: string | null;
 	id: string;
 	project_id: string;
 	project_key: string;
@@ -1822,11 +1825,18 @@ async function resolveSubscriptionChange(
 			upgrade: context.upgrade_proration_behavior,
 			downgrade: context.downgrade_proration_behavior,
 		});
+	const selected = await selectWebCurrency(
+		executor,
+		projectId,
+		input.billingAccountId,
+		input.currency,
+	);
 	const prices = await changePrices(
 		executor,
 		input.targetPlanKey,
 		context.to_plan_version_id,
 		quantities,
+		selected,
 	);
 	const stateFingerprint = sha256Hex(
 		stableJson({
@@ -1902,13 +1912,14 @@ async function changePrices(
 	targetPlanKey: string,
 	toPlanVersionId: string | number | bigint,
 	quantities: Record<string, number>,
+	selected?: string,
 ): Promise<ChangePriceRow[]> {
 	const rows = await executeRows<ChangePriceRow>(
 		executor,
 		drizzleSql`
 			SELECT price.key AS price_key, price.component_kind, feature.key AS feature_key,
 				store.external_price_id, price.minimum_quantity, price.maximum_quantity,
-				price.unit_amount_minor, price.currency, price.billing_interval,
+				coalesce((book->>'unitAmountMinor')::bigint,price.unit_amount_minor) unit_amount_minor,coalesce(book->>'currency',price.currency) currency,price.billing_interval,
 				price.billing_interval_count, price.pricing_model
 			FROM price_components price
 			JOIN provider_price_bindings binding
@@ -1921,11 +1932,13 @@ async function changePrices(
 				ON plan_item.project_id = price.project_id AND plan_item.id = price.plan_item_id
 			LEFT JOIN features feature
 				ON feature.project_id = plan_item.project_id AND feature.id = plan_item.feature_id
-			WHERE price.plan_version_id = ${String(toPlanVersionId)}::bigint
+			LEFT JOIN LATERAL jsonb_array_elements(price.price_book) book ON book->>'currency'=binding.book_currency
+ WHERE coalesce(nullif(binding.book_currency,''),price.currency)=coalesce(${selected ?? null}::text,price.currency) AND price.plan_version_id = ${String(toPlanVersionId)}::bigint
 				AND price.component_kind IN ('base', 'licensed')
 			ORDER BY CASE price.component_kind WHEN 'base' THEN 0 ELSE 1 END, price.id
 		`,
 	);
+	if (selected && !rows.length) unavailable();
 	if (rows.length === 0) throw planNotPurchasableViaStripe(targetPlanKey);
 	for (const row of rows) {
 		const quantity = row.component_kind === "base" ? 1 : quantities[row.feature_key ?? ""];
@@ -1995,6 +2008,7 @@ async function buildChangeOperation(
 			SELECT
 				changes.id, changes.project_id, project.key AS project_key, changes.provider,
 				changes.provider_account_id, subscription.channel AS subscription_channel,
+ (SELECT upper(currency) FROM store_products sp WHERE sp.project_id=subscription.project_id AND sp.id=subscription.store_product_id) selected_currency,
 				subscription.status AS subscription_status,
 				(
 					subscription.plan_version_id IS DISTINCT FROM changes.from_plan_version_id
@@ -2056,7 +2070,7 @@ async function buildChangeOperation(
 			JOIN store_products sp ON sp.project_id = binding.project_id AND sp.id = binding.store_product_id
 			LEFT JOIN plan_items plan_item ON plan_item.project_id = price.project_id AND plan_item.id = price.plan_item_id
 			LEFT JOIN features feature ON feature.project_id = plan_item.project_id AND feature.id = plan_item.feature_id
-			WHERE price.plan_version_id = ${String(change.to_plan_version_id)}::bigint
+			WHERE coalesce(nullif(binding.book_currency,''),price.currency)=coalesce(${change.selected_currency}::text,price.currency) AND price.plan_version_id = ${String(change.to_plan_version_id)}::bigint
 				AND price.component_kind IN ('base', 'licensed')
 			ORDER BY CASE price.component_kind WHEN 'base' THEN 0 ELSE 1 END, price.id
 		`,
@@ -2137,6 +2151,7 @@ async function usageInvoicePeriodJob(
 		provider_account_id: string | null;
 		billing_account_id: string;
 		external_customer_id: string;
+		priced_lines: UsageInvoiceJob["pricedLines"];
 		invoice_terms: UsageInvoiceJob["invoiceTerms"];
 		segment: number;
 		external_subscription_id: string;
@@ -2158,7 +2173,7 @@ async function usageInvoicePeriodJob(
 			SELECT
 				period.id AS period_id, period.project_id, project.key AS project_key,
 				period.provider, period.provider_account_id,
-				period.invoice_terms,period.segment, customer.billing_account_id, provider_customer.external_customer_id,
+				period.priced_lines,period.invoice_terms,period.segment, customer.billing_account_id, provider_customer.external_customer_id,
 				subscription.external_subscription_id, subscription.status AS subscription_status,
 				store.external_product_id,
 				feature.key AS feature_key, period.period_start_at, period.period_end_at,
@@ -2179,7 +2194,7 @@ async function usageInvoicePeriodJob(
 				ON binding.project_id = period.project_id AND binding.price_component_id = period.price_component_id
 				AND binding.provider = 'stripe' AND binding.channel = 'web' AND binding.status = 'published'
 			JOIN store_products store ON store.project_id = binding.project_id AND store.id = binding.store_product_id
-			WHERE period.id = ${periodId} AND period.status = 'processing'
+			WHERE upper(store.currency)=upper(period.currency) AND period.id = ${periodId} AND period.status = 'processing'
 			LIMIT 1
 		`,
 	);
@@ -2199,6 +2214,7 @@ async function usageInvoicePeriodJob(
 		providerAccountId: row.provider_account_id,
 		billingAccountId: row.billing_account_id,
 		externalCustomerId: row.external_customer_id,
+		...(row.priced_lines ? { pricedLines: row.priced_lines } : {}),
 		...(row.invoice_terms ? { invoiceTerms: row.invoice_terms } : {}),
 		...(row.segment ? { threshold: true } : {}),
 		externalSubscriptionId: row.external_subscription_id,
@@ -2252,6 +2268,7 @@ async function usageInvoiceAdjustmentJob(
 		provider_account_id: string | null;
 		billing_account_id: string;
 		external_customer_id: string;
+		priced_lines: UsageInvoiceJob["pricedLines"];
 		invoice_terms: UsageInvoiceJob["invoiceTerms"];
 		segment: number;
 		external_subscription_id: string;
@@ -2272,7 +2289,7 @@ async function usageInvoiceAdjustmentJob(
 		executor,
 		drizzleSql`
 			SELECT
-				adjustment.id AS job_id, period.id AS period_id, adjustment.project_id,
+				adjustment.id AS job_id, period.id AS period_id, adjustment.project_id,adjustment.priced_lines,
 				project.key AS project_key, period.provider, period.provider_account_id,
 				period.invoice_terms,period.segment, customer.billing_account_id, provider_customer.external_customer_id,
 				subscription.external_subscription_id, subscription.status AS subscription_status,
@@ -2302,7 +2319,7 @@ async function usageInvoiceAdjustmentJob(
 				AND binding.provider = 'stripe' AND binding.channel = 'web' AND binding.status = 'published'
 			JOIN store_products store
 				ON store.project_id = binding.project_id AND store.id = binding.store_product_id
-			WHERE adjustment.id = ${adjustmentId}::bigint AND adjustment.status = 'processing'
+			WHERE upper(store.currency)=upper(adjustment.currency) AND adjustment.id = ${adjustmentId}::bigint AND adjustment.status = 'processing'
 			LIMIT 1
 		`,
 	);
@@ -2325,6 +2342,7 @@ async function usageInvoiceAdjustmentJob(
 		providerAccountId: row.provider_account_id,
 		billingAccountId: row.billing_account_id,
 		externalCustomerId: row.external_customer_id,
+		...(row.priced_lines ? { pricedLines: row.priced_lines } : {}),
 		...(row.invoice_terms ? { invoiceTerms: row.invoice_terms } : {}),
 		...(row.segment ? { threshold: true } : {}),
 		externalSubscriptionId: row.external_subscription_id,

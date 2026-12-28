@@ -48,6 +48,9 @@ export function operationFingerprint(
 			featureKey: "featureKey" in input ? input.featureKey.trim() : null,
 			quantity: "quantity" in input ? positiveDecimal(input.quantity, "quantity") : null,
 			entityId: "entityId" in input ? input.entityId?.trim() || null : null,
+			...("dimensions" in input && input.dimensions && Object.keys(input.dimensions).length
+				? { dimensions: input.dimensions }
+				: {}),
 			filters: "filters" in input ? (input.filters ?? {}) : {},
 			occurredAt: "occurredAt" in input ? (input.occurredAt?.toISOString() ?? null) : null,
 			metadata: "metadata" in input ? (input.metadata ?? {}) : {},

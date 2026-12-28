@@ -140,7 +140,7 @@ export class PaddleCommercial {
 		const intent = normalize(raw);
 		const target =
 			intent.kind === "checkout_plan"
-				? await this.repository.getPaddlePlan(billingAccountId, intent.planKey)
+				? await this.repository.getPaddlePlan(billingAccountId, intent.planKey, intent.currency)
 				: await this.repository.getPaddleProduct(intent.productKey);
 		if (
 			intent.kind === "checkout_plan" &&
@@ -150,6 +150,7 @@ export class PaddleCommercial {
 		)
 			unsupported();
 		if (intent.kind === "checkout_plan") intent.quantities = {};
+		if (intent.currency && target.binding.currency !== intent.currency) unsupported();
 		const hasActiveBasePlan = await this.repository.hasActiveBasePlan(billingAccountId);
 		if (hasActiveBasePlan && !executing)
 			throw new BillingError("A base plan is already active", "BASE_PLAN_ALREADY_ACTIVE", 409);
@@ -248,8 +249,19 @@ function normalize(raw: CommercialActionIntent): Checkout {
 		unsupported();
 	const email = normalizePaddleEmail(raw.email);
 	return raw.kind === "checkout_plan"
-		? { kind: raw.kind, planKey: raw.planKey.trim(), quantities: { ...raw.quantities }, email }
-		: { kind: raw.kind, productKey: raw.productKey.trim(), email };
+		? {
+				...(raw.currency ? { currency: raw.currency.toUpperCase() } : {}),
+				kind: raw.kind,
+				planKey: raw.planKey.trim(),
+				quantities: { ...raw.quantities },
+				email,
+			}
+		: {
+				...(raw.currency ? { currency: raw.currency.toUpperCase() } : {}),
+				kind: raw.kind,
+				productKey: raw.productKey.trim(),
+				email,
+			};
 }
 /** Paddle has no embedded checkout, so every stored checkout keeps its URL. */
 function paddleAnswer(

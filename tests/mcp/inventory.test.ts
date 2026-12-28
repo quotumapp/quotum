@@ -17,6 +17,8 @@ const toolCalls: Readonly<Record<string, Record<string, unknown>>> = {
 	get_api_operation: { operationId: "postV1BillingAccountsByBillingAccountIdUsageCheck" },
 	get_available_actions: { billingAccountId: "account-1" },
 	get_balance: { billingAccountId: "account-1", featureKey: "tokens" },
+	get_pricing: {},
+	simulate_pricing: { featureKey: "tokens", quantity: "1" },
 	get_catalog: {},
 	get_controls: { billingAccountId: "account-1" },
 	get_invoice: { billingAccountId: "account-1", invoiceId: "2f6a1c52-6b52-4f0e-8d5a-0c1c9a7d1e11" },
@@ -65,6 +67,7 @@ describe("MCP tool inventory", () => {
 		const sent = connection.calls.map((call) => [call.method, new URL(call.url).pathname] as const);
 		expect(sent.filter(([method]) => method !== "GET")).toEqual([
 			["POST", "/v1/billing-accounts/account-1/usage/check"],
+			["POST", "/v1/pricing/simulate"],
 		]);
 		for (const call of connection.calls) {
 			expect(call.headers.has("x-billing-operator-key")).toBe(false);

@@ -6,6 +6,13 @@ import {
 	stableJson,
 	unitsToDecimal,
 } from "../../billing/decimal";
+import { monetaryDelta, type RatedEntry } from "../../billing/dimensional-overage";
+import {
+	type Dimensions,
+	type RatingPolicy,
+	type RatingTrace,
+	selectRating,
+} from "../../billing/dimensions";
 import { BillingError, InvalidRequestError, NotFoundBillingError } from "../../billing/errors";
 import type {
 	AllocationDeduction,
@@ -62,10 +69,12 @@ import {
 	readPendingAllowances,
 	type WindowAllocation,
 } from "./plan-grant-windows";
+import { appendPriceEntry, readPriceEntries } from "./price-entries";
 import { executeOne, executeRows, jsonb, readAccountingClock } from "./query";
 import type { QueryExecutor } from "./types";
 import {
 	lockUsageInvoicePeriod,
+	readPriceTiers,
 	recordUsageInvoicePeriodAdjustment,
 } from "./usage-invoice-periods";
 
@@ -86,12 +95,15 @@ export interface RateDecision {
 	revision: number | null;
 	revisionId: string | null;
 	entryId: string | null;
-	pricingModel: "flat" | "graduated";
+	pricingModel: "flat" | "graduated" | "volume";
+	ratingPolicy?: RatingPolicy | null;
+	pricing?: RatingTrace;
 	ratePerUnit: string;
 	tiers: RateCardTier[];
 }
 
 export interface MeterLimitDecision {
+	pricing?: RatingTrace;
 	feature: FeatureRow;
 	subscriptionId: string | null;
 	planItemId: string | null;
@@ -122,7 +134,19 @@ export interface MixedScopeSource {
 	subscriptionId: string | null;
 }
 
+type SpendBalance = MeteringBalance & { entries?: RatedEntry[] };
+export function rateMeterLimit(limit: MeterLimitDecision, dimensions?: Dimensions) {
+	const price = limit.overagePrice;
+	limit.pricing = selectRating(
+		price?.policy,
+		dimensions,
+		String(price?.unitAmountMinor ?? 0),
+		price?.revision ?? null,
+	);
+}
 interface MeteredOveragePrice {
+	policy?: RatingPolicy | null;
+	revision?: number;
 	priceComponentId: string;
 	pricingModel: "flat" | "graduated" | "volume";
 	billingUnits: string;
@@ -193,7 +217,9 @@ export interface ReservationRow {
 	rate_card_revision_id: string | number | bigint | null;
 	revision: number | null;
 	rate_card_path: RateCardPath;
-	pricing_model: "flat" | "graduated";
+	rating_trace?: RatingTrace | null;
+	pricing_model: "flat" | "graduated" | "volume";
+	rating_policy?: RatingPolicy | null;
 	rate_per_unit: unknown;
 	requested_quantity: unknown;
 	held_quantity: unknown;
@@ -295,7 +321,12 @@ export async function meterLimitDecision(
 		const bounds = meterLimitBounds(anchor, await readAccountingClock(executor));
 		const overagePrice =
 			anchor.overage_policy === "allowed"
-				? await resolveMeteredOveragePrice(executor, projectId, String(anchor.plan_item_id))
+				? await resolveMeteredOveragePrice(
+						executor,
+						projectId,
+						String(anchor.plan_item_id),
+						anchor.subscription_id,
+					)
 				: null;
 		const mixed = mixedScopeSources(candidates, anchor);
 		return {
@@ -391,19 +422,22 @@ async function resolveMeteredOveragePrice(
 	executor: QueryExecutor,
 	projectId: string,
 	planItemId: string,
+	subscriptionId: string | null,
 ): Promise<MeteredOveragePrice> {
 	const row = await executeOne<{
 		id: string | number | bigint;
 		pricing_model: "flat" | "graduated" | "volume";
+		rating_policy: RatingPolicy | null;
+		revision: number;
 		billing_units: unknown;
 		unit_amount_minor: string | number | bigint;
 		currency: string;
 	}>(
 		executor,
 		drizzleSql`
-			SELECT id, pricing_model, billing_units::text AS billing_units,
-				unit_amount_minor, currency
-			FROM price_components
+			SELECT id, pricing_model, rating_policy, (SELECT cr.revision FROM catalog_revisions cr JOIN plan_versions pv ON pv.project_id=cr.project_id AND pv.catalog_revision_id=cr.id WHERE pv.project_id=price_components.project_id AND pv.id=price_components.plan_version_id) revision, billing_units::text AS billing_units,
+				coalesce((book->>'unitAmountMinor')::bigint,unit_amount_minor) unit_amount_minor,coalesce(book->>'currency',currency) currency
+ FROM price_components LEFT JOIN LATERAL jsonb_array_elements(price_book) book ON book->>'currency'=(SELECT upper(sp.currency) FROM subscriptions s JOIN store_products sp ON sp.project_id=s.project_id AND s.store_product_id=sp.id WHERE s.project_id=${projectId} AND s.id=${subscriptionId})
 			WHERE project_id = ${projectId}
 				AND plan_item_id = ${planItemId}::bigint
 				AND component_kind = 'metered_overage'
@@ -421,6 +455,8 @@ async function resolveMeteredOveragePrice(
 	const priceComponentId = String(row.id);
 	return {
 		priceComponentId,
+		policy: row.rating_policy,
+		revision: row.revision,
 		pricingModel: row.pricing_model,
 		billingUnits: databaseDecimal(row.billing_units, "overage billing units", 9),
 		unitAmountMinor: BigInt(row.unit_amount_minor),
@@ -428,44 +464,33 @@ async function resolveMeteredOveragePrice(
 		tiers:
 			row.pricing_model === "flat"
 				? []
-				: await readMeteredPriceTiers(executor, projectId, priceComponentId),
+				: await readPriceTiers(executor, projectId, priceComponentId, row.currency),
 	};
-}
-
-async function readMeteredPriceTiers(
-	executor: QueryExecutor,
-	projectId: string,
-	priceComponentId: string,
-): Promise<MeteredOveragePrice["tiers"]> {
-	const rows = await executeRows<{
-		up_to_quantity: unknown;
-		unit_amount_minor: string | number | bigint;
-		flat_amount_minor: string | number | bigint;
-	}>(
-		executor,
-		drizzleSql`
-			SELECT up_to_quantity::text AS up_to_quantity, unit_amount_minor, flat_amount_minor
-			FROM price_tiers
-			WHERE project_id = ${projectId} AND price_component_id = ${priceComponentId}::bigint
-			ORDER BY ordinal
-		`,
-	);
-	return rows.map((tier) => ({
-		upToQuantity: tier.up_to_quantity === null ? null : String(tier.up_to_quantity),
-		unitAmountMinor: BigInt(tier.unit_amount_minor),
-		flatAmountMinor: BigInt(tier.flat_amount_minor),
-	}));
 }
 
 export function meterLimitSpendDelta(
 	meterLimit: MeterLimitDecision,
-	balance: MeteringBalance,
+	balance: SpendBalance,
 	quantity: string,
 ): { spendMinorDelta: string; currency: string | null } {
 	if (meterLimit.overagePrice === null) {
 		return { spendMinorDelta: "0", currency: null };
 	}
 	const scale = meterLimit.feature.credit_scale;
+	if (meterLimit.pricing && balance.entries) {
+		const spendMinorDelta = String(
+			monetaryDelta(
+				meterLimit.overagePrice,
+				meterLimit.limit,
+				balance.entries,
+				meterLimit.pricing,
+				quantity,
+			),
+		);
+		const currency = meterLimit.overagePrice.currency;
+		Object.assign(meterLimit.pricing, { currency, amountMinor: spendMinorDelta });
+		return { currency, spendMinorDelta };
+	}
 	// Only committed usage earns a volume discount. Monetary holds are separate budget quotes.
 	const currentUnits = decimalToUnits(balance.consumed, scale);
 	const nextUnits = currentUnits + decimalToUnits(quantity, scale);
@@ -484,11 +509,18 @@ export function meterLimitSpendDelta(
  */
 export function meterLimitReservationSpend(
 	meterLimit: MeterLimitDecision,
-	balance: MeteringBalance,
+	balance: SpendBalance,
 	quantity: string,
 ): { spendMinorDelta: string; currency: string | null } {
 	const price = meterLimit.overagePrice;
 	const scale = meterLimit.feature.credit_scale;
+	if (price && meterLimit.pricing && balance.entries)
+		return {
+			currency: price.currency,
+			spendMinorDelta: String(
+				monetaryDelta(price, meterLimit.limit, balance.entries, meterLimit.pricing, quantity, true),
+			),
+		};
 	if (price?.pricingModel !== "volume") {
 		// Monotone prices can quote the next hold after the quantities already reserved.
 		return meterLimitSpendDelta(
@@ -580,7 +612,7 @@ export async function checkMeterLimit(
 		requestedQuantity: quantity,
 		walletQuantity: quantity,
 		balance,
-		rateCard: rateReceipt(directRate(meterLimit.feature)),
+		rateCard: rateReceipt({ ...directRate(meterLimit.feature), pricing: meterLimit.pricing }),
 		eligiblePurchaseActions: allowed ? [] : await purchaseActions(executor, projectId),
 		control: null,
 	};
@@ -686,7 +718,7 @@ export async function applyMeterLimitConsumption(
 		decimalToUnits(locked.usage, scale) + decimalToUnits(input.quantity, scale),
 		scale,
 	);
-	const rate = directRate(input.meterLimit.feature);
+	const rate = { ...directRate(input.meterLimit.feature), pricing: input.meterLimit.pricing };
 	const event = await insertUsageEvent(executor, {
 		projectId: input.projectId,
 		customerId: input.customerId,
@@ -706,6 +738,14 @@ export async function applyMeterLimitConsumption(
 			usageWindowEndAt: toIso(window.window_end_at),
 		},
 	});
+	await appendPriceEntry(
+		executor,
+		input.projectId,
+		String(window.id),
+		event.id,
+		input.quantity,
+		rate.pricing,
+	);
 	await recordLateUsageAdjustment(executor, {
 		projectId: input.projectId,
 		window,
@@ -774,7 +814,7 @@ export async function reserveMeterLimit(
 				filter_key,
 				meter_feature_id,
 				wallet_feature_id,
-				rate_card_path,
+				rate_card_path,rating_trace,
 				requested_quantity,
 				held_quantity,
 				effective_at,
@@ -790,7 +830,7 @@ export async function reserveMeterLimit(
 				${input.filterKey},
 				${featureId(input.meterLimit.feature)},
 				${featureId(input.meterLimit.feature)},
-				'direct',
+				'direct',${input.meterLimit.pricing ? jsonb(input.meterLimit.pricing) : null},
 				${input.quantity}::numeric,
 				${input.quantity}::numeric,
 				now(),
@@ -893,7 +933,7 @@ async function checkMeterLimitFromBalance(
 		requestedQuantity: quantity,
 		walletQuantity: quantity,
 		balance,
-		rateCard: rateReceipt(directRate(meterLimit.feature)),
+		rateCard: rateReceipt({ ...directRate(meterLimit.feature), pricing: meterLimit.pricing }),
 		eligiblePurchaseActions: allowed ? [] : await purchaseActions(executor, projectId),
 		control: null,
 	};
@@ -923,7 +963,7 @@ export async function readMeterLimitSpendBalance(
 	customerId: string,
 	meterLimit: MeterLimitDecision,
 	excludeReservationId: string | null = null,
-): Promise<MeteringBalance> {
+): Promise<SpendBalance> {
 	if (meterLimit.overagePrice === null) return meterLimitBalance(meterLimit, "0");
 	if (meterLimit.subscriptionId === null || meterLimit.planItemId === null) {
 		throw new Error("Meter-limit spend balance requires a subscription and plan item");
@@ -947,7 +987,17 @@ export async function readMeterLimitSpendBalance(
 			AND w.window_end_at = ${meterLimit.windowEndAt.toISOString()}::timestamptz
 	`,
 	);
-	return meterLimitBalance(meterLimit, row?.usage ?? "0", row?.held ?? "0");
+	const balance = meterLimitBalance(meterLimit, row?.usage ?? "0", row?.held ?? "0");
+	if (!meterLimit.overagePrice.policy) return balance;
+	const entries = await readPriceEntries(
+		executor,
+		projectId,
+		meterLimit.subscriptionId,
+		meterLimit.planItemId,
+		meterLimit.windowStartAt,
+		meterLimit.windowEndAt,
+	);
+	return { ...balance, entries };
 }
 
 /** Also protects windows that do not exist yet when another filter/entity starts consuming. */
@@ -1107,7 +1157,8 @@ interface RateCardRow {
 	entry_id: string | number | bigint;
 	revision_id: string | number | bigint;
 	revision: number;
-	pricing_model: "flat" | "graduated";
+	pricing_model: "flat" | "graduated" | "volume";
+	rating_policy?: RatingPolicy | null;
 	rate_per_unit: unknown;
 	wallet_id: string | number | bigint;
 	wallet_key: string;
@@ -1136,7 +1187,7 @@ export function queryPinnedRateCard(
 				rce.id AS entry_id,
 				cr.id AS revision_id,
 				cr.revision,
-				rce.pricing_model,
+				rce.pricing_model,rce.rating_policy,
 				rce.rate_per_unit,
 				wallet.id AS wallet_id,
 				wallet.key AS wallet_key,
@@ -1179,7 +1230,7 @@ export function queryAdditiveRateCard(
 				rce.id AS entry_id,
 				cr.id AS revision_id,
 				cr.revision,
-				rce.pricing_model,
+				rce.pricing_model,rce.rating_policy,
 				rce.rate_per_unit,
 				wallet.id AS wallet_id,
 				wallet.key AS wallet_key,
@@ -1353,7 +1404,8 @@ async function rateDecisionFromRow(
 		entry_id: string | number | bigint;
 		revision_id: string | number | bigint;
 		revision: number;
-		pricing_model: "flat" | "graduated";
+		pricing_model: "flat" | "graduated" | "volume";
+		rating_policy?: RatingPolicy | null;
 		rate_per_unit: unknown;
 		wallet_id: string | number | bigint;
 		wallet_key: string;
@@ -1378,12 +1430,11 @@ async function rateDecisionFromRow(
 		revision: row.revision,
 		revisionId: String(row.revision_id),
 		entryId,
+		ratingPolicy: row.rating_policy,
 		pricingModel: row.pricing_model,
 		ratePerUnit: databaseDecimal(row.rate_per_unit, "rate per unit", 18),
 		tiers:
-			row.pricing_model === "graduated"
-				? await readRateCardTiers(executor, projectId, entryId)
-				: [],
+			row.pricing_model !== "flat" ? await readRateCardTiers(executor, projectId, entryId) : [],
 	};
 }
 
@@ -1411,8 +1462,11 @@ export async function calculateWalletQuantity(
 	_executor: QueryExecutor,
 	rate: RateDecision,
 	quantity: string,
+	hold = false,
 ): Promise<string> {
 	return calculateRateCardQuantity({
+		rating: rate.path === "direct" ? undefined : rate.pricing,
+		hold,
 		quantity,
 		pricingModel: rate.pricingModel,
 		ratePerUnit: rate.ratePerUnit,
@@ -2031,6 +2085,7 @@ function rateReceipt(rate: RateDecision): RateCardReceipt {
 		revision: rate.revision,
 		revisionId: rate.revisionId,
 		entryId: rate.entryId,
+		...(rate.pricing ? { pricing: rate.pricing } : {}),
 		meterFeatureKey: rate.meter.key,
 		walletFeatureKey: rate.wallet.key,
 		pricingModel: rate.pricingModel,
@@ -2178,6 +2233,7 @@ export async function insertUsageEvent(
 						quantity: input.quantity,
 						pricingModel: input.rate.pricingModel,
 						ratePerUnit: input.rate.ratePerUnit,
+						...(input.rate.pricing ? { pricing: input.rate.pricing } : {}),
 						tiers: input.rate.tiers,
 						walletQuantity: input.walletQuantity,
 						walletScale: input.rate.wallet.credit_scale,
@@ -2347,10 +2403,11 @@ export async function rateFromReservation(
 		revisionId:
 			reservation.rate_card_revision_id === null ? null : String(reservation.rate_card_revision_id),
 		entryId,
+		pricing: reservation.rating_trace ?? undefined,
 		pricingModel: reservation.pricing_model,
 		ratePerUnit: databaseDecimal(reservation.rate_per_unit, "reservation rate", 18),
 		tiers:
-			entryId !== null && reservation.pricing_model === "graduated"
+			entryId !== null && reservation.pricing_model !== "flat"
 				? await readRateCardTiers(executor, reservation.project_id, entryId)
 				: [],
 	};
@@ -2706,6 +2763,7 @@ export async function confirmMeterLimitReservation(
 					},
 					reservation.id,
 				);
+	meterLimit.pricing = reservation.rating_trace ?? undefined;
 	const spend = meterLimitSpendDelta(meterLimit, spendBalance, quantity);
 	const controls = await confirmControlHolds(executor, {
 		projectId: reservation.project_id,
@@ -2746,7 +2804,7 @@ export async function confirmMeterLimitReservation(
 			RETURNING id
 		`,
 	);
-	const rate = directRate(feature);
+	const rate = { ...directRate(feature), pricing: reservation.rating_trace ?? undefined };
 	const event = await insertUsageEvent(executor, {
 		projectId: reservation.project_id,
 		customerId: reservation.customer_id,
@@ -2774,6 +2832,14 @@ export async function confirmMeterLimitReservation(
 		usageEventRecordedAt: event.recorded_at,
 		entries: controls.entries,
 	});
+	await appendPriceEntry(
+		executor,
+		reservation.project_id,
+		String(window.id),
+		event.id,
+		quantity,
+		rate.pricing,
+	);
 	await recordLateUsageAdjustment(executor, {
 		projectId: reservation.project_id,
 		window,

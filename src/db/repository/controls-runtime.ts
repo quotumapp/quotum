@@ -7,6 +7,7 @@ import {
 	signedDecimalToUnits,
 	unitsToDecimal,
 } from "../../billing/decimal";
+import { BillingError } from "../../billing/errors";
 import type { BillingProvider } from "../../billing/types";
 import { type ProviderCapabilityLookup, providersImplementing } from "../../providers/capabilities";
 import {
@@ -29,6 +30,7 @@ import {
 import { recordAutoTopupOutcome, recordUsageAlertTriggered } from "./domain-event-facts";
 import { executeOne, executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
+import { pricingEnabled } from "./web-currency";
 
 export interface ControlDenial {
 	kind: "spend_limit" | "usage_limit";
@@ -108,6 +110,15 @@ async function evaluateControls(
 			now,
 		}),
 	]);
+	if (
+		input.currency &&
+		effectiveControls.some((c) => c.controlKind === "spend_limit") &&
+		!effectiveControls.some(
+			(c) => c.controlKind === "spend_limit" && c.currency === input.currency?.toUpperCase(),
+		) &&
+		(await pricingEnabled(executor, input.projectId))
+	)
+		throw new BillingError("No matching spend cap", "CURRENCY_CAP_MISSING", 409);
 	const controls = effectiveControls
 		.filter(
 			(control) =>
@@ -1088,7 +1099,7 @@ export function queryAutoTopupPolicies(
 		JOIN provider_topup_bindings binding ON binding.project_id = policy.project_id
 			AND binding.topup_option_id = policy.topup_option_id AND binding.provider = policy.provider
 			AND binding.status = 'published'
-		JOIN store_products store ON store.project_id = binding.project_id AND store.id = binding.store_product_id
+		JOIN store_products store ON store.project_id = binding.project_id AND store.id = binding.store_product_id AND (policy.selected_currency IS NULL OR policy.selected_currency=upper(store.currency))
 		WHERE policy.project_id = ${input.projectId} AND policy.customer_id = ${input.customerId}
 			AND policy.feature_id = ${input.featureId}::bigint AND policy.active = true
 			AND (policy.entity_id IS NULL OR policy.entity_id = ${input.entityId}::bigint)

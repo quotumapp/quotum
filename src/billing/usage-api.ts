@@ -1,5 +1,6 @@
 import type { ProjectInstanceContext } from "../projects/context";
 import { positiveDecimal } from "./decimal";
+import type { Dimensions, RatingTrace } from "./dimensions";
 import { InvalidRequestError, NotConfiguredError, PersistenceConflictError } from "./errors";
 import type { MeteringBalance, MeteringDecision } from "./metering";
 import type { UsageOperationLookupResult } from "./usage-operations";
@@ -39,6 +40,7 @@ export interface UsageScope {
 }
 
 export interface UsageCheckInput extends UsageScope {
+	dimensions?: Dimensions;
 	featureId: string;
 	value?: string;
 	occurredAt?: Date;
@@ -50,6 +52,7 @@ export interface UsageConsumeInput extends UsageCheckInput {
 }
 
 export interface UsageReserveInput extends UsageScope {
+	dimensions?: Dimensions;
 	featureId: string;
 	value: string;
 	operationId: string;
@@ -102,6 +105,7 @@ export interface UsageReleaseResult {
 }
 
 export interface UsageReservation {
+	pricing?: RatingTrace;
 	reservationId: string;
 	billingAccountId: string;
 	featureId: string;
@@ -153,6 +157,7 @@ export type UsageVerdict =
 	  };
 
 export interface UsageMeteredContext {
+	pricing?: RatingTrace;
 	featureId: string;
 	entityId: string | null;
 	usage: UsageQuantity;
@@ -242,6 +247,7 @@ export function usageContext(
 	return {
 		featureId: input.featureId,
 		entityId: input.entityId ?? null,
+		...(decision.rateCard.pricing ? { pricing: decision.rateCard.pricing } : {}),
 		usage: { featureId: input.featureId, unit, value: decision.requestedQuantity },
 		rated: { featureId: balance.featureKey, unit: balance.unit, value: decision.walletQuantity },
 		balance: publicUsageBalance(balance),

@@ -95,9 +95,20 @@ export function merchantBillingRoute(
 		return { path, readOnly: true, capability: "billing.read", action: null, sensitive: false };
 	if (method === "POST" && /^admin\/billing-accounts\/[^/]+\/usage\/check$/.test(suffix))
 		return { path, readOnly: true, capability: "billing.read", action: null, sensitive: false };
-	if (method === "POST" && suffix === "admin/catalog/preview")
+	if (
+		(method === "GET" && suffix === "pricing") ||
+		(method === "POST" && suffix === "pricing/simulate")
+	)
+		return { path, readOnly: true, capability: "billing.read", action: null, sensitive: false };
+	if (
+		method === "POST" &&
+		(suffix === "admin/catalog/preview" || suffix === "admin/catalog/pricing/preview")
+	)
 		return { path, readOnly: false, capability: "catalog.author", action: null, sensitive: false };
-	if (method === "POST" && suffix === "admin/catalog/publish")
+	if (
+		method === "POST" &&
+		(suffix === "admin/catalog/publish" || suffix === "admin/catalog/pricing/execute")
+	)
 		return {
 			path,
 			readOnly: false,

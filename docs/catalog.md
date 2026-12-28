@@ -2,6 +2,9 @@
 
 - Document kind: Current behavior
 
+See [dimensional pricing and price books](pricing.md) for conditional rates, alternate currency
+amounts, verified provider bindings and reviewed activation.
+
 Operators submit one complete intent to `POST /v1/admin/catalog/preview` and then
 `POST /v1/admin/catalog/publish` with the preview token and expected revision; both require project
 and operator authentication plus `X-Billing-Actor`. Provider bindings adopt pre-provisioned store

@@ -25,6 +25,7 @@ import {
 	revokePromotionRedemptionBodySchema,
 } from "../app/promotion-routes";
 import { endTrialBodySchema, startTrialBodySchema } from "../app/trial-routes";
+import { currencyReview } from "../billing/currency";
 import { contact, entityEdit, profileEdit } from "../billing/customer-management";
 import type { BillingChangeDescriptor } from "../platform/application/billing-changes";
 import type { MerchantBillingOperation } from "../platform/application/billing-port";
@@ -68,6 +69,12 @@ const operation = (
 	...options,
 });
 export const billingChangeActions: readonly Action[] = [
+	operation("pricing.execute", none, currencyReview, "pricing.inspect", {
+		preview: "pricing.preview",
+		capability: "catalog.publish.sandbox",
+		stepUpAction: "catalog.publish",
+		alwaysSensitive: true,
+	}),
 	operation("catalog.publish", none, previewSchema, "catalog", {
 		preview: "catalog.preview",
 		capability: "catalog.publish.sandbox",

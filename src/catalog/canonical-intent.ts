@@ -223,6 +223,7 @@ export function toWorkingShape(authored: AuthoredCatalogIntent): CatalogIntent {
 	const topups = authored.topups.map(
 		(topup): CatalogTopupIntent => ({
 			key: topup.key,
+			...(topup.priceBook ? { priceBook: topup.priceBook } : {}),
 			featureKey: topup.featureKey,
 			quantity: topup.quantity,
 			...workingExpiry(topup.expiry),
@@ -307,6 +308,7 @@ export function canonicalFromWorking(working: CatalogIntent): CanonicalCatalog {
 	const topups = working.topups.map(
 		(topup): CanonicalTopup => ({
 			key: topup.key,
+			...(topup.priceBook ? { priceBook: topup.priceBook } : {}),
 			featureKey: topup.featureKey,
 			quantity: topup.quantity,
 			expiry: canonicalExpiry(topup),

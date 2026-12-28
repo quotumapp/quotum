@@ -48,6 +48,20 @@ export const getV1CatalogResponse200Schema = z.object({
 						featureUnit: z.union([z.null(), z.string()]),
 						includedQuantity: z.union([z.null(), z.string()]),
 						currency: z.string(),
+						priceBook: z
+							.array(
+								z.object({
+									currency: z.string(),
+									unitAmountMinor: z.number(),
+									tiers: z.array(
+										z.object({
+											unitAmountMinor: z.number(),
+											flatAmountMinor: z.number().optional(),
+										}),
+									),
+								}),
+							)
+							.optional(),
 						unitAmountMinor: z.number(),
 						pricingModel: z.enum(["flat", "graduated", "volume"]),
 						tiers: z.array(

@@ -234,6 +234,7 @@ export interface StripeBillingAccountSummary {
 }
 
 export interface PrepareStripeCheckoutRequestInput {
+	currency?: string | null;
 	billingAccountId: string;
 	storeProductId: string | null;
 	planVersionId?: string | null;

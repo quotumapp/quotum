@@ -23,6 +23,10 @@ const quantity = "quantities and keys only; holds no direct identifier";
 
 export const customerErasureDispositions = {
 	customers: { kind: "rewrite" },
+	pricing_reviews: {
+		kind: "retain",
+		reason: "Currency decision and operator audit, without customer contact details",
+	},
 	customer_changes: { kind: "delete" },
 	customer_erasures: { kind: "retain", reason: "the receipt of the erasure itself" },
 	provider_customers: { kind: "delete" },
@@ -65,6 +69,7 @@ export const customerErasureDispositions = {
 	credit_grants: { kind: "retain", reason: ledger },
 	credit_reversals: { kind: "retain", reason: ledger },
 	usage_windows: { kind: "retain", reason: quantity },
+
 	usage_event_rollups: { kind: "retain", reason: quantity },
 	reservations: { kind: "retain", reason: quantity },
 	usage_invoice_periods: { kind: "retain", reason: ledger },

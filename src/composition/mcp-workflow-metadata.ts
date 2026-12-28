@@ -82,6 +82,17 @@ function metadata(input: {
 }
 
 const billingActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>> = {
+	"pricing.execute": metadata({
+		title: "Activate price books or resolve a currency",
+		summary:
+			"Enable web currency selection or choose a compatible historical payment currency for a mixed account.",
+		parameters: [],
+		impact: "Changes which web prices may be used for new purchases. Requires browser approval.",
+		readiness: [
+			"Inspect payment history and pending obligations. Omit both fields for project activation, or supply billingAccountId and currency for a conflict.",
+		],
+		recovery: ["Re-read pricing and prepare a fresh proposal when history or the catalog changes."],
+	}),
 	"catalog.publish": metadata({
 		title: "Publish catalog revision",
 		summary:

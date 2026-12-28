@@ -1,5 +1,7 @@
 import { sql as drizzleSql } from "drizzle-orm";
+import { unavailable } from "../../billing/currency";
 import { NotFoundBillingError, PersistenceConflictError } from "../../billing/errors";
+import type { PriceBook } from "../../billing/price-books";
 import type { PurchaseStatus, SubscriptionStatus } from "../../billing/types";
 import type { ProjectInstanceContext } from "../../projects/context";
 import type { StripeCatalog } from "../../providers/stripe/types";
@@ -78,6 +80,7 @@ import type {
 	StripeWebStoreProductRow,
 } from "./types";
 import { requireNonBlank, requireStripeCustomerId, stripNulls } from "./validation";
+import { pricingEnabled, selectWebCurrency } from "./web-currency";
 import { readWorkerClock } from "./worker-clock";
 
 export class StripeBillingRepository extends RepositoryModule {
@@ -87,7 +90,9 @@ export class StripeBillingRepository extends RepositoryModule {
 
 	async listStripeCatalog(project: ProjectInstanceContext): Promise<StripeCatalog> {
 		const projectId = project.projectInstanceId;
+		const enabled = await pricingEnabled(this.database, projectId);
 		const rows = await executeRows<{
+			price_book: PriceBook | null;
 			price_component_id: string | number | bigint;
 			plan_key: string;
 			plan_name: string;
@@ -124,7 +129,7 @@ export class StripeBillingRepository extends RepositoryModule {
 					version.upgrade_proration_behavior, version.downgrade_proration_behavior,
 					price.key AS price_key, price.component_kind, feature.key AS feature_key,
 					feature.unit AS feature_unit, item.quantity AS included_quantity,
-					price.currency, price.unit_amount_minor, price.billing_units,
+					price.price_book,price.currency, price.unit_amount_minor, price.billing_units,
 					price.billing_interval, price.billing_interval_count, price.minimum_quantity,
 					price.maximum_quantity, price.tax_behavior, price.pricing_model
 				FROM plans plan
@@ -135,7 +140,7 @@ export class StripeBillingRepository extends RepositoryModule {
 				JOIN provider_price_bindings binding
 					ON binding.project_id = price.project_id AND binding.price_component_id = price.id
 					AND binding.provider = 'stripe' AND binding.channel = 'web'
-					AND binding.status = 'published'
+					AND binding.status = 'published' AND binding.book_currency=''
 				LEFT JOIN plan_items item
 					ON item.project_id = price.project_id AND item.id = price.plan_item_id
 				LEFT JOIN features feature
@@ -199,6 +204,17 @@ export class StripeBillingRepository extends RepositoryModule {
 				plans.set(row.plan_key, plan);
 			}
 			plan.components.push({
+				...(enabled && row.price_book
+					? {
+							priceBook: row.price_book
+								.filter((e) => e.providerBindings.some((b) => b.provider === "stripe"))
+								.map((e) => ({
+									currency: e.currency,
+									unitAmountMinor: e.unitAmountMinor,
+									tiers: e.tiers ?? [],
+								})),
+						}
+					: {}),
 				key: row.price_key,
 				kind: row.component_kind,
 				featureKey: row.feature_key,
@@ -389,6 +405,14 @@ export class StripeBillingRepository extends RepositoryModule {
 			const projectId = project.projectInstanceId;
 			const customer = await ensureCustomer(tx, projectId, input.billingAccountId, null);
 			const planVersionId = input.planVersionId ?? null;
+			const selected = await selectWebCurrency(
+				tx,
+				projectId,
+				input.billingAccountId,
+				input.currency ?? undefined,
+				true,
+			);
+			if (selected && !input.currency) unavailable();
 			const target = await executeOne<{ valid: boolean }>(
 				tx,
 				input.storeProductId !== null
@@ -422,7 +446,7 @@ export class StripeBillingRepository extends RepositoryModule {
 			await executeRows(
 				tx,
 				drizzleSql`
-					INSERT INTO checkout_requests (
+					INSERT INTO checkout_requests (selected_currency,
 						project_id,
 						customer_id,
 						store_product_id,
@@ -435,7 +459,7 @@ export class StripeBillingRepository extends RepositoryModule {
 						status
 					)
 					VALUES (
-						${projectId},
+						${input.currency?.toUpperCase() ?? null},${projectId},
 						${customer.id},
 						${input.storeProductId},
 						${planVersionId}::bigint,
@@ -446,7 +470,7 @@ export class StripeBillingRepository extends RepositoryModule {
 						${input.requestHash},
 						'creating'
 					)
-					ON CONFLICT (project_id, customer_id, idempotency_key) DO NOTHING
+					ON CONFLICT (project_id, customer_id, idempotency_key) DO UPDATE SET currency_released_at=null,selected_currency=EXCLUDED.selected_currency WHERE checkout_requests.status='creating' AND checkout_requests.request_hash=EXCLUDED.request_hash AND checkout_requests.currency_released_at IS NOT NULL
 				`,
 			);
 			const row = await checkoutRequestState(tx, {
@@ -522,9 +546,25 @@ export class StripeBillingRepository extends RepositoryModule {
 	async getStripeWebStoreProductByKey(
 		project: ProjectInstanceContext,
 		productKey: string,
+		account?: string,
+		currency?: string,
 	): Promise<StripeWebStoreProductRow> {
 		requireNonBlank(productKey, "p_product_key");
 		const projectId = project.projectInstanceId;
+		const selected = account
+			? await selectWebCurrency(this.database, projectId, account, currency)
+			: undefined;
+		if (selected) {
+			const variant = await executeOne<{ key: string }>(
+				this.database,
+				drizzleSql`
+ SELECT target.key FROM provider_topup_bindings b JOIN provider_topup_bindings other ON other.project_id=b.project_id AND other.topup_option_id=b.topup_option_id AND other.provider=b.provider AND other.status='published'
+ JOIN store_products s ON s.project_id=b.project_id AND b.store_product_id=s.id JOIN products source ON source.project_id=s.project_id AND source.id=s.product_id
+ JOIN store_products alt ON alt.project_id=other.project_id AND alt.id=other.store_product_id JOIN products target ON target.project_id=alt.project_id AND target.id=alt.product_id
+ WHERE b.project_id=${projectId} AND b.provider='stripe' AND b.status='published' AND source.key=${productKey} AND upper(alt.currency)=${selected} AND alt.active AND target.active LIMIT 1`,
+			);
+			productKey = variant?.key ?? productKey;
+		}
 		const row = await executeOne(
 			this.database,
 			drizzleSql`
@@ -541,10 +581,10 @@ export class StripeBillingRepository extends RepositoryModule {
 				'currency', sp.currency,
 				'priceAmount', sp.price_amount
 			) AS value,
-			p.type AS product_type,
-			sp.price_amount,
-			sp.currency
-			FROM store_products sp
+			p.type AS product_type,sp.price_amount,sp.currency,
+ EXISTS(SELECT 1 FROM provider_price_bindings b WHERE b.project_id=sp.project_id AND b.store_product_id=sp.id AND b.book_currency<>''
+ UNION ALL SELECT 1 FROM provider_topup_bindings b JOIN topup_options t ON t.project_id=b.project_id AND t.id=b.topup_option_id CROSS JOIN LATERAL jsonb_array_elements(t.price_book) book WHERE b.project_id=sp.project_id AND b.store_product_id=sp.id AND book->>'currency'=upper(sp.currency)) alternate
+ FROM store_products sp
 			JOIN products p ON p.id = sp.product_id AND p.project_id = sp.project_id
 			WHERE sp.project_id = ${projectId}
 				AND p.key = ${productKey}
@@ -569,6 +609,9 @@ export class StripeBillingRepository extends RepositoryModule {
 			throw productNotPurchasableViaStripe(productKey);
 		}
 		const product = parseStripeWebStoreProductRow((row as { value: unknown }).value);
+		if (selected && product.currency?.toUpperCase() !== selected) unavailable();
+		if (row.alternate && !selected && !(await pricingEnabled(this.database, projectId)))
+			unavailable();
 		// A consumable that carries no credits is a gift, which is sold only while its gift is.
 		if (product.productType === "consumable" && product.creditAmount === 0) {
 			const sale = await readGiftSale(this.database, projectId, product.storeProductId);
@@ -581,11 +624,14 @@ export class StripeBillingRepository extends RepositoryModule {
 		project: ProjectInstanceContext,
 		planKey: string,
 		billingAccountId: string,
+		currency?: string,
 	): Promise<StripeRecurringCheckoutPlan> {
 		requireNonBlank(planKey, "p_plan_key");
 		requireNonBlank(billingAccountId, "p_billing_account_id");
 		const projectId = project.projectInstanceId;
+		const selected = await selectWebCurrency(this.database, projectId, billingAccountId, currency);
 		const plan = await executeOne<{
+			expected: number;
 			plan_version_id: string | number | bigint;
 			plan_key: string;
 			name: string;
@@ -598,8 +644,8 @@ export class StripeBillingRepository extends RepositoryModule {
 			this.database,
 			drizzleSql`
 				SELECT
-					pv.id AS plan_version_id,
-					p.key AS plan_key,
+					(SELECT count(*)::integer FROM price_components price WHERE price.project_id=p.project_id AND price.plan_version_id=pv.id) expected,pv.id AS plan_version_id,
+p.key AS plan_key,
 					p.name,
 					pv.plan_kind,
 					pv.trial_days,
@@ -667,8 +713,8 @@ export class StripeBillingRepository extends RepositoryModule {
 					COALESCE(pi.quantity, 1) AS default_quantity,
 					pc.minimum_quantity,
 					pc.maximum_quantity,
-					pc.unit_amount_minor,
-					pc.currency,
+					coalesce((book->>'unitAmountMinor')::bigint,pc.unit_amount_minor) unit_amount_minor,
+ coalesce(nullif(ppb.book_currency,''),pc.currency) currency,
 					pc.billing_interval,
 					pc.billing_interval_count,
 					pc.pricing_model
@@ -678,7 +724,8 @@ export class StripeBillingRepository extends RepositoryModule {
 					AND ppb.price_component_id = pc.id
 					AND ppb.provider = 'stripe'
 					AND ppb.channel = 'web'
-					AND ppb.status = 'published'
+					AND ppb.status = 'published' AND coalesce(nullif(ppb.book_currency,''),pc.currency)=coalesce(${selected ?? null}::text,pc.currency)
+ LEFT JOIN LATERAL jsonb_array_elements(pc.price_book) book ON book->>'currency'=ppb.book_currency
 				JOIN store_products sp
 					ON sp.project_id = ppb.project_id AND sp.id = ppb.store_product_id
 				LEFT JOIN plan_items pi
@@ -686,12 +733,17 @@ export class StripeBillingRepository extends RepositoryModule {
 				LEFT JOIN features f
 					ON f.project_id = pi.project_id AND f.id = pi.feature_id
 				WHERE pc.project_id = ${projectId}
-					AND pc.plan_version_id = ${String(plan.plan_version_id)}::bigint
+					AND pc.plan_version_id = ${String(plan.plan_version_id)}::bigint AND (pc.price_book IS NULL OR (sp.active AND sp.external_price_id IS NOT NULL AND upper(sp.currency)=coalesce(nullif(ppb.book_currency,''),pc.currency) AND (pc.pricing_model<>'flat' OR sp.price_amount=coalesce((book->>'unitAmountMinor')::bigint,pc.unit_amount_minor))))
 				ORDER BY
 					CASE pc.component_kind WHEN 'base' THEN 0 WHEN 'licensed' THEN 1 ELSE 2 END,
 					pc.id
 			`,
 		);
+		if (
+			(selected && rows.length !== plan.expected) ||
+			rows.some((row) => row.currency !== rows[0]?.currency)
+		)
+			unavailable();
 		if (!rows.some((row) => row.component_kind !== "metered_overage")) {
 			throw planNotPurchasableViaStripe(planKey);
 		}
@@ -1085,6 +1137,11 @@ export class StripeBillingRepository extends RepositoryModule {
 				amountPaidMinor: input.amountPaidCents ?? null,
 				currency: input.currency ?? null,
 			});
+			if (input.checkoutSessionId)
+				await executeRows(
+					tx,
+					drizzleSql`UPDATE checkout_requests SET currency_released_at=now() WHERE project_id=${projectId} AND customer_id=${resolved.id} AND external_session_id=${input.checkoutSessionId}`,
+				);
 			if (input.promotion !== undefined && input.promotion !== null) {
 				await recordCheckoutPromotionInTx(tx, projectId, {
 					customerId: resolved.id,

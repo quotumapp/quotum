@@ -300,6 +300,30 @@ export const customerChanges = pgTable(
 		index("idx_customer_changes").on(t.projectId, t.customerId, t.id),
 	],
 );
+export const pricingReviews = pgTable(
+	"pricing_reviews",
+	{
+		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		projectId: uuid("project_id")
+			.notNull()
+			.references(() => projects.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").references(() => customers.id, { onDelete: "restrict" }),
+		actor: text("actor").notNull(),
+		requestHash: text("request_hash").notNull(),
+		idempotencyHash: text("idempotency_hash").notNull(),
+		currency: text("currency"),
+		receipt: jsonb("receipt").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		unique("pricing_reviews_request").on(t.projectId, t.idempotencyHash),
+		foreignKey({
+			name: "pricing_reviews_project_customer_fk",
+			columns: [t.projectId, t.customerId],
+			foreignColumns: [customers.projectId, customers.id],
+		}).onDelete("restrict"),
+	],
+);
 export const products = pgTable(
 	"products",
 	{
@@ -773,6 +797,9 @@ export const subscriptions = pgTable(
 export const checkoutRequests = pgTable(
 	"checkout_requests",
 	{
+		paidCurrency: text("paid_currency"),
+		selectedCurrency: text("selected_currency"),
+		currencyReleasedAt: timestamp("currency_released_at", { withTimezone: true }),
 		id: uuid("id").primaryKey().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
@@ -2487,6 +2514,8 @@ export const planItems = pgTable(
 export const priceComponents = pgTable(
 	"price_components",
 	{
+		ratingPolicy: jsonb("rating_policy"),
+		priceBook: jsonb("price_book"),
 		thresholdAmountMinor: bigint("threshold_amount_minor", { mode: "number" }),
 		id: meteringId(),
 		projectId: uuid("project_id")
@@ -2629,6 +2658,7 @@ export const priceTiers = pgTable(
 export const providerPriceBindings = pgTable(
 	"provider_price_bindings",
 	{
+		bookCurrency: text("book_currency").notNull().default(""),
 		id: meteringId(),
 		projectId: uuid("project_id")
 			.notNull()
@@ -2676,6 +2706,7 @@ export const providerPriceBindings = pgTable(
 			table.priceComponentId,
 			table.provider,
 			table.channel,
+			table.bookCurrency,
 		),
 		index("idx_billing_provider_price_bindings_store").on(table.storeProductId),
 	],
@@ -2882,7 +2913,11 @@ export const rateCardEntries = pgTable(
 			.notNull()
 			.references(() => features.id, { onDelete: "restrict" }),
 		ratePerUnit: numeric("rate_per_unit", { precision: 38, scale: 18 }).notNull(),
-		pricingModel: text("pricing_model").$type<"flat" | "graduated">().notNull().default("flat"),
+		ratingPolicy: jsonb("rating_policy"),
+		pricingModel: text("pricing_model")
+			.$type<"flat" | "graduated" | "volume">()
+			.notNull()
+			.default("flat"),
 		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 	},
 	(table): PgTableExtraConfigValue[] => [
@@ -2893,7 +2928,7 @@ export const rateCardEntries = pgTable(
 		),
 		check(
 			"rate_card_entries_pricing_model_check",
-			sql`((pricing_model = ANY (ARRAY['flat'::text, 'graduated'::text])))`,
+			sql`((pricing_model = ANY (ARRAY['flat'::text, 'graduated'::text,'volume'::text])))`,
 		),
 		foreignKey({
 			name: "rate_card_entries_project_revision_fk",
@@ -3018,6 +3053,7 @@ export const providerPlanBindings = pgTable(
 export const topupOptions = pgTable(
 	"topup_options",
 	{
+		priceBook: jsonb("price_book"),
 		id: meteringId(),
 		projectId: uuid("project_id")
 			.notNull()
@@ -3562,6 +3598,7 @@ export const reservations = pgTable(
 			() => catalogRevisions.id,
 			{ onDelete: "restrict" },
 		),
+		ratingTrace: jsonb("rating_trace"),
 		rateCardPath: text("rate_card_path").$type<"direct" | "pinned" | "additive">().notNull(),
 		requestedQuantity: quantityColumn("requested_quantity").notNull(),
 		heldQuantity: quantityColumn("held_quantity").notNull(),
@@ -3890,10 +3927,34 @@ export const usageEventRollups = pgTable(
 	],
 );
 
+export const usagePriceEntries = pgTable(
+	"usage_price_entries",
+	{
+		id: bigint("id", { mode: "number" }).generatedAlwaysAsIdentity().primaryKey(),
+		projectId: uuid("project_id")
+			.notNull()
+			.references(() => projects.id, { onDelete: "restrict" }),
+		windowId: bigint("window_id", { mode: "number" }).notNull(),
+		eventId: uuid("event_id").notNull(),
+		remaining: numeric("remaining", { precision: 28, scale: 9 }).notNull(),
+		pricing: jsonb("pricing").notNull(),
+	},
+	(table) => [
+		check("usage_price_entries_remaining_check", sql`remaining>=0`),
+		unique("usage_price_entries_event_unique").on(table.projectId, table.eventId),
+		foreignKey({
+			name: "usage_price_entries_window_fk",
+			columns: [table.projectId, table.windowId],
+			foreignColumns: [usageWindows.projectId, usageWindows.id],
+		}).onDelete("cascade"),
+		index("idx_usage_price_entries_window").on(table.projectId, table.windowId, table.id),
+	],
+);
 export const usageInvoicePeriods = pgTable(
 	"usage_invoice_periods",
 	{
 		segment: integer("segment").notNull().default(0),
+		pricedLines: jsonb("priced_lines"),
 		invoiceTerms: jsonb("invoice_terms"),
 		id: uuid("id").primaryKey().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
@@ -4007,6 +4068,7 @@ export const usageInvoicePeriods = pgTable(
 export const usageInvoiceAdjustments = pgTable(
 	"usage_invoice_adjustments",
 	{
+		pricedLines: jsonb("priced_lines"),
 		id: meteringId(),
 		projectId: uuid("project_id")
 			.notNull()
@@ -4576,6 +4638,7 @@ export const usageAlertEvents = pgTable(
 export const autoTopupPolicies = pgTable(
 	"auto_topup_policies",
 	{
+		selectedCurrency: text("selected_currency"),
 		id: meteringId(),
 		projectId: uuid("project_id")
 			.notNull()

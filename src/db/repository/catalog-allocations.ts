@@ -815,7 +815,7 @@ export async function syncSubscriptionPriceItems(
 		}>(
 			executor,
 			drizzleSql`
-				SELECT pc.id, pc.unit_amount_minor, pc.currency
+				SELECT pc.id,coalesce((book->>'unitAmountMinor')::bigint,pc.unit_amount_minor) unit_amount_minor,coalesce(nullif(ppb.book_currency,''),pc.currency) currency
 				FROM subscriptions s
 				JOIN price_components pc
 					ON pc.project_id = s.project_id AND pc.plan_version_id = s.plan_version_id
@@ -827,9 +827,10 @@ export async function syncSubscriptionPriceItems(
 					AND ppb.status = 'published'
 				JOIN store_products sp
 					ON sp.project_id = ppb.project_id AND sp.id = ppb.store_product_id
-				WHERE s.project_id = ${input.projectId}
-					AND s.id = ${input.subscriptionId}
-					AND sp.external_product_id = ${item.externalProductId}
+				LEFT JOIN LATERAL jsonb_array_elements(pc.price_book) book ON book->>'currency'=ppb.book_currency
+ WHERE s.project_id = ${input.projectId}
+ AND s.id = ${input.subscriptionId}
+ AND sp.external_product_id = ${item.externalProductId}
 					AND sp.external_price_id = ${item.externalPriceId}
 			`,
 		);

@@ -6,6 +6,8 @@ import {
 	signedDecimalToUnits,
 	unitsToDecimal,
 } from "../../billing/decimal";
+import { priceEntries, reduceEntry } from "../../billing/dimensional-overage";
+import { type Dimensions, selectRating } from "../../billing/dimensions";
 import {
 	BillingError,
 	InvalidRequestError,
@@ -115,6 +117,7 @@ import {
 	queryPurchasedRevision,
 	rateDecision,
 	rateFromReservation,
+	rateMeterLimit,
 	readBalance,
 	readMeterLimitBalance,
 	readMeterLimitSpendBalance,
@@ -136,6 +139,7 @@ import { deleteExpiredRawUsageSql } from "./raw-usage-retention";
 import { materializeDueSubscriptionAllocations } from "./subscription-allocation-periods";
 import type { QueryExecutor } from "./types";
 import {
+	lockUsageInvoicePeriod,
 	materializeUsageInvoicePeriod,
 	recordUsageInvoicePeriodAdjustment,
 } from "./usage-invoice-periods";
@@ -201,6 +205,7 @@ export class MeteringBillingRepository extends RepositoryModule {
 		const mutation: MeteringMutationInput = {
 			billingAccountId: input.billingAccountId,
 			featureKey: input.featureId,
+			dimensions: input.dimensions,
 			quantity: publicUsageValue(input.value),
 			entityId: input.entityId,
 			occurredAt: input.occurredAt,
@@ -330,6 +335,7 @@ export class MeteringBillingRepository extends RepositoryModule {
 		const requestedQuantity = positiveDecimal(input.quantity, "quantity", feature.credit_scale);
 		const meterLimit = await resolveMeterLimit(this.database, projectId, customer.id, feature);
 		if (meterLimit !== null) {
+			rateMeterLimit(meterLimit, input.dimensions);
 			// Filters never create capacity under a declared scope; they matter only on usage events.
 			const decision = await checkMeterLimit(
 				this.database,
@@ -358,6 +364,12 @@ export class MeteringBillingRepository extends RepositoryModule {
 		}
 		const rate = await resolveRateDecision(this.database, projectId, customer.id, input.featureKey);
 		validateFilters(rate.meter, input.filters);
+		rate.pricing = selectRating(
+			rate.ratingPolicy,
+			input.dimensions,
+			rate.ratePerUnit,
+			rate.revision,
+		);
 		const walletQuantity = await calculateWalletQuantity(this.database, rate, requestedQuantity);
 		const balance = await readBalance(this.database, projectId, customer.id, rate.wallet, entityId);
 		const decision = await buildDecision(
@@ -396,6 +408,7 @@ export class MeteringBillingRepository extends RepositoryModule {
 					quantity: input.quantity,
 					entityId: input.entityId,
 					filters: input.filters,
+					dimensions: input.dimensions,
 					occurredAt: input.occurredAt ?? null,
 					metadata: input.metadata ?? {},
 					projectionKey: `usage:consume:${customer.id}:${input.idempotencyKey}`,
@@ -428,6 +441,7 @@ export class MeteringBillingRepository extends RepositoryModule {
 					quantity: input.quantity,
 					entityId: input.entityId,
 					filters: input.filters,
+					dimensions: input.dimensions,
 					occurredAt: input.occurredAt ?? null,
 					metadata: {
 						...(input.metadata ?? {}),
@@ -466,6 +480,7 @@ export class MeteringBillingRepository extends RepositoryModule {
 					quantity: input.quantity,
 					entityId: input.entityId,
 					filters: input.filters,
+					dimensions: input.dimensions,
 					occurredAt: input.occurredAt ?? null,
 					expiresInSeconds: input.expiresInSeconds,
 					projectionKey: `usage:reserve:${customer.id}:${input.idempotencyKey}`,
@@ -1544,8 +1559,19 @@ async function reverseMeterLimitUsageIfEligible(
 			decimalToUnits(walletQuantity, feature.credit_scale),
 		feature.credit_scale,
 	);
-	const before = calculateMeteredOverageCharge(meterLimit, spendBalance.consumed);
-	const after = calculateMeteredOverageCharge(meterLimit, correctedSpendUsage);
+	const entries = "entries" in spendBalance ? spendBalance.entries : undefined;
+	const before =
+		entries && meterLimit.overagePrice
+			? priceEntries(meterLimit.overagePrice, meterLimit.limit, entries)
+			: calculateMeteredOverageCharge(meterLimit, spendBalance.consumed);
+	const after =
+		entries && meterLimit.overagePrice
+			? priceEntries(
+					meterLimit.overagePrice,
+					meterLimit.limit,
+					reduceEntry(entries, original.id, walletQuantity),
+				)
+			: calculateMeteredOverageCharge(meterLimit, correctedSpendUsage);
 	await executeOne(
 		executor,
 		drizzleSql`
@@ -1680,14 +1706,28 @@ async function recordClosedUsageInvoiceAdjustment(
 				AND item.overage_policy = 'allowed'
 		`,
 	);
-	if (window === null) return null;
-	const materialized = await materializeUsageInvoicePeriod(executor, {
+	const reduce = async () => {
+		if (input.original.rate_inputs.pricing)
+			await executeRows(
+				executor,
+				drizzleSql`UPDATE usage_price_entries SET remaining=remaining-${input.quantity}::numeric WHERE project_id=${input.projectId} AND event_id=${input.original.id}`,
+			);
+	};
+	if (window === null) {
+		await reduce();
+		return null;
+	}
+	const key = {
 		projectId: input.projectId,
 		subscriptionId: window.subscription_id,
 		planItemId: String(window.plan_item_id),
 		periodStartAt: expectedStart,
 		periodEndAt: expectedEnd,
-	});
+	};
+	const materialized =
+		(await lockUsageInvoicePeriod(executor, key)) ??
+		(await materializeUsageInvoicePeriod(executor, key));
+	await reduce();
 	if (materialized === null) return null;
 	const adjustment = await recordUsageInvoicePeriodAdjustment(executor, {
 		projectId: input.projectId,
@@ -1795,6 +1835,7 @@ async function consumeWithinTransaction(
 	}
 	const rate = await subject.rate();
 	validateFilters(rate.meter, input.filters);
+	rate.pricing = selectRating(rate.ratingPolicy, input.dimensions, rate.ratePerUnit, rate.revision);
 	const [walletQuantity] = await Promise.all([
 		calculateWalletQuantity(tx, rate, requestedQuantity),
 		openPlanGrantWindows(tx, projectId, customer.id, featureId(rate.wallet)),
@@ -1914,6 +1955,7 @@ interface MeteringSubjectInputFields {
 	featureKey: string;
 	quantity: string;
 	entityId?: string | null;
+	dimensions?: Dimensions;
 	filters?: Record<string, string | number | boolean>;
 	occurredAt: Date | null;
 	/** Feature already read, with `occurredAt` already validated, by the operation prefetch. */
@@ -2006,6 +2048,7 @@ async function resolveMeteringSubject(
 		meterLimitRows,
 		meterLimitConfigured,
 	);
+	if (meterLimit) rateMeterLimit(meterLimit, input.dimensions);
 	return {
 		feature,
 		entityId,
@@ -2051,8 +2094,9 @@ export async function reserveWithinTransaction(
 	}
 	const rate = await subject.rate();
 	validateFilters(rate.meter, input.filters);
+	rate.pricing = selectRating(rate.ratingPolicy, input.dimensions, rate.ratePerUnit, rate.revision);
 	const [walletQuantity] = await Promise.all([
-		calculateWalletQuantity(tx, rate, requestedQuantity),
+		calculateWalletQuantity(tx, rate, requestedQuantity, true),
 		openPlanGrantWindows(tx, projectId, customer.id, featureId(rate.wallet)),
 	]);
 	const rows = await lockAllocations(tx, projectId, customer.id, rate.wallet, entityId);
@@ -2080,7 +2124,7 @@ export async function reserveWithinTransaction(
 				wallet_feature_id,
 				rate_card_entry_id,
 				rate_card_revision_id,
-				rate_card_path,
+				rate_card_path,rating_trace,
 				requested_quantity,
 				held_quantity,
 				effective_at,
@@ -2094,7 +2138,7 @@ export async function reserveWithinTransaction(
 				${featureId(rate.wallet)},
 				${rate.entryId},
 				${rate.revisionId},
-				${rate.path},
+				${rate.path},${rate.pricing ? jsonb(rate.pricing) : null},
 				${requestedQuantity}::numeric,
 				${walletQuantity}::numeric,
 				now(),
