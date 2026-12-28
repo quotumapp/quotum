@@ -706,7 +706,12 @@ function normalizeCatalog(
 				price:
 					item.price === undefined || item.price === null
 						? null
-						: normalizePrice(item.price, `price for ${item.featureKey}`, capabilities),
+						: normalizePrice(
+								item.price,
+								`price for ${item.featureKey}`,
+								capabilities,
+								item.overagePolicy === "allowed",
+							),
 				allocationScope: item.allocationScope ?? "account",
 				rollover:
 					item.rollover === undefined || item.rollover === null
@@ -1104,7 +1109,13 @@ function normalizePrice(
 	price: CatalogPriceIntent,
 	label: string,
 	capabilities: ProviderCapabilityLookup,
+	overage = false,
 ): CatalogPriceIntent {
+	if (
+		price.thresholdBilling &&
+		(!overage || price.providerBindings.some((b) => b.provider !== "stripe"))
+	)
+		throw new InvalidRequestError("Threshold billing requires a Stripe postpaid overage price");
 	if (!Number.isSafeInteger(price.unitAmountMinor) || price.unitAmountMinor < 0) {
 		throw new InvalidRequestError(`${label} unitAmountMinor must be a nonnegative safe integer`);
 	}
@@ -1850,7 +1861,7 @@ async function publishPlans(
 						project_id, plan_version_id, plan_item_id, key, component_kind,
 						charge_timing, currency, unit_amount_minor, billing_units,
 						billing_interval, billing_interval_count, minimum_quantity, maximum_quantity,
-						tax_behavior, pricing_model
+						tax_behavior, pricing_model,threshold_amount_minor
 					)
 					VALUES (
 						${projectId}, ${versionId}::bigint, ${component.planItemId}::bigint,
@@ -1860,7 +1871,7 @@ async function publishPlans(
 						${component.price.billingUnits}::numeric, ${component.price.billingInterval},
 						${component.price.billingIntervalCount ?? 1},
 						${component.price.minimumQuantity}, ${component.price.maximumQuantity},
-						${component.price.taxBehavior}, ${component.price.pricingModel ?? "flat"}
+						${component.price.taxBehavior}, ${component.price.pricingModel ?? "flat"},${component.price.thresholdBilling?.amountMinor ?? null}
 					)
 					RETURNING id
 				`,

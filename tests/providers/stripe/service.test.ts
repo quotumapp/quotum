@@ -97,6 +97,7 @@ function serviceFixture(
 		recurringPlan?: StripeRecurringCheckoutPlan;
 		defaultPaymentMethod?: string | null;
 		finalizedInvoice?: Record<string, unknown>;
+		activationInvoice?: Record<string, unknown>;
 		paidInvoice?: Record<string, unknown>;
 		payInvoiceError?: unknown;
 		/** Database clock pinned for live reconciliation read ordering. */
@@ -164,6 +165,7 @@ function serviceFixture(
 		config: { ...config, ...overrides.config },
 		logger: overrides.logger,
 		client: {
+			retrieveInvoice: async () => overrides.activationInvoice,
 			createCustomer(input) {
 				calls.push({ method: "createCustomer", input });
 				return Promise.resolve({ id: customerId } as Stripe.Customer);
@@ -259,6 +261,10 @@ function serviceFixture(
 						payments: { data: [] },
 					},
 				);
+			},
+			sendInvoice(invoiceId, idempotencyKey) {
+				calls.push({ method: "sendInvoice", invoiceId, idempotencyKey });
+				return Promise.resolve({ id: invoiceId, status: "open" });
 			},
 			payInvoice(invoiceId, idempotencyKey) {
 				calls.push({ method: "payInvoice", invoiceId, idempotencyKey });
@@ -1016,6 +1022,36 @@ describe("StripeBillingService", () => {
 	});
 
 	// capability: settlement.collect_finalized_charge
+	it("sends a threshold invoice with terms and a rate without attempting a card charge", async () => {
+		const { calls, service } = serviceFixture();
+		const job = endedSubscriptionUsageJob({
+			subscriptionStatus: "active",
+			threshold: true,
+			invoiceTerms: {
+				collectionMethod: "send_invoice",
+				issueMethod: "send",
+				netTermsDays: 45,
+				tax: { mode: "rate", rateId: "txr_usage" },
+				invoiceTemplateId: "inr_demo",
+			},
+		});
+		expect(await service.createUsageInvoice(job)).toBe("in_usage");
+		expect(calls.at(-4)).toMatchObject({
+			params: {
+				collection_method: "send_invoice",
+				days_until_due: 45,
+				metadata: { quotum_threshold: "true" },
+				rendering: { template: "inr_demo" },
+				default_tax_rates: ["txr_usage"],
+			},
+		});
+		expect(calls.slice(-4).map((call) => (call as { method: string }).method)).toEqual([
+			"createInvoice",
+			"addInvoiceLines",
+			"finalizeInvoice",
+			"sendInvoice",
+		]);
+	});
 	it("keeps the subscription on a usage invoice while the subscription is still live", async () => {
 		const { calls, service } = serviceFixture();
 		expect(
@@ -1830,6 +1866,27 @@ describe("StripeBillingService", () => {
 		});
 	});
 
+	it("only gates invoice-intent updates on an unissued initial invoice", async () => {
+		for (const [status, billing_reason, expected] of [
+			["draft", "subscription_create", "ignored"],
+			["void", "subscription_create", "processed"],
+			["draft", "subscription_cycle", "processed"],
+		] as const) {
+			const sub = subscriptionObject();
+			const { service } = serviceFixture({
+				activationInvoice: { status, billing_reason },
+				webhookEvent: stripeEvent(
+					"customer.subscription.updated",
+					{ ...sub, metadata: { ...sub.metadata, quotum_invoice_intent: "operation" } },
+					"evt_invoice_update",
+				),
+			});
+			expect(
+				(await service.handleWebhook({ rawBody: "{}", signatureHeader: "stripe-signature" }))
+					.status,
+			).toBe(expected);
+		}
+	});
 	it("records subscription updated webhooks through subscription recording", async () => {
 		const { repositoryInputs, service } = serviceFixture({
 			webhookEvent: stripeEvent(

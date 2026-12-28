@@ -21,6 +21,11 @@ import {
 	usageSeriesQuerySchema,
 } from "../app/insights-routes";
 import {
+	executeBody as executeInvoice,
+	previewBody as previewInvoice,
+	receivablesQuery,
+} from "../app/invoice-routes";
+import {
 	balanceParamsSchema,
 	balanceQuerySchema,
 	correctionBodySchema,
@@ -101,6 +106,7 @@ function unavailableWebhookService(): WebhookEndpointServiceLike {
 
 export function createMerchantBillingPort(
 	input: {
+		invoicing?: import("../providers/stripe/invoicing").StripeInvoicing;
 		repository: BillingRepository;
 		autoSql?: SQL;
 		includeChanges?: boolean;
@@ -288,6 +294,38 @@ export function createMerchantBillingPort(
 				);
 			case "account.summary":
 				return ok(await repo.getCustomerBillingSummary(project, account()));
+			case "invoices.list":
+			case "invoices.templates":
+			case "invoices.preview":
+			case "invoices.execute": {
+				const ar = input.invoicing;
+				if (!ar) throw new BillingError("Invoicing unavailable", "INVOICING_DISABLED", 403);
+				if (command.operation === "invoices.list")
+					return ok({
+						invoicingEnabled: ar.enabled.includes(project.projectInstanceId),
+						...(await ar.repo.list(
+							project.projectInstanceId,
+							parse(receivablesQuery, command.query),
+						)),
+					});
+				if (command.operation === "invoices.templates") return ok(await ar.templates(project));
+				if (command.operation === "invoices.preview")
+					return ok(
+						(await ar.review(project, account(), parse(previewInvoice, command.body).action))
+							.preview,
+					);
+				const body = parse(executeInvoice, command.body);
+				return ok(
+					await ar.execute(
+						project,
+						account(),
+						body.action,
+						body.previewToken,
+						requireKey(command),
+						actor,
+					),
+				);
+			}
 			case "account.invoices": {
 				const body = parse(invoicesQuerySchema, command.query);
 				const page = await repo.listInvoices(project, {
@@ -450,6 +488,8 @@ export function createMerchantBillingPort(
 						: contractBody,
 					command.body,
 				);
+				if (body.terms?.collection && !input.invoicing?.enabled.includes(project.projectInstanceId))
+					throw new BillingError("Invoicing unavailable", "INVOICING_DISABLED", 403);
 				const contract = {
 					...body,
 					effectiveAt: new Date(body.effectiveAt),

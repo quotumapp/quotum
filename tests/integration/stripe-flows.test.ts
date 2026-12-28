@@ -4110,6 +4110,36 @@ localDescribe("Stripe route flows integration", () => {
 		expect(await stripeSubscriptionPeriodEnd(context.sql)).toEqual(new Date(end * 1000));
 	});
 
+	it("preserves a more recent partial payment when a failed invoice webhook arrives late", async () => {
+		const service = createVerifiedEventService();
+		const start = Math.floor(Date.now() / 1000) - 86400;
+		const end = start + 30 * 86400;
+		await service.handleVerifiedAppEvent(
+			verifiedStripeEvent(
+				"customer.subscription.updated",
+				stripeSubscriptionObject(stripeSubscriptionPeriod(start, end)),
+				start + 100,
+				"evt_initial_sub",
+			),
+		);
+		const invoice = stripeSubscriptionInvoiceObject(
+			{ start, end },
+			{ id: "in_partial", status: "open", amount_paid: 0 },
+		);
+		await service.handleVerifiedAppEvent(
+			verifiedStripeEvent("invoice.payment_failed", invoice, start + 101, "evt_partial_1"),
+		);
+		await context.sql`UPDATE billing_invoices SET amount_paid=300, ar=jsonb_build_object('observed',${(start + 130) * 1000}::bigint,'remaining',900) WHERE external_invoice_id='in_partial'`;
+		await service.handleVerifiedAppEvent(
+			verifiedStripeEvent("invoice.payment_failed", invoice, start + 120, "evt_partial_2"),
+		);
+		expect(
+			await context.sql<
+				{ paid: number; remaining: string }[]
+			>`SELECT amount_paid::int AS paid,ar->>'remaining' AS remaining FROM billing_invoices WHERE external_invoice_id='in_partial'`,
+		).toEqual([{ paid: 300, remaining: "900" }]);
+	});
+
 	// capability: subscription.sync
 	it("moves a live subscription between payment states on invoice outcomes only", async () => {
 		const service = createVerifiedEventService();

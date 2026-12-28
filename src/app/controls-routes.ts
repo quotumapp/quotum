@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { ControlsEnterpriseRepositoryLike } from "../billing/controls";
+import { BillingError } from "../billing/errors";
+import { collectionTerms } from "../billing/invoicing";
 import { billingProviders } from "../billing/types";
 import { cadenceUnits, maxCadenceCount } from "../shared/cadence";
 import { LENIENT_JSON_PARSE, operationDetail } from "../shared/http";
@@ -12,6 +14,7 @@ import { privateProject, rejectCallerProjectSelectorBody, requireActor } from ".
 import type { BillingElysia, PostAuthGuard } from "./types";
 
 export interface ControlsRoutesDependencies {
+	invoiceProjects?: readonly string[];
 	app: BillingElysia;
 	operatorApiKey: string | null;
 	service: ControlsEnterpriseRepositoryLike;
@@ -87,7 +90,7 @@ export const contractBody = z
 		effectiveAt: storableDateTimeSchema(),
 		expiresAt: storableDateTimeSchema().nullable().optional(),
 		replacesCommercialDefaults: z.boolean().optional(),
-		terms: z.record(z.string(), z.unknown()).optional(),
+		terms: z.object({ collection: collectionTerms.optional() }).catchall(z.unknown()).optional(),
 		controls: z.array(contractControl).max(50).optional(),
 	})
 	.strict();
@@ -129,6 +132,7 @@ const effectiveControlsQuerySchema = z
 	.strict();
 
 export function registerControlsRoutes({
+	invoiceProjects = [],
 	app,
 	operatorApiKey,
 	service,
@@ -423,6 +427,11 @@ export function registerControlsRoutes({
 	app.post(
 		"/v1/admin/contracts/preview",
 		async ({ body, request, project }) => {
+			if (
+				body.terms?.collection &&
+				!invoiceProjects.includes(privateProject(project).projectInstanceId)
+			)
+				throw new BillingError("Invoicing unavailable", "INVOICING_DISABLED", 403);
 			return {
 				success: true,
 				data: await service.previewEnterpriseContract(
@@ -447,6 +456,11 @@ export function registerControlsRoutes({
 	app.post(
 		"/v1/admin/contracts/publish",
 		async ({ body, request, project }) => {
+			if (
+				body.terms?.collection &&
+				!invoiceProjects.includes(privateProject(project).projectInstanceId)
+			)
+				throw new BillingError("Invoicing unavailable", "INVOICING_DISABLED", 403);
 			return {
 				success: true,
 				data: await service.publishEnterpriseContract(privateProject(project), {

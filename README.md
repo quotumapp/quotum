@@ -14,6 +14,8 @@ your own [merchant proxy](docs/deployment.md#merchant-proxy-service-principal). 
 
 ## Read first
 
+- [Stripe invoicing and receivables](docs/invoicing.md) covers rollout, previews, settlement and corrections.
+
 - [Quickstart](docs/quickstart.md): local Postgres, migrations, bootstrap, catalog, a synthetic
   purchase, and metered usage in five minutes.
 - [Real Stripe sandbox quickstart](docs/stripe-quickstart.md): restricted-key setup, a persisted

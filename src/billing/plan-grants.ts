@@ -30,6 +30,11 @@ export interface TrialRecord {
 }
 
 export interface TrialStartInput {
+	conversion?: {
+		planVersionId: string;
+		providerAccountId: string;
+		terms: import("./invoicing").InvoiceTerms;
+	};
 	billingAccountId: string;
 	planKey: string;
 	/** Absent means the plan version's own trial length. */
@@ -177,6 +182,7 @@ export function trialStartRequestHash(input: TrialStartInput): string {
 			planKey: input.planKey,
 			durationDays: input.durationDays,
 			metadata: input.metadata,
+			...(input.conversion ? { conversion: input.conversion } : {}),
 		}),
 	);
 }

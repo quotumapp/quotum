@@ -482,3 +482,25 @@ describe("merchant security boundaries", () => {
 		expect(maskEmail("merchant@example.com")).toBe("m***@example.com");
 	});
 });
+it("resolves invoice operations with production step-up only for execution", () => {
+	for (const environment of ["sandbox", "production"] as const) {
+		const base = "/api/billing/admin/billing-accounts/acct%201/invoice-actions";
+		for (const [method, path, operation] of [
+			["GET", "/api/billing/admin/invoices", "invoices.list"],
+			["GET", "/api/billing/admin/invoice-templates", "invoices.templates"],
+			["POST", `${base}/preview`, "invoices.preview"],
+			["POST", base, "invoices.execute"],
+		] as const) {
+			const route = merchantBillingRoute(method, path, environment);
+			expect(route?.capability).toBe(method === "GET" ? "billing.read" : "operations.write");
+			expect(route?.sensitive).toBe(
+				operation === "invoices.execute" && environment === "production",
+			);
+			expect(billingOperation(method, route?.path ?? "")).toEqual({
+				operation,
+				parameters: method === "POST" ? ["acct 1"] : [],
+			});
+		}
+		expect(merchantBillingRoute("GET", base, environment)).toBeNull();
+	}
+});

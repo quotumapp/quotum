@@ -93,6 +93,8 @@ export interface SubscriptionChangeOperation {
 }
 
 export interface UsageInvoiceJob {
+	invoiceTerms?: import("./invoicing").InvoiceTerms;
+	threshold?: boolean;
 	jobKind: "period" | "adjustment";
 	jobId: string;
 	periodId: string;

@@ -25,7 +25,8 @@ a list of types, or to every type when the list is empty, including types added 
 | `subscription.activated` | A subscription starts granting access: it is new, or comes back from `expired`, `refunded` or `revoked` | `subscription` and `previousAttributes` |
 | `subscription.updated` | A subscription that grants access changes its status, product, expiry, period end, `cancelAtPeriodEnd` or `autoRenew` | `subscription` and `previousAttributes`, the changed attributes with their values before |
 | `subscription.ended` | A subscription that granted access becomes `expired`, `refunded` or `revoked` | `subscription` and `previousAttributes` |
-| `invoice.paid`, `invoice.payment_failed` | Stripe reports a subscription invoice paid, or a payment for it failed | `invoice`: Quotum's invoice id, Stripe's id, status, amount paid in minor units, currency, subscription |
+| `invoice.created`, `invoice.finalized`, `invoice.voided`, `invoice.overdue`, `invoice.replaced`, `invoice.credit_note_issued` | The [Stripe invoice mirror](invoicing.md) observes the corresponding state or a linked correction | `invoice` identifies the document. Refresh its details for lines and credits |
+| `invoice.paid`, `invoice.payment_failed` | Stripe reports payment or a failed attempt | `invoice`: Quotum's invoice id, Stripe's id, status, amount paid in minor units, currency, subscription |
 | `refund.recorded`, `dispute.recorded` | A refund or a dispute of a payment is recorded; credits it funded are taken back | `reversal`, and `subscription` for a subscription payment, as the projection carries them |
 | `trial.ending`, `trial.ended` | A trial ends within three days, or a trial without a paid successor ended | `trial`, as the projection carries it |
 | `plan_grant.ending`, `plan_grant.ended` | The plan a redeemed promotion code gave ends within three days, or ended | `planGrant`, as the projection carries it |

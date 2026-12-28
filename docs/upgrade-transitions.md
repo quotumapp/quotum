@@ -14,6 +14,21 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Stripe invoicing and receivables
+
+Back up and restore populated deployments using the [baseline procedure](#stored-job-provider-identity).
+Recreate disposable databases. Baselines `002_billing_core.sql` and `003_metering_and_pricing.sql`
+add provider operation checkpoints, invoice receivable details, optional price thresholds,
+usage segments and invoice terms, and trial conversion state. Preserve the original usage
+period identifiers. Restored periods must be segment zero with no additional threshold claims.
+Previous trials have no conversion instruction. Historical closed invoices retain their prior
+snapshots. Open documents refresh through the recurring worker after opt-in.
+
+Before enabling [Stripe invoicing](invoicing.md), drain existing writers and compare customer,
+invoice, operation, grant, period and adjustment counts with the backup. Verify the updated
+Stripe webhook subscription in sandbox and confirm that existing receipt replays do not write
+to the provider. Keep the rollout list empty until these checks pass.
+
 ## Generated promotion codes
 
 `migrations/003_metering_and_pricing.sql` adds `promotion_code_batches` and a nullable

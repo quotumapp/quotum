@@ -224,6 +224,7 @@ export interface StripeBillingClientDependency
 		params: Stripe.InvoiceAddLinesParams,
 		idempotencyKey: string,
 	): Promise<unknown>;
+	sendInvoice?(invoiceId: string, idempotencyKey: string): Promise<unknown>;
 	finalizeInvoice?(invoiceId: string, idempotencyKey: string): Promise<unknown>;
 	payInvoice?(invoiceId: string, idempotencyKey: string): Promise<unknown>;
 	voidInvoice?(invoiceId: string, idempotencyKey: string): Promise<unknown>;
@@ -2067,6 +2068,7 @@ export class StripeBillingService
 		const metadata: Record<string, string> = {
 			billingAccountId: job.billingAccountId,
 			usageInvoicePeriodId: job.periodId,
+			...(job.threshold ? { quotum_threshold: "true" } : {}),
 			usageInvoiceJobKind: job.jobKind,
 			...(job.adjustmentId === null ? {} : { usageInvoiceAdjustmentId: job.adjustmentId }),
 			featureKey: job.featureKey,
@@ -2119,7 +2121,7 @@ export class StripeBillingService
 			const subscriptionEnded = !liveStripeSubscriptionStatuses.has(job.subscriptionStatus);
 			// Credits need no payment method. A positive late adjustment still requires one.
 			const endedPaymentMethod =
-				subscriptionEnded && job.amountMinor > 0
+				subscriptionEnded && job.amountMinor > 0 && !job.invoiceTerms
 					? await this.endedSubscriptionPaymentMethod(job)
 					: null;
 			const invoiceParams: Stripe.InvoiceCreateParams = {
@@ -2130,12 +2132,25 @@ export class StripeBillingService
 						: { default_payment_method: endedPaymentMethod }
 					: { subscription: job.externalSubscriptionId }),
 				currency: job.currency,
-				collection_method: "charge_automatically",
+				collection_method: job.invoiceTerms ? "send_invoice" : "charge_automatically",
+				...(job.invoiceTerms
+					? {
+							days_until_due: job.invoiceTerms.netTermsDays ?? 30,
+							...(job.invoiceTerms.invoiceTemplateId
+								? { rendering: { template: job.invoiceTerms.invoiceTemplateId } }
+								: {}),
+						}
+					: {}),
 				auto_advance: false,
 				pending_invoice_items_behavior: "exclude",
 				metadata,
 			};
-			if ((this.dependencies.config.taxMode ?? "disabled") !== "disabled") {
+			if (job.invoiceTerms?.tax?.mode === "rate")
+				invoiceParams.default_tax_rates = [job.invoiceTerms.tax.rateId];
+			else if (
+				job.invoiceTerms?.tax?.mode === "automatic" ||
+				(this.dependencies.config.taxMode ?? "disabled") !== "disabled"
+			) {
 				invoiceParams.automatic_tax = { enabled: true };
 			}
 			await beforeWrite?.();
@@ -2166,7 +2181,7 @@ export class StripeBillingService
 					},
 					metadata,
 				};
-				if (job.jobKind === "period") {
+				if (job.jobKind === "period" && job.amountMinor > 0) {
 					line.price_data = {
 						currency: job.currency,
 						product: job.externalProductId,
@@ -2178,6 +2193,7 @@ export class StripeBillingService
 				await beforeWrite?.();
 				await client.addInvoiceLines(confirmedInvoiceId, { lines: [line] }, `${scope}:line`);
 			}
+			if (job.invoiceTerms?.issueMethod === "draft") return confirmedInvoiceId;
 			await beforeWrite?.();
 			const finalized = requireRecord(
 				await client.finalizeInvoice(confirmedInvoiceId, `${scope}:finalize`),
@@ -2188,6 +2204,14 @@ export class StripeBillingService
 			if (finalized.status !== "open" || finalized.id !== confirmedInvoiceId) {
 				throw new Error("Stripe usage invoice finalization could not be confirmed");
 			}
+		}
+		if (job.invoiceTerms) {
+			if (job.invoiceTerms.issueMethod !== "finalize" && job.amountMinor > 0) {
+				if (!client.sendInvoice) throw new Error("Stripe invoice delivery unavailable");
+				await beforeWrite?.();
+				await client.sendInvoice(confirmedInvoiceId, `${scope}:send`);
+			}
+			return confirmedInvoiceId;
 		}
 		if (job.amountMinor > 0) {
 			if (status === "open" && (snapshot?.attempted !== false || snapshot.amount_paid !== 0)) {
@@ -2565,7 +2589,6 @@ export class StripeBillingService
 			);
 		}
 
-		await this.dependencies.onVerifiedWebhook?.(event);
 		return this.handleVerifiedAppEvent(event);
 	}
 	/** Only composition's signature-verified, account-mapped app event inbox may call this entrypoint. */
@@ -2585,6 +2608,7 @@ export class StripeBillingService
 				"STRIPE_ACCOUNT_MISMATCH",
 				400,
 			);
+		await this.dependencies.onVerifiedWebhook?.(event);
 		const { status, eventType, entitlements } = await this.processEvent(event);
 		return { status, eventType, entitlements };
 	}
@@ -2729,6 +2753,29 @@ export class StripeBillingService
 		replayStoreEventId?: string,
 	): Promise<StripeEventOutcome> {
 		const parsedEvent = parseStripeEvent(event);
+		if (
+			parsedEvent.type === "customer.subscription.created" ||
+			parsedEvent.type === "customer.subscription.updated"
+		) {
+			const data = isRecord(parsedEvent.object.metadata) ? parsedEvent.object.metadata : null;
+			if (data?.quotum_invoice_intent) {
+				const invoiceId = optionalId(parsedEvent.object.latest_invoice);
+				if (!invoiceId || !this.dependencies.client.retrieveInvoice)
+					throw new Error("Missing invoice activation evidence");
+				const invoice = requireRecord(
+					await this.dependencies.client.retrieveInvoice(invoiceId),
+					"Stripe subscription invoice",
+				);
+				// A void invoice was already finalized. A renewal draft must not suppress
+				// cancellation or plan updates on a subscription that is already active.
+				if (
+					invoice.status === "draft" &&
+					invoice.billing_reason !== "subscription_cycle" &&
+					invoice.billing_reason !== "subscription_update"
+				)
+					return { status: "ignored", eventType: parsedEvent.type, entitlements: null };
+			}
+		}
 		await this.syncRefundRequest(parsedEvent);
 		const paymentSetup = normalizePaymentSetupEvent(parsedEvent);
 		if (paymentSetup !== null) {
@@ -3049,7 +3096,7 @@ function toStripeCreditPurchaseRepositoryInput(
 	};
 }
 
-function toStripeSubscriptionRepositoryInput(
+export function toStripeSubscriptionRepositoryInput(
 	command: NormalizedStripeSubscriptionCommand,
 	options: {
 		externalEventId?: string | null;
@@ -3182,7 +3229,7 @@ export function paymentSetupSubscriptionParams(
 	return params;
 }
 
-function recurringCheckoutMetadata(
+export function recurringCheckoutMetadata(
 	billingAccountId: string,
 	plan: StripeRecurringCheckoutPlan,
 ): Record<string, string> {
@@ -3225,7 +3272,7 @@ function normalizedLicensedQuantities(value: Record<string, number>): Record<str
 	return normalized;
 }
 
-function recurringCheckoutLines(
+export function recurringCheckoutLines(
 	plan: StripeRecurringCheckoutPlan,
 	quantities: Record<string, number>,
 ): Array<{ price: string; quantity: number }> {

@@ -60,6 +60,7 @@ export const providerOperations = pgTable(
 		operation: text("operation").notNull(),
 		requestHash: text("request_hash").notNull(),
 		request: jsonb("request").$type<Record<string, unknown>>().notNull(),
+		checkpoint: jsonb("checkpoint").$type<Record<string, unknown>>().notNull().default({}),
 		reviewRequests: jsonb("review_requests")
 			.$type<Record<string, unknown>[]>()
 			.notNull()
@@ -952,6 +953,7 @@ export const creditReversals = pgTable(
 export const billingInvoices = pgTable(
 	"billing_invoices",
 	{
+		ar: jsonb("ar").$type<Record<string, unknown>>().notNull().default({}),
 		id: uuid("id").primaryKey().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
@@ -2454,6 +2456,7 @@ export const planItems = pgTable(
 export const priceComponents = pgTable(
 	"price_components",
 	{
+		thresholdAmountMinor: bigint("threshold_amount_minor", { mode: "number" }),
 		id: meteringId(),
 		projectId: uuid("project_id")
 			.notNull()
@@ -3857,6 +3860,8 @@ export const usageEventRollups = pgTable(
 export const usageInvoicePeriods = pgTable(
 	"usage_invoice_periods",
 	{
+		segment: integer("segment").notNull().default(0),
+		invoiceTerms: jsonb("invoice_terms"),
 		id: uuid("id").primaryKey().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
@@ -3909,7 +3914,7 @@ export const usageInvoicePeriods = pgTable(
 		),
 		check("usage_invoice_periods_billing_units_check", sql`((billing_units > (0)::numeric))`),
 		check("usage_invoice_periods_unit_amount_minor_check", sql`((unit_amount_minor >= 0))`),
-		check("usage_invoice_periods_amount_minor_check", sql`((amount_minor >= 0))`),
+
 		check("usage_invoice_periods_currency_check", sql`((char_length(currency) = 3))`),
 		check(
 			"usage_invoice_periods_status_check",
@@ -3952,6 +3957,7 @@ export const usageInvoicePeriods = pgTable(
 			table.planItemId,
 			table.periodStartAt,
 			table.periodEndAt,
+			table.segment,
 		),
 		uniqueIndex("idx_billing_usage_invoice_periods_external")
 			.on(table.projectId, table.externalInvoiceId)
@@ -5985,6 +5991,7 @@ export const promotionAuditEvents = pgTable(
 export const planGrants = pgTable(
 	"plan_grants",
 	{
+		invoiceConversion: jsonb("invoice_conversion"),
 		id: uuid("id").primaryKey().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()

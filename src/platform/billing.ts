@@ -22,6 +22,8 @@ const readPatterns = [
 	`admin/billing-accounts/${account}/balances/[^/]+`,
 	`admin/billing-accounts/${account}/usage/operations/[^/]+/[^/]+`,
 	`admin/billing-accounts/${account}/provider-operations/${id}`,
+	"admin/invoices",
+	"admin/invoice-templates",
 	"admin/stats/summary",
 	"admin/customers/search",
 	`admin/customers/by-billing-account/${account}`,
@@ -51,6 +53,19 @@ export function merchantBillingRoute(
 	)
 		return null;
 	const suffix = pathname.slice("/api/billing/".length);
+	if (
+		method === "POST" &&
+		/^admin\/billing-accounts\/[^/]+\/invoice-actions(?:\/preview)?$/.test(suffix)
+	) {
+		const preview = suffix.endsWith("/preview");
+		return {
+			path: `/v1/${suffix}`,
+			readOnly: false,
+			capability: "operations.write",
+			action: preview ? null : "operations.write",
+			sensitive: !preview && environment === "production",
+		};
+	}
 	const path = `/v1/${suffix.replace(/^admin\/billing-accounts\//, "billing-accounts/")}`;
 	// The setup session read hands back an actionable hosted link, so it is a write-level action.
 	if (

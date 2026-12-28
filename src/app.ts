@@ -10,6 +10,7 @@ import { createCredentialAccessGate } from "./app/credential-access";
 import { registerCustomerErasureRoutes } from "./app/customer-erasure-routes";
 import { registerCustomerRoutes } from "./app/customer-routes";
 import { registerInsightsRoutes } from "./app/insights-routes";
+import { registerInvoiceRoutes } from "./app/invoice-routes";
 import { registerMeteringRoutes } from "./app/metering-routes";
 import { registerPromotionRoutes } from "./app/promotion-routes";
 import { registerProviderCustomerUnlinkRoutes } from "./app/provider-customer-unlink-routes";
@@ -48,7 +49,7 @@ import { MeteringService } from "./billing/metering";
 import { PostgresProjectInstanceContextResolver } from "./composition/project-instance-persistence";
 import { lazyWebhookSecretSealer } from "./composition/webhook-secrets";
 import { AdminBillingRepository } from "./db/admin-repository";
-import { checkPostgresHealth } from "./db/client";
+import { checkPostgresHealth, db as invoiceDb } from "./db/client";
 import { BillingRepository } from "./db/repository";
 import { WebhookEndpointService } from "./events/service";
 import { registerOperationalRoutes } from "./http/operational-routes";
@@ -67,6 +68,7 @@ import {
 	safelyIncrementBillingMetric,
 } from "./observability/metrics";
 import { createPrometheusMetricsRenderer } from "./observability/prometheus-metrics";
+import { noRuntimeConnections as noInvoiceConnections } from "./projects/connections";
 import {
 	isTenantTrafficEligible,
 	type ProjectInstanceContext,
@@ -74,6 +76,7 @@ import {
 } from "./projects/context";
 import { createProviderCapabilityReads } from "./providers/capability-reads";
 import { createProviderRegistry } from "./providers/registry";
+import { StripeInvoicing } from "./providers/stripe/invoicing";
 import { DEFAULT_BODY_LIMIT_BYTES, isBodyTooLarge } from "./shared/body-limit";
 import type { CredentialAccess } from "./shared/credential-access";
 import {
@@ -115,6 +118,7 @@ function aggregateV1RateLimitGate(
 }
 
 export function createApp({
+	invoicing,
 	env,
 	connections,
 	entitlementService,
@@ -570,6 +574,18 @@ export function createApp({
 		billingLogger,
 		registerPostAuthGuard,
 	});
+	registerInvoiceRoutes({
+		app,
+		operatorApiKey: env.operatorApiKey,
+		service:
+			invoicing ??
+			new StripeInvoicing(
+				invoiceDb as unknown as import("./db/repository/types").TransactionalQueryExecutor,
+				connections ?? noInvoiceConnections,
+				env.invoiceProjects ?? [],
+			),
+		registerPostAuthGuard,
+	});
 	registerInsightsRoutes({
 		app,
 		service: billingInsightsService ?? {
@@ -635,6 +651,7 @@ export function createApp({
 		registerRequestObserver,
 	});
 	registerControlsRoutes({
+		invoiceProjects: env.invoiceProjects,
 		app,
 		operatorApiKey: env.operatorApiKey,
 		service: controlsService,

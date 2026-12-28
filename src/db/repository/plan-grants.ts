@@ -143,6 +143,8 @@ export class PlanGrantRepository extends RepositoryModule implements TrialServic
 			}
 			// The trial takes the account's one active base grant from the default plan, which returns
 			// when the trial ends. The foreign key to the trial is checked at commit.
+			if (input.conversion && String(plan.plan_version_id) !== input.conversion.planVersionId)
+				throw new PersistenceConflictError("Trial plan changed", "INVOICE_PREVIEW_STALE");
 			const trialId = crypto.randomUUID();
 			await supersedeDefaultPlanGrant(tx, projectId, customer.id, trialId);
 			const inserted = await executeOne<{ id: string }>(
@@ -151,7 +153,7 @@ export class PlanGrantRepository extends RepositoryModule implements TrialServic
 					INSERT INTO plan_grants (
 						id, project_id, customer_id, plan_id, plan_version_id, plan_kind, origin, status,
 						duration_unit, duration_count, starts_at, ends_at, entitlement_keys, actor, metadata,
-						idempotency_key, request_hash
+						idempotency_key, request_hash, invoice_conversion
 					)
 					SELECT
 						${trialId}::uuid, ${projectId}, ${customer.id}, ${String(plan.plan_id)}::bigint,
@@ -159,7 +161,7 @@ export class PlanGrantRepository extends RepositoryModule implements TrialServic
 						${durationDays}, now(), now() + ${durationDays} * interval '24 hours',
 						${publishedEntitlementKeysSql(projectId, String(plan.plan_version_id))},
 						${input.actor ?? `billing-account:${input.billingAccountId}`},
-						${jsonb(input.metadata)}, ${idempotencyKey}, ${requestHash}
+						${jsonb(input.metadata)}, ${idempotencyKey}, ${requestHash},${input.conversion ? jsonb({ ...input.conversion, status: "pending" }) : null}
 					RETURNING id
 				`,
 			);

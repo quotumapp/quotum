@@ -173,6 +173,7 @@
         "src/db/repository/customer-erasures.ts",
         "src/db/repository/identities.ts",
         "src/db/repository/insights.ts",
+        "src/db/repository/invoicing.ts",
         "src/db/repository/provider-customer-unlinks.ts",
         "src/db/repository/referrals.ts",
         "src/db/repository/usage-operations.ts"
@@ -732,6 +733,7 @@
         "src/platform/store.ts",
         "src/providers/paddle/commercial.ts",
         "src/providers/paddle/service.ts",
+        "src/providers/stripe/invoicing.ts",
         "src/providers/stripe/service.ts"
       ]
     },
@@ -867,9 +869,50 @@
       ]
     },
     {
+      "code": "INVOICE_ACTION_INVALID",
+      "sources": [
+        "src/billing/invoicing.ts"
+      ]
+    },
+    {
+      "code": "INVOICE_CONNECTION_CHANGED",
+      "sources": [
+        "src/providers/stripe/invoice-maintenance.ts"
+      ]
+    },
+    {
+      "code": "INVOICE_CONNECTION_REQUIRED",
+      "sources": [
+        "src/providers/stripe/invoicing.ts"
+      ]
+    },
+    {
       "code": "INVOICE_NOT_FOUND",
       "sources": [
-        "src/db/repository/insights.ts"
+        "src/billing/invoicing.ts",
+        "src/db/repository/insights.ts",
+        "src/db/repository/invoicing.ts"
+      ]
+    },
+    {
+      "code": "INVOICE_PREVIEW_STALE",
+      "sources": [
+        "src/db/repository/plan-grants.ts",
+        "src/providers/stripe/invoicing.ts"
+      ]
+    },
+    {
+      "code": "INVOICE_RECONCILIATION_REQUIRED",
+      "sources": [
+        "src/providers/stripe/invoice-maintenance.ts"
+      ]
+    },
+    {
+      "code": "INVOICING_DISABLED",
+      "sources": [
+        "src/app/controls-routes.ts",
+        "src/composition/merchant-billing.ts",
+        "src/providers/stripe/invoicing.ts"
       ]
     },
     {

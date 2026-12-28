@@ -14,6 +14,10 @@ const ADMIN_OPERATOR_PATH_PATTERN =
 const CONTROLS_OPERATOR_PATH_PATTERN = /^\/v1\/admin\/(contracts|catalog-migrations|auto-topups)\//;
 
 export const operatorKeyPaths = {
+	invoices: (path: string): boolean =>
+		/^\/v1\/admin\/(?:invoices(?:\/|$)|invoice-templates$|billing-accounts\/[^/]+\/invoice-actions(?:\/|$))/.test(
+			path,
+		),
 	/** Recovery and reconciliation actions in `src/app/admin-routes.ts`. */
 	admin: (path: string): boolean => ADMIN_OPERATOR_PATH_PATTERN.test(path),
 	/** Every catalog route, reads included; only the published catalog read stays project-keyed. */

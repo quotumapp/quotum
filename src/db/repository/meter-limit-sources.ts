@@ -82,7 +82,11 @@ export function queryMeterLimitRows(
 					s.id AS subscription_id,
 					NULL::uuid AS plan_grant_id,
 					pi.quantity,
-					pi.overage_policy,
+					CASE WHEN pi.overage_policy='allowed' AND EXISTS(
+ SELECT 1 FROM billing_invoices debt WHERE debt.project_id=s.project_id AND debt.subscription_id=s.id AND debt.status IN ('open','uncollectible')
+ AND (debt.ar->>'failed'='true' OR (debt.ar->>'due')::bigint < extract(epoch from clock_timestamp()))
+ AND (debt.ar->>'remaining')::bigint > 0
+ ) THEN 'blocked' ELSE pi.overage_policy END AS overage_policy,
 					pi.reset_interval,
 					pi.reset_interval_count,
 					pv.billing_interval,

@@ -29,6 +29,7 @@ export const integrationGoogleRtdnAudience =
 type StripeEventFixture = ReturnType<typeof import("./fake-provider-clients").stripeEvent>;
 
 export interface CreateIntegrationAppOptions {
+	invoicing?: import("../../../src/providers/stripe/invoicing").StripeInvoicing;
 	applePromotionSigner?: ApplePromotionSigner;
 	env: BillingEnv;
 	repository: BillingRepository;
@@ -52,6 +53,7 @@ export interface CreateIntegrationAppOptions {
 }
 
 export function createIntegrationApp({
+	invoicing,
 	applePromotionSigner,
 	env,
 	repository,
@@ -207,6 +209,7 @@ export function createIntegrationApp({
 
 	const app = withOpenApiAssertions(
 		createApp({
+			invoicing,
 			env,
 			entitlementService: new EntitlementService(repository),
 			meteringService: new MeteringService(repository),
