@@ -2078,6 +2078,7 @@ async function buildChangeOperation(
 			ORDER BY CASE price.component_kind WHEN 'base' THEN 0 ELSE 1 END, price.id
 		`,
 	);
+	if (target.length === 0) throw new Error("Target plan has no Stripe recurring prices");
 	if (target[0]?.component_count !== target.length) unavailable();
 	const usedProviderItems = new Set<string>();
 	const items: SubscriptionChangeOperation["items"] = target.map((targetItem) => {
