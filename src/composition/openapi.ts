@@ -357,10 +357,12 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 			tags.includes("customer-erasures") ||
 			tags.includes("webhooks") ||
 			route.path.endsWith("/corrections") ||
-			operatorKeyPaths.admin(route.path);
+			operatorKeyPaths.admin(route.path) ||
+			route.path.endsWith("/invoice-actions");
 		const paddleCheckout = route.path.endsWith("/providers/paddle/checkout-sessions");
 		const stripeCheckout = route.path.endsWith("/providers/stripe/checkout-sessions");
 		const idempotent =
+			route.path.endsWith("/invoice-actions") ||
 			paddleCheckout ||
 			stripeCheckout ||
 			(tags.includes("metering") && !route.path.endsWith("/check")) ||

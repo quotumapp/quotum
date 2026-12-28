@@ -154,6 +154,7 @@ export interface BillingInsightsServiceLike {
 }
 
 export interface AppDependencies {
+	invoicing?: import("../providers/stripe/invoicing").StripeInvoicing;
 	connections?: RuntimeConnectionResolver;
 	env: BillingEnv;
 	/** Internal in-process adapters may supply already-authorized project context. */

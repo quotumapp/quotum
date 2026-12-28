@@ -113,7 +113,7 @@ const invoiceItemSchema = z.object({
 	id: z.string(),
 	externalInvoiceId: z.string(),
 	/** `auto_topup` rows are recorded at settlement and carry no provider payload fields. */
-	kind: z.enum(["subscription", "auto_topup"]),
+	kind: z.enum(["subscription", "auto_topup", "standalone", "usage", "threshold"]),
 	subscriptionId: nullableString,
 	externalSubscriptionId: nullableString,
 	status: z.string(),

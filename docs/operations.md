@@ -406,6 +406,10 @@ configured secret.
 
 ## Workers
 
+The recurring billing worker also scans opt-in Stripe environments for invoice reconciliation,
+threshold crossings and expired invoice trials. See [Stripe invoicing](invoicing.md) for the
+project instance allowlist, operator actions and recovery steps.
+
 One process runs the HTTP API and all workers, sharing the configured database pool. Each polls
 on the interval shown; unset per-worker overrides preserve the shared fallbacks documented in
 [worker tuning](deployment.md#worker-tuning). Every default remains unchanged:

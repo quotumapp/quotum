@@ -2520,6 +2520,7 @@ async function upsertStripeInvoice(
 			WHERE billing_invoices.customer_id = EXCLUDED.customer_id
 				AND billing_invoices.external_subscription_id IS NOT DISTINCT FROM EXCLUDED.external_subscription_id
 				AND billing_invoices.last_provider_event_created <= EXCLUDED.last_provider_event_created
+ AND (billing_invoices.ar = '{}'::jsonb OR billing_invoices.status NOT IN ('paid','void') OR billing_invoices.status=EXCLUDED.status)
 			RETURNING id
 		`,
 	);

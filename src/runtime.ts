@@ -69,6 +69,12 @@ import type { ProviderClientFactories } from "./providers/contract";
 import { PaddleBillingService } from "./providers/paddle/service";
 import { createProviderRegistry } from "./providers/registry";
 import type { StripeBillingConfig } from "./providers/stripe/client";
+import {
+	maintainInvoices,
+	observeInvoiceEvent,
+	recoverInvoice,
+} from "./providers/stripe/invoice-maintenance";
+import { StripeInvoicing } from "./providers/stripe/invoicing";
 import type { StripeBillingClientDependency } from "./providers/stripe/service";
 import { AutoTopupWorker } from "./workers/auto-topup";
 import { CustomerErasureWorker } from "./workers/customer-erasure";
@@ -177,11 +183,20 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 	const subscriptionReconciliationRepository = new ProviderSubscriptionReconciliationRepository(
 		billingRepository,
 	);
+	const invoicing = new StripeInvoicing(
+		defaultDatabase as unknown as TransactionalQueryExecutor,
+		connections,
+		env.invoiceProjects ?? [],
+	);
+	const setupProbe = stripeSetupProbeObserver(
+		new StripeSetupStore(persistence, connectionRepository.cipher),
+		connectionRepository,
+	);
 	const providerRegistry = createProviderRegistry({
-		onVerifiedStripeWebhook: stripeSetupProbeObserver(
-			new StripeSetupStore(persistence, connectionRepository.cipher),
-			connectionRepository,
-		),
+		onVerifiedStripeWebhook: async (project, event) => {
+			await setupProbe(project, event);
+			await observeInvoiceEvent(invoicing, project, event);
+		},
 		connections,
 		getRepository: () => billingRepository,
 		overrides: dependencies.projectProviderServices,
@@ -299,6 +314,7 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 		logger,
 		metrics,
 	});
+
 	const resolveProviderOperation: (
 		project: import("./projects/context").ProjectInstanceContext,
 		operation: import("./billing/provider-operations").ProviderOperation,
@@ -306,6 +322,12 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 		project,
 		operation,
 	) => {
+		if (operation.provider === "stripe" && operation.operation.startsWith("invoice."))
+			return {
+				provider: "stripe",
+				providerAccountId: operation.providerAccountId,
+				observe: (op) => recoverInvoice(invoicing, project, op),
+			};
 		if (operation.provider !== "paddle")
 			throw new Error("Provider operation recovery is unavailable");
 		const config = await connections.resolvePaddleVersion?.(project, operation.connectionVersionId);
@@ -376,7 +398,11 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 		});
 	jobs.push({
 		name: "recurring_billing",
-		runOnce: () => recurringBillingWorker.runOnce(),
+		runOnce: async () => {
+			const result = await recurringBillingWorker.runOnce();
+			await maintainInvoices(invoicing, projectContextResolver);
+			return result;
+		},
 		pollIntervalMs: tuning.recurringBillingPollIntervalMs,
 	});
 	jobs.push({
@@ -420,6 +446,7 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 		allowInsecureHttp: projectionPolicy.allowInsecureHttp,
 	});
 	const staff = createApp({
+		invoicing,
 		env,
 		connections,
 		catalogBindings: new CatalogBindings(
@@ -474,6 +501,7 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 	const merchantSentryScope = sentry && createSentryRequestScope(sentry, { service: "merchant" });
 	const mcpSentryScope = sentry && createSentryRequestScope(sentry, { service: "mcp" });
 	const merchantBilling = createMerchantBillingPort({
+		invoicing,
 		repository: billingRepository,
 		autoSql: sql,
 		reader: new AdminBillingRepository({

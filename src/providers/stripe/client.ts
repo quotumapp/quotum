@@ -92,6 +92,11 @@ interface StripeClientLike {
 			params: Stripe.InvoiceAddLinesParams,
 			options?: Stripe.RequestOptions,
 		): Promise<Stripe.Invoice>;
+		sendInvoice?(
+			id: string,
+			params?: Stripe.InvoiceSendInvoiceParams,
+			options?: Stripe.RequestOptions,
+		): Promise<Stripe.Invoice>;
 		finalizeInvoice(
 			invoiceId: string,
 			params?: Stripe.InvoiceFinalizeInvoiceParams,
@@ -442,6 +447,10 @@ export class StripeBillingClient {
 		return this.stripe.invoices.addLines(invoiceId, params, { idempotencyKey });
 	}
 
+	sendInvoice(invoiceId: string, idempotencyKey: string) {
+		if (!this.stripe.invoices?.sendInvoice) throw new Error("Invoice delivery is unavailable");
+		return this.stripe.invoices.sendInvoice(invoiceId, {}, { idempotencyKey });
+	}
 	finalizeInvoice(invoiceId: string, idempotencyKey: string) {
 		if (this.stripe.invoices === undefined) throw new Error("Stripe invoices are unavailable");
 		return this.stripe.invoices.finalizeInvoice(invoiceId, {}, { idempotencyKey });

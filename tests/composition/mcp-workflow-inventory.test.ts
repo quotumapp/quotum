@@ -312,7 +312,7 @@ function configurationResourcesFromSchema(): readonly string[] {
 
 describe("merchant console MCP workflow inventory", () => {
 	it("pins every committed /api operation and resolves billing paths from the operation table", () => {
-		expect(openApiOperations).toHaveLength(144);
+		expect(openApiOperations).toHaveLength(148);
 		expect(openApiOperations.length).toBeGreaterThan(0);
 		expect(new Set(openApiRoutes).size).toBe(openApiRoutes.length);
 		const billingRoutes = openApiOperations
@@ -389,7 +389,13 @@ describe("merchant console MCP workflow inventory", () => {
 		expect(counts.excluded).toBeGreaterThan(0);
 
 		for (const [operation, coverage] of Object.entries(BILLING_OPERATION_COVERAGE)) {
-			expect(coverage.kind, operation).not.toBe("excluded");
+			if (
+				["invoices.list", "invoices.templates", "invoices.preview", "invoices.execute"].includes(
+					operation,
+				)
+			) {
+				expect(coverage.kind, operation).toBe("excluded");
+			} else expect(coverage.kind, operation).not.toBe("excluded");
 		}
 		for (const operation of mcpBillingByOperation.keys()) {
 			const coverage = billingCoverage(operation);
@@ -448,7 +454,12 @@ describe("merchant console MCP workflow inventory", () => {
 		const billingExcluded = coverageEntries(BILLING_OPERATION_COVERAGE).filter(
 			([, coverage]) => coverage.kind === "excluded",
 		);
-		expect(billingExcluded).toEqual([]);
+		expect(billingExcluded.map(([operation]) => operation).sort()).toEqual([
+			"invoices.execute",
+			"invoices.list",
+			"invoices.preview",
+			"invoices.templates",
+		]);
 		for (const entry of merchantMcpReadInventory) {
 			expect(tableOperation(entry.operation)?.method).toBe("GET");
 			const coverage = billingCoverage(entry.operation);
@@ -515,7 +526,7 @@ describe("merchant console MCP workflow inventory", () => {
 		);
 		const previewOperations = merchantBillingOperations
 			.map(([, , operation]) => operation)
-			.filter((operation) => operation.endsWith(".preview"))
+			.filter((operation) => operation.endsWith(".preview") && operation !== "invoices.preview")
 			.sort();
 		expect(billingPreviews.map(([operation]) => operation).sort()).toEqual(previewOperations);
 		expect(previewOperations.length).toBeGreaterThan(0);

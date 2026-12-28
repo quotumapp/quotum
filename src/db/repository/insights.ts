@@ -127,7 +127,7 @@ export class BillingInsightsRepository extends RepositoryModule {
 					invoice.currency, invoice.paid_at, invoice.provider_created_at,
 					to_char(invoice.provider_created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
 						AS cursor_created_at,
-					invoice.raw_payload
+					invoice.ar,invoice.raw_payload
 				FROM billing_invoices invoice
 				WHERE invoice.project_id = ${projectId}
 					AND invoice.customer_id = ${customer.id}
@@ -167,7 +167,7 @@ export class BillingInsightsRepository extends RepositoryModule {
 				SELECT invoice.id, invoice.subscription_id, invoice.external_invoice_id,
 					invoice.external_subscription_id, invoice.status, invoice.amount_paid,
 					invoice.currency, invoice.paid_at, invoice.provider_created_at,
-					invoice.raw_payload
+					invoice.ar,invoice.raw_payload
 				FROM billing_invoices invoice
 				WHERE invoice.project_id = ${projectId}
 					AND invoice.customer_id = ${customer.id}
@@ -472,6 +472,7 @@ export class BillingInsightsRepository extends RepositoryModule {
 }
 
 interface InvoiceRow {
+	ar?: { kind?: InvoiceItem["kind"] };
 	id: string;
 	subscription_id: string | null;
 	external_invoice_id: string;
@@ -492,8 +493,7 @@ function invoiceItem(row: InvoiceRow, view: StripeInvoiceView): InvoiceItem {
 	return {
 		id: row.id,
 		externalInvoiceId: row.external_invoice_id,
-		// A top-up invoice stands alone; every subscription invoice names its subscription.
-		kind: row.external_subscription_id === null ? "auto_topup" : "subscription",
+		kind: row.ar?.kind ?? (row.external_subscription_id === null ? "auto_topup" : "subscription"),
 		subscriptionId: row.subscription_id,
 		externalSubscriptionId: row.external_subscription_id,
 		status: row.status,

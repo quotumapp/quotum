@@ -48,6 +48,7 @@ export interface CatalogProviderBindingIntent {
 }
 
 export interface CatalogPriceIntent {
+	thresholdBilling?: { amountMinor: number };
 	key: string;
 	currency: string;
 	unitAmountMinor: number;

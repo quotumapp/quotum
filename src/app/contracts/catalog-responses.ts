@@ -14,6 +14,7 @@ const providerBindingSchema = z.object({
 const priceSchema = z.object({
 	key: z.string(),
 	currency: z.string(),
+	thresholdBilling: z.object({ amountMinor: z.number() }).optional(),
 	unitAmountMinor: z.number(),
 	billingUnits: z.string(),
 	billingInterval: z.enum(billingCadenceUnits),

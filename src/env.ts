@@ -71,6 +71,7 @@ export interface GooglePlayBillingEnv {
 }
 
 export interface StripeBillingEnv {
+	versionId?: string;
 	/** Non-secret connection external_identity; never used for event matching. */
 	accountIdentity?: string | null;
 	connectedAccountId?: string;
@@ -109,6 +110,7 @@ export interface BillingEnv extends PostgresSettings, WorkerSettings {
 	/** Runs the usage partition upkeep job; defaults to true. */
 	usagePartitionUpkeep?: boolean;
 	/** Verifies Stripe write permissions during connection validation; defaults to true. */
+	invoiceProjects?: string[];
 	stripeWritePermissionProbes?: boolean;
 	rateLimit: BillingRateLimitEnv;
 	sentry: SentryEnv;
@@ -168,6 +170,7 @@ const envSchema = z.object({
 		String(erasureTombstoneDaysDefault),
 	),
 	BILLING_USAGE_PARTITION_UPKEEP: z.enum(["true", "false"]).default("true"),
+	BILLING_INVOICE_PROJECTS: z.string().optional(),
 	BILLING_STRIPE_WRITE_PERMISSION_PROBES: z.enum(["true", "false"]).default("true"),
 	BILLING_RATE_LIMIT_WINDOW_MS: positiveIntegerString("BILLING_RATE_LIMIT_WINDOW_MS").default(
 		"60000",
@@ -275,6 +278,13 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 			10,
 		),
 		usagePartitionUpkeep: parsed.BILLING_USAGE_PARTITION_UPKEEP === "true",
+		...(parsed.BILLING_INVOICE_PROJECTS
+			? {
+					invoiceProjects: parsed.BILLING_INVOICE_PROJECTS.split(",")
+						.map((id) => id.trim())
+						.filter(Boolean),
+				}
+			: {}),
 		stripeWritePermissionProbes: parsed.BILLING_STRIPE_WRITE_PERMISSION_PROBES === "true",
 		rateLimit: {
 			windowMs: Number.parseInt(parsed.BILLING_RATE_LIMIT_WINDOW_MS, 10),

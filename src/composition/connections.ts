@@ -137,11 +137,17 @@ export function createRuntimeConnectionResolver(
 								secretKey: project.environment === "production" ? "rk_live_oauth" : "rk_test_oauth",
 							}),
 							...tokens,
+							versionId: current.version.id,
 							connectedAccountId: current.version.external_identity,
 							connectedAccountLivemode: project.environment === "production",
 							accountIdentity,
 						};
-					} else parsed = { ...stripeProjectConfigSchema.parse(value), accountIdentity };
+					} else
+						parsed = {
+							...stripeProjectConfigSchema.parse(value),
+							accountIdentity,
+							versionId: current.version.id,
+						};
 				} else if (kind === "apple")
 					parsed = {
 						...appleProjectConfigSchema.parse({ ...value, rootCertificatesDir: null }),

@@ -13,6 +13,8 @@ consult the generated contract rather than applying the billing envelope to ever
 
 ## Topic guides
 
+- [Stripe invoicing and receivables](invoicing.md) covers invoice actions, collection terms and aging.
+
 This guide covers what every `/v1` call shares, read-only credentials, the backend SDK and the
 admin routes. Each billing topic has its own guide:
 
@@ -231,6 +233,8 @@ Reads with project authentication only:
   [Provider capabilities and available actions](provider-capabilities.md#provider-capabilities-and-available-actions).
 
 Operator routes:
+
+- `GET /v1/admin/invoices`, `GET /v1/admin/invoice-templates` and `POST /v1/admin/billing-accounts/:billingAccountId/invoice-actions` with its `/preview` route.
 
 - `GET /v1/admin/catalog/products`, `GET /v1/admin/catalog/store-products`,
   `POST /v1/admin/catalog/preview`, `POST /v1/admin/catalog/publish`.

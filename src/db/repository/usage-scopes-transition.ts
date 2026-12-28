@@ -276,7 +276,7 @@ function readUnbilledGroups(
 				AND usage_window.anchor_plan_item_id IS NOT NULL
 				AND NOT EXISTS (
 					SELECT 1 FROM usage_invoice_periods period
-					WHERE period.project_id = usage_window.project_id
+					WHERE period.segment=0 AND period.project_id = usage_window.project_id
 						AND period.subscription_id = usage_window.subscription_id
 						AND period.plan_item_id = usage_window.anchor_plan_item_id
 						AND period.period_start_at = usage_window.window_start_at

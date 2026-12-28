@@ -317,8 +317,9 @@ export const scrubBatches: CustomerErasureBatch[] = [
 	),
 	updateBatch(
 		"billing_invoices",
-		() => drizzleSql`raw_payload = '{}'::jsonb, updated_at = now()`,
-		(context) => drizzleSql`${ofCustomer(context)} AND raw_payload <> '{}'::jsonb`,
+		() => drizzleSql`ar='{}'::jsonb,raw_payload = '{}'::jsonb, updated_at = now()`,
+		(context) =>
+			drizzleSql`${ofCustomer(context)} AND (ar <> '{}'::jsonb OR raw_payload <> '{}'::jsonb)`,
 	),
 	updateBatch(
 		"subscription_changes",

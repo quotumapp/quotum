@@ -5,6 +5,7 @@
 -- Remote writes are reserved before dispatch. An expired in-flight lease authorizes
 -- reconciliation only: it never authorizes sending the same money-moving request again.
 CREATE TABLE IF NOT EXISTS provider_operations (
+ checkpoint JSONB NOT NULL DEFAULT '{}'::jsonb,
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	billing_account_id TEXT NOT NULL,
@@ -742,6 +743,7 @@ CREATE TABLE IF NOT EXISTS credit_reversals (
 );
 
 CREATE TABLE IF NOT EXISTS billing_invoices (
+	ar JSONB NOT NULL DEFAULT '{}'::jsonb,
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,

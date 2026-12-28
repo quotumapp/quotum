@@ -931,6 +931,7 @@ CREATE INDEX IF NOT EXISTS idx_billing_usage_event_rollups_close
 	WHERE status = 'open';
 
 CREATE TABLE IF NOT EXISTS price_components (
+ threshold_amount_minor BIGINT,
 	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	plan_version_id BIGINT NOT NULL REFERENCES plan_versions(id) ON DELETE RESTRICT,
@@ -1140,6 +1141,8 @@ CREATE INDEX IF NOT EXISTS idx_billing_usage_windows_closed_unbilled
 	WHERE subscription_id IS NOT NULL AND anchor_plan_item_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS usage_invoice_periods (
+ segment INTEGER NOT NULL DEFAULT 0,
+ invoice_terms JSONB,
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
@@ -1155,7 +1158,7 @@ CREATE TABLE IF NOT EXISTS usage_invoice_periods (
 	billable_quantity NUMERIC(28, 9) NOT NULL CHECK (billable_quantity >= 0),
 	billing_units NUMERIC(28, 9) NOT NULL CHECK (billing_units > 0),
 	unit_amount_minor BIGINT NOT NULL CHECK (unit_amount_minor >= 0),
-	amount_minor BIGINT NOT NULL CHECK (amount_minor >= 0),
+	amount_minor BIGINT NOT NULL,
 	currency TEXT COLLATE "C" NOT NULL CHECK (char_length(currency) = 3),
 	status TEXT NOT NULL DEFAULT 'pending' CHECK (
 		status IN ('pending', 'processing', 'invoiced', 'credited', 'failed')
@@ -1171,7 +1174,7 @@ CREATE TABLE IF NOT EXISTS usage_invoice_periods (
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	CONSTRAINT usage_invoice_periods_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT usage_invoice_periods_scope_unique UNIQUE (
-		project_id, subscription_id, plan_item_id, period_start_at, period_end_at
+		project_id, subscription_id, plan_item_id, period_start_at, period_end_at,segment
 	),
 	CONSTRAINT usage_invoice_periods_project_customer_fk
 		FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE CASCADE,
@@ -2623,6 +2626,7 @@ CREATE INDEX IF NOT EXISTS idx_billing_promotion_audit_events_promotion_created
 -- allocations linked to it, created for a reset window by the account's first write in it, and
 -- none outlives it.
 CREATE TABLE IF NOT EXISTS plan_grants (
+ invoice_conversion JSONB,
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	customer_id UUID NOT NULL,

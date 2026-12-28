@@ -260,6 +260,10 @@ function serviceFixture(
 					},
 				);
 			},
+			sendInvoice(invoiceId, idempotencyKey) {
+				calls.push({ method: "sendInvoice", invoiceId, idempotencyKey });
+				return Promise.resolve({ id: invoiceId, status: "open" });
+			},
 			payInvoice(invoiceId, idempotencyKey) {
 				calls.push({ method: "payInvoice", invoiceId, idempotencyKey });
 				if (overrides.payInvoiceError !== undefined) throw overrides.payInvoiceError;
@@ -1016,6 +1020,36 @@ describe("StripeBillingService", () => {
 	});
 
 	// capability: settlement.collect_finalized_charge
+	it("sends a threshold invoice with terms and a rate without attempting a card charge", async () => {
+		const { calls, service } = serviceFixture();
+		const job = endedSubscriptionUsageJob({
+			subscriptionStatus: "active",
+			threshold: true,
+			invoiceTerms: {
+				collectionMethod: "send_invoice",
+				issueMethod: "send",
+				netTermsDays: 45,
+				tax: { mode: "rate", rateId: "txr_usage" },
+				invoiceTemplateId: "inr_demo",
+			},
+		});
+		expect(await service.createUsageInvoice(job)).toBe("in_usage");
+		expect(calls.at(-4)).toMatchObject({
+			params: {
+				collection_method: "send_invoice",
+				days_until_due: 45,
+				metadata: { quotum_threshold: "true" },
+				rendering: { template: "inr_demo" },
+				default_tax_rates: ["txr_usage"],
+			},
+		});
+		expect(calls.slice(-4).map((call) => (call as { method: string }).method)).toEqual([
+			"createInvoice",
+			"addInvoiceLines",
+			"finalizeInvoice",
+			"sendInvoice",
+		]);
+	});
 	it("keeps the subscription on a usage invoice while the subscription is still live", async () => {
 		const { calls, service } = serviceFixture();
 		expect(

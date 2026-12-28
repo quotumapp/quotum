@@ -157,7 +157,7 @@ export interface InvoiceItem {
 	 * `subscription` rows are recorded from the provider's invoice events and carry its payload;
 	 * `auto_topup` rows are recorded when an automatic top-up settles and carry only the columns.
 	 */
-	kind: "subscription" | "auto_topup";
+	kind: "subscription" | "auto_topup" | "standalone" | "usage" | "threshold";
 	subscriptionId: string | null;
 	externalSubscriptionId: string | null;
 	status: string;

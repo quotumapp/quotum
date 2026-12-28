@@ -140,6 +140,132 @@ export const domainEventExamples: DomainEventExample[] = [
 		),
 	},
 	{
+		description: "Stripe invoice created.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e60",
+			"invoice.created",
+			"2026-10-01T09:29:02.000Z",
+			{
+				invoice: {
+					id: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+					externalInvoiceId: "in_1QZ8xExampleAcme",
+					provider: "stripe",
+					status: "draft",
+					amountPaidMinor: 0,
+					currency: "usd",
+					paidAt: null,
+					subscriptionId,
+					externalSubscriptionId,
+				},
+			},
+		),
+	},
+	{
+		description: "Stripe invoice finalized.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e61",
+			"invoice.finalized",
+			"2026-10-01T09:29:02.000Z",
+			{
+				invoice: {
+					id: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+					externalInvoiceId: "in_1QZ8xExampleAcme",
+					provider: "stripe",
+					status: "open",
+					amountPaidMinor: 0,
+					currency: "usd",
+					paidAt: null,
+					subscriptionId,
+					externalSubscriptionId,
+				},
+			},
+		),
+	},
+	{
+		description: "Stripe invoice overdue.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e62",
+			"invoice.overdue",
+			"2026-10-01T09:29:02.000Z",
+			{
+				invoice: {
+					id: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+					externalInvoiceId: "in_1QZ8xExampleAcme",
+					provider: "stripe",
+					status: "open",
+					amountPaidMinor: 0,
+					currency: "usd",
+					paidAt: null,
+					subscriptionId,
+					externalSubscriptionId,
+				},
+			},
+		),
+	},
+	{
+		description: "Stripe invoice voided.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e63",
+			"invoice.voided",
+			"2026-10-01T09:29:02.000Z",
+			{
+				invoice: {
+					id: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+					externalInvoiceId: "in_1QZ8xExampleAcme",
+					provider: "stripe",
+					status: "void",
+					amountPaidMinor: 0,
+					currency: "usd",
+					paidAt: null,
+					subscriptionId,
+					externalSubscriptionId,
+				},
+			},
+		),
+	},
+	{
+		description: "Stripe invoice replaced.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e64",
+			"invoice.replaced",
+			"2026-10-01T09:29:02.000Z",
+			{
+				invoice: {
+					id: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+					externalInvoiceId: "in_1QZ8xExampleAcme",
+					provider: "stripe",
+					status: "open",
+					amountPaidMinor: 0,
+					currency: "usd",
+					paidAt: null,
+					subscriptionId,
+					externalSubscriptionId,
+				},
+			},
+		),
+	},
+	{
+		description: "Stripe invoice credit note issued.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e65",
+			"invoice.credit_note_issued",
+			"2026-10-01T09:29:02.000Z",
+			{
+				invoice: {
+					id: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+					externalInvoiceId: "in_1QZ8xExampleAcme",
+					provider: "stripe",
+					status: "open",
+					amountPaidMinor: 0,
+					currency: "usd",
+					paidAt: null,
+					subscriptionId,
+					externalSubscriptionId,
+				},
+			},
+		),
+	},
+	{
 		description: "Stripe reports a subscription invoice as paid.",
 		event: event(
 			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e14",

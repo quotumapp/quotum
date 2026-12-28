@@ -858,7 +858,7 @@ export class RecurringPricingRepository extends RepositoryModule {
 					AND pi.overage_policy = 'allowed'
 					AND NOT EXISTS (
 						SELECT 1 FROM usage_invoice_periods period
-						WHERE period.project_id = uw.project_id
+						WHERE period.segment=0 AND period.project_id = uw.project_id
 							AND period.subscription_id = uw.subscription_id
 							AND period.plan_item_id = uw.anchor_plan_item_id
 							AND period.period_start_at = uw.window_start_at
@@ -2137,6 +2137,8 @@ async function usageInvoicePeriodJob(
 		provider_account_id: string | null;
 		billing_account_id: string;
 		external_customer_id: string;
+		invoice_terms: UsageInvoiceJob["invoiceTerms"];
+		segment: number;
 		external_subscription_id: string;
 		subscription_status: SubscriptionStatus;
 		external_product_id: string;
@@ -2156,7 +2158,7 @@ async function usageInvoicePeriodJob(
 			SELECT
 				period.id AS period_id, period.project_id, project.key AS project_key,
 				period.provider, period.provider_account_id,
-				customer.billing_account_id, provider_customer.external_customer_id,
+				period.invoice_terms,period.segment, customer.billing_account_id, provider_customer.external_customer_id,
 				subscription.external_subscription_id, subscription.status AS subscription_status,
 				store.external_product_id,
 				feature.key AS feature_key, period.period_start_at, period.period_end_at,
@@ -2183,7 +2185,7 @@ async function usageInvoicePeriodJob(
 	);
 	if (row === null) throw new Error(`Usage invoice period ${periodId} cannot be invoiced`);
 	const amountMinor = Number(row.amount_minor);
-	if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+	if (!Number.isSafeInteger(amountMinor) || amountMinor === 0) {
 		throw new Error(`Usage invoice period ${periodId} has an invalid amount`);
 	}
 	return {
@@ -2197,6 +2199,8 @@ async function usageInvoicePeriodJob(
 		providerAccountId: row.provider_account_id,
 		billingAccountId: row.billing_account_id,
 		externalCustomerId: row.external_customer_id,
+		...(row.invoice_terms ? { invoiceTerms: row.invoice_terms } : {}),
+		...(row.segment ? { threshold: true } : {}),
 		externalSubscriptionId: row.external_subscription_id,
 		subscriptionStatus: row.subscription_status,
 		externalProductId: row.external_product_id,
@@ -2248,6 +2252,8 @@ async function usageInvoiceAdjustmentJob(
 		provider_account_id: string | null;
 		billing_account_id: string;
 		external_customer_id: string;
+		invoice_terms: UsageInvoiceJob["invoiceTerms"];
+		segment: number;
 		external_subscription_id: string;
 		subscription_status: SubscriptionStatus;
 		external_product_id: string;
@@ -2268,7 +2274,7 @@ async function usageInvoiceAdjustmentJob(
 			SELECT
 				adjustment.id AS job_id, period.id AS period_id, adjustment.project_id,
 				project.key AS project_key, period.provider, period.provider_account_id,
-				customer.billing_account_id, provider_customer.external_customer_id,
+				period.invoice_terms,period.segment, customer.billing_account_id, provider_customer.external_customer_id,
 				subscription.external_subscription_id, subscription.status AS subscription_status,
 				store.external_product_id,
 				feature.key AS feature_key, period.period_start_at, period.period_end_at,
@@ -2319,6 +2325,8 @@ async function usageInvoiceAdjustmentJob(
 		providerAccountId: row.provider_account_id,
 		billingAccountId: row.billing_account_id,
 		externalCustomerId: row.external_customer_id,
+		...(row.invoice_terms ? { invoiceTerms: row.invoice_terms } : {}),
+		...(row.segment ? { threshold: true } : {}),
 		externalSubscriptionId: row.external_subscription_id,
 		subscriptionStatus: row.subscription_status,
 		externalProductId: row.external_product_id,

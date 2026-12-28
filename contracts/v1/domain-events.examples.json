@@ -116,6 +116,162 @@
     }
   },
   {
+    "description": "Stripe invoice created.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2026-10-01T09:29:02.000Z",
+      "data": {
+        "invoice": {
+          "amountPaidMinor": 0,
+          "currency": "usd",
+          "externalInvoiceId": "in_1QZ8xExampleAcme",
+          "externalSubscriptionId": "sub_1QZ8xExampleAcme",
+          "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+          "paidAt": null,
+          "provider": "stripe",
+          "status": "draft",
+          "subscriptionId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e01"
+        }
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e60",
+      "occurredAt": "2026-10-01T09:29:02.000Z",
+      "projectKey": "acme",
+      "type": "invoice.created",
+      "version": 1
+    }
+  },
+  {
+    "description": "Stripe invoice finalized.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2026-10-01T09:29:02.000Z",
+      "data": {
+        "invoice": {
+          "amountPaidMinor": 0,
+          "currency": "usd",
+          "externalInvoiceId": "in_1QZ8xExampleAcme",
+          "externalSubscriptionId": "sub_1QZ8xExampleAcme",
+          "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+          "paidAt": null,
+          "provider": "stripe",
+          "status": "open",
+          "subscriptionId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e01"
+        }
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e61",
+      "occurredAt": "2026-10-01T09:29:02.000Z",
+      "projectKey": "acme",
+      "type": "invoice.finalized",
+      "version": 1
+    }
+  },
+  {
+    "description": "Stripe invoice overdue.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2026-10-01T09:29:02.000Z",
+      "data": {
+        "invoice": {
+          "amountPaidMinor": 0,
+          "currency": "usd",
+          "externalInvoiceId": "in_1QZ8xExampleAcme",
+          "externalSubscriptionId": "sub_1QZ8xExampleAcme",
+          "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+          "paidAt": null,
+          "provider": "stripe",
+          "status": "open",
+          "subscriptionId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e01"
+        }
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e62",
+      "occurredAt": "2026-10-01T09:29:02.000Z",
+      "projectKey": "acme",
+      "type": "invoice.overdue",
+      "version": 1
+    }
+  },
+  {
+    "description": "Stripe invoice voided.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2026-10-01T09:29:02.000Z",
+      "data": {
+        "invoice": {
+          "amountPaidMinor": 0,
+          "currency": "usd",
+          "externalInvoiceId": "in_1QZ8xExampleAcme",
+          "externalSubscriptionId": "sub_1QZ8xExampleAcme",
+          "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+          "paidAt": null,
+          "provider": "stripe",
+          "status": "void",
+          "subscriptionId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e01"
+        }
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e63",
+      "occurredAt": "2026-10-01T09:29:02.000Z",
+      "projectKey": "acme",
+      "type": "invoice.voided",
+      "version": 1
+    }
+  },
+  {
+    "description": "Stripe invoice replaced.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2026-10-01T09:29:02.000Z",
+      "data": {
+        "invoice": {
+          "amountPaidMinor": 0,
+          "currency": "usd",
+          "externalInvoiceId": "in_1QZ8xExampleAcme",
+          "externalSubscriptionId": "sub_1QZ8xExampleAcme",
+          "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+          "paidAt": null,
+          "provider": "stripe",
+          "status": "open",
+          "subscriptionId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e01"
+        }
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e64",
+      "occurredAt": "2026-10-01T09:29:02.000Z",
+      "projectKey": "acme",
+      "type": "invoice.replaced",
+      "version": 1
+    }
+  },
+  {
+    "description": "Stripe invoice credit note issued.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2026-10-01T09:29:02.000Z",
+      "data": {
+        "invoice": {
+          "amountPaidMinor": 0,
+          "currency": "usd",
+          "externalInvoiceId": "in_1QZ8xExampleAcme",
+          "externalSubscriptionId": "sub_1QZ8xExampleAcme",
+          "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e50",
+          "paidAt": null,
+          "provider": "stripe",
+          "status": "open",
+          "subscriptionId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e01"
+        }
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e65",
+      "occurredAt": "2026-10-01T09:29:02.000Z",
+      "projectKey": "acme",
+      "type": "invoice.credit_note_issued",
+      "version": 1
+    }
+  },
+  {
     "description": "Stripe reports a subscription invoice as paid.",
     "event": {
       "billingAccountId": "user_42",

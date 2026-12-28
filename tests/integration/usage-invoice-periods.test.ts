@@ -2,6 +2,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 import { PgDialect } from "drizzle-orm/pg-core";
 import { BillingRepository } from "../../src/db/repository";
 import type { TransactionalQueryExecutor } from "../../src/db/repository/types";
+import {
+	materializeUsageInvoicePeriod,
+	type UsageInvoicePeriodKey,
+} from "../../src/db/repository/usage-invoice-periods";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
 import {
 	createLocalPostgresContext,
@@ -47,6 +51,46 @@ localDescribe("Usage invoice period materialization", () => {
 		await context.sql.close();
 	});
 
+	it("preserves included metered access and restores overage after overdue debt clears", async () => {
+		const use = (quantity: string, key: string) =>
+			context.repository.consumeUsage(project, {
+				billingAccountId: account,
+				featureKey: overageFeatureKey(account),
+				filters: { region: "us" },
+				quantity,
+				idempotencyKey: key,
+			});
+		await context.sql`INSERT INTO billing_invoices(project_id,customer_id,subscription_id,external_invoice_id,status,currency,provider_created_at,ar)
+ SELECT project_id,customer_id,id,'in_overdue','open','usd',now(),'{"due":1,"remaining":25}' FROM subscriptions WHERE provider='stripe'`;
+		expect(await use("25", "included")).toMatchObject({ allowed: true });
+		expect(await use("1", "postpaid")).toMatchObject({ allowed: false });
+		await context.sql`UPDATE billing_invoices SET status='paid' WHERE external_invoice_id='in_overdue'`;
+		expect(await use("1", "settled")).toMatchObject({ allowed: true });
+	});
+	it("serializes concurrent threshold claims and subtracts issued segments at close", async () => {
+		await context.sql`UPDATE price_components SET threshold_amount_minor=50 WHERE component_kind='metered_overage'`;
+		await consumeRegion("us");
+		const [key] =
+			(await context.sql`SELECT project_id "projectId",subscription_id "subscriptionId",anchor_plan_item_id::text "planItemId",window_start_at::text "periodStartAt",window_end_at::text "periodEndAt" FROM usage_windows WHERE subscription_id IS NOT NULL LIMIT 1`) as UsageInvoicePeriodKey[];
+		if (!key) throw new Error("No usage window");
+		const db = context.db as unknown as TransactionalQueryExecutor;
+		const claim = () => db.transaction((tx) => materializeUsageInvoicePeriod(tx, key, true));
+		expect(await claim()).toBeNull();
+		await consumeRegion("eu");
+		const claims = await Promise.all([claim(), claim()]);
+		expect(claims.filter(Boolean)).toHaveLength(1);
+		expect(await claim()).toBeNull();
+		await consumeRegion("ap");
+		await closeUsageWindows(context.sql);
+		await context.sql`UPDATE usage_invoice_periods SET period_start_at=w.window_start_at,period_end_at=w.window_end_at FROM usage_windows w WHERE w.subscription_id=usage_invoice_periods.subscription_id`;
+		await context.repository.materializeAndClaimUsageInvoicePeriods("worker", 10);
+		const segments =
+			await context.sql`SELECT amount_minor::text amount, segment FROM usage_invoice_periods ORDER BY segment DESC`;
+		expect(segments).toEqual([
+			{ amount: "88", segment: 1 },
+			{ amount: "50", segment: 0 },
+		]);
+	});
 	it("never bills a price stored on a meter limit that blocks overage", async () => {
 		// Preview now refuses this shape; a catalog published before that keeps its price component,
 		// and only an `allowed` limit ever reads it.

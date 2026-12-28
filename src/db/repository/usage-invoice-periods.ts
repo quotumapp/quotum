@@ -7,7 +7,7 @@ import {
 } from "../../billing/decimal";
 import { calculateTieredUsageCharge, calculateUsageCharge } from "../../billing/pricing";
 import type { BillingProvider } from "../../billing/types";
-import { executeOne, executeRows } from "./query";
+import { executeOne, executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
 
 /** One usage invoice period: every filter and entity window of a plan item in one billing window. */
@@ -53,9 +53,12 @@ export interface MaterializedUsageInvoicePeriod {
 export async function materializeUsageInvoicePeriod(
 	executor: QueryExecutor,
 	key: UsageInvoicePeriodKey,
+	interim = false,
 ): Promise<MaterializedUsageInvoicePeriod | null> {
 	const pricing = await executeOne<{
 		customer_id: string;
+		threshold_amount_minor: string | null;
+		invoice_terms: Record<string, unknown> | null;
 		provider: BillingProvider;
 		provider_account_id: string | null;
 		price_component_id: string | number | bigint;
@@ -71,8 +74,12 @@ export async function materializeUsageInvoicePeriod(
 				subscription.customer_id, subscription.provider, subscription.provider_account_id,
 				price.id AS price_component_id, item.quantity::text AS included_quantity,
 				price.billing_units::text AS billing_units, price.unit_amount_minor, price.currency,
-				price.pricing_model
-			FROM subscriptions subscription
+				price.pricing_model,price.threshold_amount_minor,
+ coalesce((SELECT terms->'terms'->'collection' FROM enterprise_contracts
+ WHERE project_id=subscription.project_id AND customer_id=subscription.customer_id AND plan_version_id=item.plan_version_id
+ AND status='published' AND effective_at<=now() AND (expires_at IS NULL OR expires_at>now())
+ ORDER BY effective_at DESC,version DESC,id DESC LIMIT 1),(SELECT request->'terms' FROM provider_operations WHERE project_id=subscription.project_id AND provider='stripe' AND checkpoint->>'subscription'=subscription.external_subscription_id AND status='succeeded' ORDER BY created_at DESC LIMIT 1)) invoice_terms
+ FROM subscriptions subscription
 			JOIN plan_items item
 				ON item.project_id = subscription.project_id
 				AND item.id = ${key.planItemId}::bigint
@@ -97,7 +104,7 @@ export async function materializeUsageInvoicePeriod(
 				AND anchor_plan_item_id = ${key.planItemId}::bigint
 				AND window_start_at = ${periodStartAt}::timestamptz
 				AND window_end_at = ${periodEndAt}::timestamptz
-				AND window_end_at <= now()
+				AND ${interim ? drizzleSql`window_end_at > clock_timestamp()` : drizzleSql`window_end_at <= now()`}
 			ORDER BY id
 			FOR UPDATE
 		`,
@@ -123,6 +130,23 @@ export async function materializeUsageInvoicePeriod(
 					pricingModel: pricing.pricing_model,
 					tiers: await readPriceTiers(executor, key.projectId, String(pricing.price_component_id)),
 				});
+	// The locked windows serialize threshold and closing claims. Segment zero is the sole closed-period basis for later corrections.
+	const settled = pricing.threshold_amount_minor
+		? await executeOne<{ billed: string; last: number; closed: boolean }>(
+				executor,
+				drizzleSql`SELECT coalesce(sum(amount_minor) FILTER (WHERE segment>0),0)::text billed,coalesce(max(segment),0) last,bool_or(segment=0) closed FROM usage_invoice_periods
+ WHERE project_id=${key.projectId} AND subscription_id=${key.subscriptionId} AND plan_item_id=${key.planItemId}::bigint AND period_start_at=${periodStartAt}::timestamptz AND period_end_at=${periodEndAt}::timestamptz`,
+			)
+		: null;
+	const amount = charge.amountMinor - BigInt(settled?.billed ?? 0);
+	if (
+		interim &&
+		(!pricing.threshold_amount_minor ||
+			settled?.closed ||
+			amount < BigInt(pricing.threshold_amount_minor))
+	)
+		return null;
+	const segment = interim ? (settled?.last ?? 0) + 1 : 0;
 	const inserted = await executeOne<{ id: string }>(
 		executor,
 		drizzleSql`
@@ -130,7 +154,7 @@ export async function materializeUsageInvoicePeriod(
 				project_id, customer_id, subscription_id, provider, provider_account_id,
 				plan_item_id, price_component_id, period_start_at, period_end_at, usage_quantity,
 				included_quantity, billable_quantity, billing_units, unit_amount_minor,
-				amount_minor, currency, status, invoiced_at
+				amount_minor, currency, status, invoiced_at,segment,invoice_terms
 			)
 			VALUES (
 				${key.projectId}, ${pricing.customer_id}, ${key.subscriptionId},
@@ -139,11 +163,11 @@ export async function materializeUsageInvoicePeriod(
 				${periodStartAt}::timestamptz, ${periodEndAt}::timestamptz,
 				${charge.usageQuantity}::numeric, ${charge.includedQuantity}::numeric,
 				${charge.billableQuantity}::numeric, ${String(pricing.billing_units)}::numeric,
-				${pricing.unit_amount_minor}, ${charge.amountMinor.toString()}, ${pricing.currency},
-				${charge.amountMinor === 0n ? "credited" : "pending"},
-				${charge.amountMinor === 0n ? drizzleSql`now()` : null}
+				${pricing.unit_amount_minor}, ${amount.toString()}, ${pricing.currency},
+				${amount === 0n ? "credited" : "pending"},
+				${amount === 0n ? drizzleSql`now()` : null},${segment},${pricing.provider === "stripe" && pricing.invoice_terms?.collectionMethod === "send_invoice" ? jsonb(pricing.invoice_terms) : null}
 			)
-			ON CONFLICT (project_id, subscription_id, plan_item_id, period_start_at, period_end_at)
+			ON CONFLICT (project_id, subscription_id, plan_item_id, period_start_at, period_end_at,segment)
 			DO NOTHING
 			RETURNING id
 		`,
@@ -154,7 +178,7 @@ export async function materializeUsageInvoicePeriod(
 			SELECT id, customer_id, price_component_id, usage_quantity, included_quantity,
 				billing_units, unit_amount_minor, amount_minor, currency, status
 			FROM usage_invoice_periods
-			WHERE project_id = ${key.projectId}
+			WHERE project_id = ${key.projectId} AND segment=${segment}
 				AND subscription_id = ${key.subscriptionId}
 				AND plan_item_id = ${key.planItemId}::bigint
 				AND period_start_at = ${periodStartAt}::timestamptz
@@ -189,7 +213,7 @@ export async function lockUsageInvoicePeriod(
 			FROM usage_invoice_periods period
 			JOIN price_components price
 				ON price.project_id = period.project_id AND price.id = period.price_component_id
-			WHERE period.project_id = ${key.projectId}
+			WHERE period.segment=0 AND period.project_id = ${key.projectId}
 				AND period.subscription_id = ${key.subscriptionId}
 				AND period.plan_item_id = ${key.planItemId}::bigint
 				AND period.period_start_at = ${timestamptz(key.periodStartAt)}::timestamptz

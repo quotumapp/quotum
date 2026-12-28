@@ -50,6 +50,10 @@ const priceSchema = z
 		minimumQuantity: z.number().int().min(1).max(maxInt4),
 		maximumQuantity: z.number().int().min(1).max(maxInt4).nullable(),
 		taxBehavior: z.enum(["inclusive", "exclusive", "unspecified"]),
+		thresholdBilling: z
+			.object({ amountMinor: z.number().int().positive().max(99999999) })
+			.strict()
+			.optional(),
 		pricingModel: z.enum(["flat", "graduated", "volume"]).optional(),
 		// Empty for a flat price, which is how the published catalog returns one.
 		tiers: z.array(priceTierSchema).max(100).optional(),
