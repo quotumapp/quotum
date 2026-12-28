@@ -146,7 +146,7 @@ export class CustomerManagement extends RepositoryModule {
 				await applyDefaultPlan(tx, pid, created);
 				await audit(tx, pid, created.id, "profile.create", actor, 1);
 			}
-			const row = await read(tx, pid, account);
+			const row = await read(tx, pid, account, !created);
 			if (
 				!created &&
 				((contact.name !== undefined && contact.name !== row.name) ||
@@ -156,6 +156,14 @@ export class CustomerManagement extends RepositoryModule {
 					))
 			)
 				stale();
+			if (!created && contact.email !== undefined) {
+				const claimed = await executeOne<{ version: number }>(
+					tx,
+					sql`UPDATE customers SET email_managed=true,profile_version=profile_version+1,updated_at=clock_timestamp()
+ WHERE project_id=${pid} AND id=${row.id} AND NOT email_managed RETURNING profile_version AS version`,
+				);
+				if (claimed) await audit(tx, pid, row.id, "profile.update", actor, claimed.version);
+			}
 			return { id: account, createdAt: row.createdAt };
 		});
 	}
@@ -222,6 +230,15 @@ export class CustomerManagement extends RepositoryModule {
  OR EXISTS(SELECT 1 FROM auto_topup_policies p LEFT JOIN auto_topup_jobs j ON j.project_id=p.project_id AND j.policy_id=p.id
  WHERE p.project_id=${pid} AND p.entity_id=${entity.id} AND (p.active OR j.status IN ('pending','processing','provider_action_required','requires_review')))
  OR EXISTS(SELECT 1 FROM usage_invoice_periods u JOIN subscriptions s ON u.project_id=s.project_id AND u.subscription_id=s.id WHERE u.project_id=${pid} AND s.entity_id=${entity.id} AND (u.status IN ('pending','processing','failed') OR EXISTS(SELECT 1 FROM usage_invoice_adjustments a WHERE a.project_id=u.project_id AND a.closed_period_id=u.id AND a.status IN ('pending','processing','failed'))))
+ OR EXISTS(
+  SELECT 1 FROM usage_windows w
+  JOIN subscriptions s ON s.project_id=w.project_id AND s.id=w.subscription_id
+  JOIN plan_items pi ON pi.project_id=w.project_id AND pi.id=w.anchor_plan_item_id
+  JOIN price_components pc ON pc.project_id=pi.project_id AND pc.plan_item_id=pi.id AND pc.component_kind='metered_overage'
+  WHERE w.project_id=${pid} AND s.entity_id=${entity.id} AND pi.overage_policy='allowed'
+   AND w.window_end_at<=now() AND NOT EXISTS (
+    SELECT 1 FROM usage_invoice_periods p WHERE p.project_id=w.project_id AND p.subscription_id=w.subscription_id
+     AND p.plan_item_id=w.anchor_plan_item_id AND p.period_start_at=w.window_start_at AND p.period_end_at=w.window_end_at AND p.segment=0))
  OR EXISTS(SELECT 1 FROM subscription_changes sc JOIN subscriptions s ON sc.project_id=s.project_id AND sc.subscription_id=s.id WHERE sc.project_id=${pid} AND s.entity_id=${entity.id} AND sc.status IN ('pending','processing'))
  `,
 				);

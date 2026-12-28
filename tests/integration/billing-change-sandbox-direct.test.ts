@@ -71,7 +71,7 @@ let sandboxContext: {
 	environment: "sandbox";
 };
 
-async function billingChanges() {
+function billingPort() {
 	const registry = createProviderRegistry({
 		connections: fixtureConnections(context.env.connectionFixtures),
 		getRepository: () => context.repository,
@@ -88,6 +88,10 @@ async function billingChanges() {
 		providers: projectProviderServiceResolver(registry),
 		capabilityReads: createProviderCapabilityReads({ registry, facts: context.repository }),
 	});
+	return port;
+}
+async function billingChanges() {
+	const port = billingPort();
 	if (!port.changes) throw new Error("Billing changes port missing");
 	return port.changes;
 }
@@ -337,6 +341,35 @@ localDescribe("direct sandbox billing changes", () => {
 		expect(await context.sql`SELECT id FROM catalog_revisions`).toHaveLength(1);
 	});
 
+	it("rejects a console entity create that races another editor", async () => {
+		const service = billingPort();
+		const parameters = ["existing"];
+		const command = { ...sandboxContext, parameters, query: {}, idempotencyKey: null };
+		await context.repository.customers.create(
+			sandboxProject,
+			"existing",
+			{ name: "Existing" },
+			"operator",
+		);
+		const matches = await service.dispatch({
+			...command,
+			operation: "customers.list",
+			parameters: [],
+			query: { q: "Existing" },
+			body: undefined,
+		});
+		expect(matches.body).toMatchObject({ success: true, data: { items: [{ name: "Existing" }] } });
+		const create = (kind: string) =>
+			service.dispatch({
+				...command,
+				operation: "entities.write",
+				body: { externalId: "team", kind },
+			});
+		expect((await create("workspace")).status).toBe(201);
+		expect((await create("replacement")).status).toBe(409);
+		const list = await service.dispatch({ ...command, operation: "entities", body: undefined });
+		expect(list.body).toMatchObject({ data: [{ kind: "workspace", version: 1 }] });
+	});
 	it("requires reviewed customer changes and rejects a stale entity snapshot", async () => {
 		const changes = await billingChanges();
 		const parameters = ["customer-edit"];

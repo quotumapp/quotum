@@ -55,7 +55,9 @@ export async function dispatchExtendedBilling(
 			);
 		case "entities.write":
 			return ok(
-				await controls.createEntity(project, { billingAccountId, ...parse(entityBody) }),
+				c.reviewedEntityUpsert
+					? await controls.createEntity(project, { billingAccountId, ...parse(entityBody) })
+					: await controls.insertNewEntity(project, { billingAccountId, ...parse(entityBody) }),
 				201,
 			);
 		case "grants.create": {

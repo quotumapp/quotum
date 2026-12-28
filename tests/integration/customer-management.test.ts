@@ -96,6 +96,15 @@ describeLocalPostgres(describe, describe.skip)("Customer management", () => {
 			),
 		).toEqual([1, 2, 3]);
 	});
+	it("takes ownership of the same provider email exactly once", async () => {
+		const request = client();
+		const email = "contact@example.net";
+		await ensureCustomer(ctx.db as never, project.projectInstanceId, "zoom", email);
+		await request(path, "PUT", { email });
+		await request(path, "PUT", { email });
+		await ensureCustomer(ctx.db as never, project.projectInstanceId, "zoom", "another@example.net");
+		expect(await request(`${path}/profile`)).toMatchObject({ email, version: 2 });
+	});
 	it("paginates tied creation times, escapes search and combines filters", async () => {
 		const request = client();
 		for (const name of ["Zo_1", "Zo_2", "Zoe"]) await request(`${path}${name}`, "PUT", { name });

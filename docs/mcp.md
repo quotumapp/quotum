@@ -437,6 +437,10 @@ still checks live consent, role, scope, target and proposal state.
 
 ### Workflow tools
 
+Remote merchant connections can use `list_customers` for directory filters and
+`get_customer_profile` for the [profile and version](customer-management.md).
+Email and metadata require opt-in. Both tools require a selected project and environment.
+
 Each authenticated remote request builds these tools from the live grant, token scopes, role and
 deployment flags. Mutation tools appear only when at least one action is currently allowed.
 `execute_quotum_change` appears only when direct execution is fully available.
@@ -1246,8 +1250,6 @@ default) with `nextCursor`. The server never follows a cursor on its own.
 | Tool | Reads |
 | --- | --- |
 | `get_project_stats` | Store events and projection jobs by status, subscriptions needing attention, latest provider events |
-| `list_customers` | Remote customer directory with plan, status, provider and date filters. Email requires opt-in |
-| `get_customer_profile` | Remote [customer management](customer-management.md) profile and version. Email and metadata require opt-in |
 | `find_customer` | Prefix search across account, customer, provider, transaction and order ids. `email` only with `includeEmail` |
 | `get_customer_overview` | Customer detail, billing summary and effective controls. Each section is data or an error. `email` only with `includeEmail` |
 | `get_controls` | Effective spend and usage limits for an account or entity |

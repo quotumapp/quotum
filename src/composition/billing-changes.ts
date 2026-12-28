@@ -140,6 +140,7 @@ export function createBillingChangesPort(
 		projectInstanceId: context.projectInstanceId,
 		actor: context.actor,
 		operation: descriptor(input).action,
+		...(input.action === "entities.write" ? { reviewedEntityUpsert: true as const } : {}),
 		parameters: input.parameters,
 		body: input.body,
 		query: {},

@@ -223,8 +223,8 @@ const readDefinitions = [
 			provider: adminFilterFields.provider,
 			status: z.enum(subscriptionStatuses).optional(),
 			sort: z.enum(["oldest", "newest"]).optional(),
-			from: adminFilterFields.from,
-			to: adminFilterFields.to,
+			from: storableDateTime.optional(),
+			to: storableDateTime.optional(),
 			includeEmail: includeEmailField,
 		}),
 		request: ({ includeEmail, ...query }) => ({

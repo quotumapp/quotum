@@ -213,6 +213,14 @@ const catalogOperations: readonly string[] = merchantMcpReadDescriptors.map(
 );
 
 describe("remote merchant MCP reads", () => {
+	it("validates directory timestamps with the same offset requirement as the server", () => {
+		const list = merchantMcpReadDescriptors.find((item) => item.tool === "list_customers");
+		if (!list) throw Error("missing list_customers");
+		expect(() => list.parse({ ...target, from: "2026-01-01" })).toThrow();
+		expect(list.parse({ ...target, from: "2026-01-01T00:00:00Z" }).command.query.from).toBe(
+			"2026-01-01T00:00:00Z",
+		);
+	});
 	it("derives its exact registry and inventory from one canonical descriptor list", () => {
 		expect(merchantMcpReadDescriptors).toHaveLength(21);
 		expect(merchantMcpReadInventory).toEqual(

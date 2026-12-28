@@ -44,7 +44,7 @@ import { readDefaultPlanTarget } from "./default-plan-grants";
 import { defaultPlanReadVersionSql } from "./default-plan-sql";
 import { recordUsageAlertTriggered } from "./domain-event-facts";
 import { featureNotMetered } from "./feature-errors";
-import { ensureCustomer } from "./identities";
+import { ensureCustomer, lockCustomer } from "./identities";
 import { desiredLicensePoolsSql, syncLicensePools } from "./license-pools";
 import { executeOne, executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
@@ -242,6 +242,7 @@ export class ControlsEnterpriseRepository
 				tx,
 				projectId,
 				requiredText(input.billingAccountId, "billingAccountId", 200),
+				true,
 			);
 			const row = await executeOne<EntityDbRow>(
 				tx,
@@ -303,7 +304,7 @@ export class ControlsEnterpriseRepository
 	): Promise<UsageAlertRecord> {
 		return await this.transaction(async (tx) => {
 			const projectId = project.projectInstanceId;
-			const customer = await requireCustomer(tx, projectId, input.billingAccountId);
+			const customer = await requireCustomer(tx, projectId, input.billingAccountId, true);
 			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId ?? null, true);
 			const feature = await requireFeature(tx, projectId, input.featureKey);
 			const cadence = controlCadence(input.interval, input.intervalCount, "Usage alert");
@@ -513,7 +514,7 @@ export class ControlsEnterpriseRepository
 	): Promise<AutoTopupPolicyRecord> {
 		return await this.transaction(async (tx) => {
 			const projectId = project.projectInstanceId;
-			const customer = await requireCustomer(tx, projectId, input.billingAccountId);
+			const customer = await requireCustomer(tx, projectId, input.billingAccountId, true);
 			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId ?? null, true);
 			const feature = await requireFeature(tx, projectId, input.featureKey);
 			const threshold = canonicalDecimal(
@@ -1114,7 +1115,7 @@ export class ControlsEnterpriseRepository
 	): Promise<LicenseAssignmentRecord> {
 		return await this.transaction(async (tx) => {
 			const projectId = project.projectInstanceId;
-			const customer = await requireCustomer(tx, projectId, input.billingAccountId);
+			const customer = await requireCustomer(tx, projectId, input.billingAccountId, true);
 			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId, true);
 			if (entity === null)
 				throw new NotFoundBillingError("Entity was not found", "ENTITY_NOT_FOUND");
@@ -1975,8 +1976,9 @@ async function requireCustomer(
 	executor: QueryExecutor,
 	projectId: string,
 	billingAccountId: string,
+	lock = false,
 ): Promise<{ id: string }> {
-	const row = await findCustomer(executor, projectId, billingAccountId);
+	const row = await (lock ? lockCustomer : findCustomer)(executor, projectId, billingAccountId);
 	if (row === null)
 		throw new NotFoundBillingError("Billing account was not found", "BILLING_ACCOUNT_NOT_FOUND");
 	return row;

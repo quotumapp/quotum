@@ -155,6 +155,8 @@ export type MerchantBillingOperation = (
 	| typeof mcpBillingOperations
 )[number][2];
 export interface MerchantBillingCommand {
+	/** Only the legacy MCP proposal flow has a checked entity list snapshot. Console creation must be insert-only. */
+	reviewedEntityUpsert?: true;
 	/** Server-owned options used only by preview operations for MCP proposals. */
 	previewOptions?: PreviewOptions;
 	operation: MerchantBillingOperation;

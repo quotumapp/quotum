@@ -9,6 +9,18 @@ const preview = (action: string, body: unknown = {}) => ({
 });
 
 describe("MCP approval settings", () => {
+	it("always requires review for profile and versioned entity changes", () => {
+		for (const action of ["customers.create", "customers.update", "entities.edit"]) {
+			for (const additive of [true, false])
+				expect(
+					coversPreview(
+						[action, "entities.write.update", "entities.write.new"],
+						preview(action),
+						additive,
+					),
+				).toBe(false);
+		}
+	});
 	it("matches the classified entity or catalog operation independently", () => {
 		for (const [action, create, other] of [
 			["entities.write", "entities.write.new", "entities.write.update"],
