@@ -59,6 +59,13 @@ import { listAccountReferralsQuerySchema } from "../app/referral-routes";
 import type { ProjectProviderServiceResolver } from "../app/types";
 import { refuseEmbeddedCheckout, refuseRefund } from "../billing/commercial";
 import {
+	contact,
+	directoryQuery,
+	entityEdit,
+	preferenceEdit,
+	profileEdit,
+} from "../billing/customer-management";
+import {
 	BillingError,
 	classifyBillingError,
 	InvalidRequestError,
@@ -204,6 +211,28 @@ export function createMerchantBillingPort(
 				);
 			case "stats":
 				return ok(await reader.getStatsSummary(project, queries.parseStatsSummaryQuery(query)));
+			case "customers.list":
+				return ok(await repo.customers.directory(project, parse(directoryQuery, command.query)));
+			case "customers.profile":
+				return ok(await repo.customers.profile(project, account()));
+			case "customers.create":
+				return ok(
+					await repo.customers.create(project, account(), parse(contact, command.body), actor),
+				);
+			case "customers.update":
+				return ok(
+					await repo.customers.update(project, account(), parse(profileEdit, command.body), actor),
+				);
+			case "entities.edit":
+				return ok(
+					await repo.customers.entity(
+						project,
+						account(),
+						event,
+						parse(entityEdit, command.body),
+						actor,
+					),
+				);
 			case "customers.search":
 				return list(await reader.searchCustomers(project, queries.parseCustomerSearchQuery(query)));
 			case "customers.account":
@@ -294,12 +323,25 @@ export function createMerchantBillingPort(
 				);
 			case "account.summary":
 				return ok(await repo.getCustomerBillingSummary(project, account()));
+			case "invoices.preferences":
+			case "invoices.details":
 			case "invoices.list":
 			case "invoices.templates":
 			case "invoices.preview":
 			case "invoices.execute": {
 				const ar = input.invoicing;
 				if (!ar) throw new BillingError("Invoicing unavailable", "INVOICING_DISABLED", 403);
+				if (command.operation === "invoices.details")
+					return ok(await ar.details(project, account()));
+				if (command.operation === "invoices.preferences")
+					return ok(
+						await ar.savePreferences(
+							project,
+							account(),
+							parse(preferenceEdit, command.body),
+							actor,
+						),
+					);
 				if (command.operation === "invoices.list")
 					return ok({
 						invoicingEnabled: ar.enabled.includes(project.projectInstanceId),

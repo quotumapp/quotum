@@ -13,6 +13,7 @@ consult the generated contract rather than applying the billing envelope to ever
 
 ## Topic guides
 
+- [Customer management](customer-management.md) covers directory filters, profiles, entity archival and billing preferences.
 - [Stripe invoicing and receivables](invoicing.md) covers invoice actions, collection terms and aging.
 
 This guide covers what every `/v1` call shares, read-only credentials, the backend SDK and the

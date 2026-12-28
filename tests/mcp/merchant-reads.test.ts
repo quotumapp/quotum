@@ -67,6 +67,18 @@ const toolCalls: Readonly<
 		}
 	>
 > = {
+	list_customers: {
+		operation: "customers.list",
+		arguments: { q: "Acme" },
+		parameters: [],
+		query: { q: "Acme", limit: "10" },
+	},
+	get_customer_profile: {
+		operation: "customers.profile",
+		arguments: { billingAccountId: "acct" },
+		parameters: ["acct"],
+		query: {},
+	},
 	get_customer_detail: {
 		operation: "customers.detail",
 		arguments: { customerId },
@@ -202,12 +214,12 @@ const catalogOperations: readonly string[] = merchantMcpReadDescriptors.map(
 
 describe("remote merchant MCP reads", () => {
 	it("derives its exact registry and inventory from one canonical descriptor list", () => {
-		expect(merchantMcpReadDescriptors).toHaveLength(19);
+		expect(merchantMcpReadDescriptors).toHaveLength(21);
 		expect(merchantMcpReadInventory).toEqual(
 			merchantMcpReadDescriptors.map(({ tool, operation }) => ({ tool, operation })),
 		);
-		expect(new Set(merchantMcpReadDescriptors.map(({ tool }) => tool)).size).toBe(19);
-		expect(new Set(catalogOperations).size).toBe(19);
+		expect(new Set(merchantMcpReadDescriptors.map(({ tool }) => tool)).size).toBe(21);
+		expect(new Set(catalogOperations).size).toBe(21);
 		for (const descriptor of merchantMcpReadDescriptors) {
 			expect(toolCalls[descriptor.tool].operation).toBe(descriptor.operation);
 		}
@@ -328,7 +340,7 @@ describe("remote merchant MCP reads", () => {
 			});
 			expect(command?.query).not.toHaveProperty("includeRawPayload");
 		}
-		expect(resolvedTargets).toHaveLength(19);
+		expect(resolvedTargets).toHaveLength(21);
 		for (const resolved of resolvedTargets) expect(resolved).toEqual(target);
 	});
 

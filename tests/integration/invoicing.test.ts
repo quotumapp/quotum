@@ -97,7 +97,12 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 					{ id: "old", status: "archived", nickname: "Q", version: 2 },
 				],
 			}),
-			retrieve: async (id: string) => ({ id, nickname: "Custom", status: "active", version: 2 }),
+			retrieve: async (id: string) => ({
+				id,
+				nickname: "Custom",
+				status: id === "old" ? "archived" : "active",
+				version: 2,
+			}),
 		},
 		taxRates: { retrieve: async (id: string) => ({ id, active: true }) },
 		subscriptions: {
@@ -143,6 +148,9 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 			},
 		},
 		customers: {
+			listTaxIds: () => ({
+				autoPagingToArray: async () => [{ type: "eu_vat", value: "FR001234" }],
+			}),
 			create: async () => ({ id: "cus_new" }),
 			retrieve: async () => customer,
 			update: async () => {
@@ -304,6 +312,50 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		invoices.set("in_a", invoice("in_a"));
 		await service.sync(pid, { ...owner, external: "cus_a" }, stripe as unknown as Stripe, "in_a");
 	});
+	it("keeps contacts separate and resolves customer defaults only for new documents", async () => {
+		const saved = { version: 1, preferences: { netTermsDays: 15, invoiceTemplateId: "live" } };
+		expect(await service.details(project, account)).toMatchObject({
+			version: 1,
+			preferences: {},
+			contact: { email: customer.email, taxIds: [{ type: "eu_vat", last4: "1234" }] },
+		});
+		await expect(
+			service.savePreferences(
+				project,
+				account,
+				{ version: 1, preferences: { invoiceTemplateId: "old" } },
+				"operator",
+			),
+		).rejects.toThrow("archived");
+		expect(await service.savePreferences(project, account, saved, "operator")).toMatchObject({
+			...saved,
+			version: 2,
+		});
+		await expect(service.savePreferences(project, account, saved, "operator")).rejects.toThrow(
+			"Reload",
+		);
+		const action = {
+			kind: "create",
+			reason: "Test defaults",
+			currency: "usd",
+			addLines: [{ amountMinor: 1200, description: "Service" }],
+		} as const;
+		expect(
+			(await service.review(project, account, { ...action, addLines: [...action.addLines] }))
+				.preview,
+		).toMatchObject({ netTermsDays: 15, template: { id: "live" } });
+		expect(
+			(
+				await service.review(project, account, {
+					...action,
+					addLines: [...action.addLines],
+					netTermsDays: 60,
+				})
+			).preview.netTermsDays,
+		).toBe(60);
+		expect((await list()).items[0]?.status).toBe("open");
+		expect(calls).not.toContain("details");
+	});
 	const list = () => service.repo.list(pid, { billingAccountId: account, limit: 5 });
 	async function perform(action: InvoiceAction, key: string) {
 		const { preview } = await service.review(project, account, action);
@@ -383,6 +435,19 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		const headers = new Headers(authHeaders());
 		expect((await testRequest(app, "/v1/admin/invoices", { headers })).status).toBe(403);
 		headers.set("X-Billing-Operator-Key", context.env.operatorApiKey ?? "");
+		const preferencesPath = `/v1/admin/billing-accounts/${account}/invoice-preferences`;
+		const details = await testRequest(app, preferencesPath, { headers });
+		expect((await details.json()).data.contact.email).toBe(customer.email);
+		const saved = await testRequest(app, preferencesPath, {
+			method: "PUT",
+			headers: {
+				"X-Billing-Actor": "agent",
+				"content-type": "application/json",
+				...Object.fromEntries(headers),
+			},
+			body: JSON.stringify({ version: 1, preferences: { netTermsDays: 45 } }),
+		});
+		expect((await saved.json()).data).toEqual({ version: 2, preferences: { netTermsDays: 45 } });
 		const read = await testRequest(app, "/v1/admin/invoices", { headers });
 		expect(read.status).toBe(200);
 		expect((await read.json()).data).toMatchObject({

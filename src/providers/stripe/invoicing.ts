@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import Stripe from "stripe";
+import type { InvoicePreferences } from "../../billing/customer-management";
 import { BillingError } from "../../billing/errors";
 import {
 	composeInvoice,
@@ -14,6 +15,7 @@ import {
 	providerOperationReceipt,
 	RejectedProviderWrite,
 } from "../../billing/provider-operations";
+import { CustomerManagement } from "../../db/repository/customer-management";
 import {
 	type DocumentKind,
 	type InvoiceOwner,
@@ -180,11 +182,61 @@ export class StripeInvoicing {
 			.filter((t) => t.status === "active")
 			.map((t) => ({ id: t.id, name: t.nickname, version: t.version }));
 	}
+	private async defaults(pid: string, id: string) {
+		const row = await executeOne<{ version: number; preferences: InvoicePreferences }>(
+			this.database,
+			sql`SELECT profile_version AS version,invoice_preferences AS preferences FROM customers WHERE project_id=${pid} AND id=${id} AND erased_at IS NULL`,
+		);
+		if (!row) refuse("Billing account unavailable");
+		return row;
+	}
+	async details(project: ProjectInstanceContext, account: string) {
+		const { stripe, config } = await this.context(project);
+		const pid = project.projectInstanceId;
+		const owner = await this.repo.owner(pid, account, config.accountIdentity);
+		const row = await this.defaults(pid, owner.id);
+		if (!owner.external) return { ...row, contact: null };
+		const customer = await stripe.customers.retrieve(owner.external);
+		if (customer.deleted) refuse("Stripe customer was deleted");
+		const taxIds = await stripe.customers
+			.listTaxIds(owner.external, { limit: 100 })
+			.autoPagingToArray({ limit: 1000 });
+		return {
+			...row,
+			contact: {
+				name: customer.name ?? null,
+				email: customer.email ?? null,
+				address: customer.address ?? null,
+				taxExempt: customer.tax_exempt ?? "none",
+				taxIds: taxIds.map((t) => ({ type: t.type, last4: t.value.slice(-4) })),
+			},
+		};
+	}
+	async savePreferences(
+		project: ProjectInstanceContext,
+		account: string,
+		edit: { version: number; preferences: InvoicePreferences },
+		actor: string,
+	) {
+		const { stripe, config } = await this.context(project);
+		await this.repo.owner(project.projectInstanceId, account, config.accountIdentity);
+		const template = edit.preferences.invoiceTemplateId;
+		if (template && (await stripe.invoiceRenderingTemplates.retrieve(template)).status !== "active")
+			refuse("Invoice template is archived");
+		return new CustomerManagement(this.database).savePreferences(
+			project,
+			account,
+			edit.version,
+			edit.preferences,
+			actor,
+		);
+	}
 	async review(
 		project: ProjectInstanceContext,
 		account: string,
 		action: InvoiceAction,
 		tokenToVerify?: string,
+		pinnedTrial = false,
 	) {
 		// Pin Stripe's proration calculation for both execution reviews. The timestamp
 		// occupies eight hex digits of the 64-digit token and is bound into its digest.
@@ -288,14 +340,19 @@ export class StripeInvoicing {
 			(await store.hasActiveBasePlan(project, account))
 		)
 			refuse("An active base plan already exists");
-		const contract = plan
-			? await executeOne<{ terms: import("../../billing/invoicing").InvoiceTerms }>(
-					this.database,
-					sql`SELECT terms->'terms'->'collection' terms FROM enterprise_contracts WHERE project_id=${pid} AND customer_id=${owner.id} AND plan_version_id=${plan.planVersionId}::bigint AND terms->'collectionApproved'='true'::jsonb AND status='published' AND effective_at<=now() AND (expires_at IS NULL OR expires_at>now()) ORDER BY effective_at DESC, version DESC,id DESC LIMIT 1`,
-				)
-			: null;
+		const contract =
+			plan && !pinnedTrial
+				? await executeOne<{ terms: import("../../billing/invoicing").InvoiceTerms }>(
+						this.database,
+						sql`SELECT terms->'terms'->'collection' terms FROM enterprise_contracts WHERE project_id=${pid} AND customer_id=${owner.id} AND plan_version_id=${plan.planVersionId}::bigint AND terms->'collectionApproved'='true'::jsonb AND status='published' AND effective_at<=now() AND (expires_at IS NULL OR expires_at>now()) ORDER BY effective_at DESC, version DESC,id DESC LIMIT 1`,
+					)
+				: null;
 		if (contract?.terms && contract.terms.collectionMethod !== "send_invoice")
 			refuse("Contract requires automatic collection");
+		const defaults =
+			!pinnedTrial && (recurring || action.kind === "create" || action.kind === "reissue")
+				? (await this.defaults(pid, owner.id)).preferences
+				: {};
 		const terms = recurring ? { ...contract?.terms, ...recurring } : null;
 		if (existing && terms?.issueMethod === "draft") refuse("An immediate change must be finalized");
 		if ((terms?.issueMethod === "send" || recurring?.kind === "start_trial") && !customer?.email)
@@ -330,7 +387,8 @@ export class StripeInvoicing {
 				: ((original?.default_tax_rates ?? existing?.default_tax_rates)?.map((r) => r.id) ?? []);
 		const templateId =
 			terms?.invoiceTemplateId ??
-			("invoiceTemplateId" in action ? action.invoiceTemplateId : undefined);
+			("invoiceTemplateId" in action ? action.invoiceTemplateId : undefined) ??
+			defaults.invoiceTemplateId;
 		const template = templateId
 			? await stripe.invoiceRenderingTemplates.retrieve(templateId)
 			: null;
@@ -442,6 +500,7 @@ export class StripeInvoicing {
 			netTermsDays:
 				terms?.netTermsDays ??
 				("netTermsDays" in action ? action.netTermsDays : undefined) ??
+				defaults.netTermsDays ??
 				existing?.days_until_due ??
 				30,
 			issueMethod:
@@ -564,6 +623,7 @@ export class StripeInvoicing {
 		previewToken: string,
 		key: string,
 		actor: string,
+		pinnedTrial = false,
 	) {
 		const pid = project.projectInstanceId;
 		const { config } = await this.context(project);
@@ -577,7 +637,7 @@ export class StripeInvoicing {
 				throw new BillingError("Invoice request changed", "IDEMPOTENCY_CONFLICT", 409);
 			return providerOperationReceipt(await this.operations.get(project, account, previous.id));
 		}
-		const review = await this.review(project, account, action, previewToken);
+		const review = await this.review(project, account, action, previewToken, pinnedTrial);
 		if (
 			review.preview.previewToken !== previewToken ||
 			review.config.versionId !== config.versionId
@@ -633,7 +693,13 @@ export class StripeInvoicing {
 				},
 			},
 			write: async (op) => {
-				const current = await this.review(project, account, action, previewToken).catch(() => {
+				const current = await this.review(
+					project,
+					account,
+					action,
+					previewToken,
+					pinnedTrial,
+				).catch(() => {
 					throw new RejectedProviderWrite("INVOICE_PREVIEW_STALE");
 				});
 				if (current.preview.previewToken !== previewToken)

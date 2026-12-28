@@ -14,6 +14,18 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Customer management
+
+Upgrading from v0.44.0 changes `002_billing_core.sql` and `003_metering_and_pricing.sql`.
+Pause writers and workers, back up the old database and use the [fresh baseline restore](#stored-job-provider-identity)
+before starting the new version. Disposable databases can be recreated. Preserve customer
+and entity IDs, email, metadata and existing invoice snapshots. Compare the restored rows
+and check that profile and entity versions start at 1, existing emails remain provider-managed,
+invoice preferences are empty, entities have no archive time and `customer_changes` is empty.
+Verify [profile reads and directory paging](customer-management.md) before resuming traffic.
+There are no new environment variables. To roll back, restore the old backup and old image.
+Writes made after the backup must be reconciled separately.
+
 ## Stripe invoicing and receivables
 
 Back up and restore populated deployments using the [baseline procedure](#stored-job-provider-identity).

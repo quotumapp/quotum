@@ -77,7 +77,7 @@ export class ControlsEnterpriseRepository
 				projectId,
 				requiredText(input.billingAccountId, "billingAccountId", 200),
 			);
-			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId ?? null);
+			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId ?? null, true);
 			const normalized = await normalizeControlInput(tx, projectId, input);
 			await executeOne(
 				tx,
@@ -214,11 +214,16 @@ export class ControlsEnterpriseRepository
 					${requiredText(input.kind, "kind", 120)}, ${jsonb(input.metadata ?? {})}
 				)
 				ON CONFLICT (project_id, customer_id, external_id) DO UPDATE SET
-					kind = EXCLUDED.kind, metadata = EXCLUDED.metadata, updated_at = now()
-				RETURNING id, external_id, kind, metadata, created_at, updated_at
+					kind = EXCLUDED.kind, metadata = EXCLUDED.metadata, updated_at = now(),version=entities.version+1
+				WHERE entities.archived_at IS NULL
+				RETURNING id, external_id, kind, metadata, created_at, updated_at, version, archived_at
 			`,
 		);
-		if (row === null) throw new Error("Entity could not be persisted");
+		if (row === null)
+			throw new PersistenceConflictError(
+				"Restore the archived entity first",
+				"ENTITY_STATE_CONFLICT",
+			);
 		return entityRecord(row);
 	}
 
@@ -247,7 +252,7 @@ export class ControlsEnterpriseRepository
 						${requiredText(input.kind, "kind", 120)}, ${jsonb(input.metadata ?? {})}
 					)
 					ON CONFLICT (project_id, customer_id, external_id) DO NOTHING
-					RETURNING id, external_id, kind, metadata, created_at, updated_at
+					RETURNING id, external_id, kind, metadata, created_at, updated_at, version, archived_at
 				`,
 			);
 			if (row === null) throw new PersistenceConflictError("Entity already exists");
@@ -258,15 +263,16 @@ export class ControlsEnterpriseRepository
 	async listEntities(
 		project: ProjectInstanceContext,
 		billingAccountId: string,
+		includeArchived = false,
 	): Promise<EntityRecord[]> {
 		const projectId = project.projectInstanceId;
 		const customer = await requireCustomer(this.database, projectId, billingAccountId);
 		const rows = await executeRows<EntityDbRow>(
 			this.database,
 			drizzleSql`
-				SELECT id, external_id, kind, metadata, created_at, updated_at
+				SELECT id, external_id, kind, metadata, created_at, updated_at, version, archived_at
 				FROM entities
-				WHERE project_id = ${projectId} AND customer_id = ${customer.id}
+				WHERE project_id = ${projectId} AND customer_id = ${customer.id} AND (${includeArchived} OR archived_at IS NULL)
 				ORDER BY created_at, id
 			`,
 		);
@@ -283,7 +289,7 @@ export class ControlsEnterpriseRepository
 		const row = await executeOne<EntityDbRow>(
 			this.database,
 			drizzleSql`
-			SELECT id, external_id, kind, metadata, created_at, updated_at FROM entities
+			SELECT id, external_id, kind, metadata, created_at, updated_at, version, archived_at FROM entities
 			WHERE project_id = ${projectId} AND customer_id = ${customer.id} AND external_id = ${externalId}
 		`,
 		);
@@ -298,7 +304,7 @@ export class ControlsEnterpriseRepository
 		return await this.transaction(async (tx) => {
 			const projectId = project.projectInstanceId;
 			const customer = await requireCustomer(tx, projectId, input.billingAccountId);
-			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId ?? null);
+			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId ?? null, true);
 			const feature = await requireFeature(tx, projectId, input.featureKey);
 			const cadence = controlCadence(input.interval, input.intervalCount, "Usage alert");
 			const threshold = canonicalDecimal(input.thresholdValue, "thresholdValue", 9);
@@ -508,7 +514,7 @@ export class ControlsEnterpriseRepository
 		return await this.transaction(async (tx) => {
 			const projectId = project.projectInstanceId;
 			const customer = await requireCustomer(tx, projectId, input.billingAccountId);
-			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId ?? null);
+			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId ?? null, true);
 			const feature = await requireFeature(tx, projectId, input.featureKey);
 			const threshold = canonicalDecimal(
 				input.thresholdQuantity,
@@ -1109,7 +1115,7 @@ export class ControlsEnterpriseRepository
 		return await this.transaction(async (tx) => {
 			const projectId = project.projectInstanceId;
 			const customer = await requireCustomer(tx, projectId, input.billingAccountId);
-			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId);
+			const entity = await resolveEntity(tx, projectId, customer.id, input.entityId, true);
 			if (entity === null)
 				throw new NotFoundBillingError("Entity was not found", "ENTITY_NOT_FOUND");
 			const quantity = boundedInteger(input.quantity, "quantity", 1, 1_000_000);
@@ -1921,6 +1927,8 @@ async function normalizeControlInput(
 }
 
 interface EntityDbRow {
+	version: number;
+	archived_at: Date | string | null;
 	id: string | number | bigint;
 	external_id: string;
 	kind: string;
@@ -1979,11 +1987,12 @@ async function resolveEntity(
 	projectId: string,
 	customerId: string,
 	externalId: string | null,
+	forWrite = false,
 ): Promise<{ id: string; external_id: string } | null> {
 	if (externalId === null) return null;
 	const row = await executeOne<{ id: string; external_id: string }>(
 		executor,
-		drizzleSql`SELECT id, external_id FROM entities WHERE project_id = ${projectId} AND customer_id = ${customerId} AND external_id = ${requiredText(externalId, "entityId", 200)} LIMIT 1`,
+		drizzleSql`SELECT id, external_id FROM entities WHERE project_id = ${projectId} AND customer_id = ${customerId} AND external_id = ${requiredText(externalId, "entityId", 200)} AND archived_at IS NULL LIMIT 1 ${forWrite ? drizzleSql`FOR SHARE` : drizzleSql``}`,
 	);
 	if (row === null) throw new NotFoundBillingError("Entity was not found", "ENTITY_NOT_FOUND");
 	return row;
@@ -2011,6 +2020,8 @@ async function requireFeature(
 
 function entityRecord(row: EntityDbRow): EntityRecord {
 	return {
+		version: row.version,
+		archivedAt: row.archived_at ? toIso(row.archived_at) : null,
 		id: String(row.id),
 		externalId: row.external_id,
 		kind: row.kind,

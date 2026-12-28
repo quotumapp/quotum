@@ -1246,6 +1246,8 @@ default) with `nextCursor`. The server never follows a cursor on its own.
 | Tool | Reads |
 | --- | --- |
 | `get_project_stats` | Store events and projection jobs by status, subscriptions needing attention, latest provider events |
+| `list_customers` | Remote customer directory with plan, status, provider and date filters. Email requires opt-in |
+| `get_customer_profile` | Remote [customer management](customer-management.md) profile and version. Email and metadata require opt-in |
 | `find_customer` | Prefix search across account, customer, provider, transaction and order ids. `email` only with `includeEmail` |
 | `get_customer_overview` | Customer detail, billing summary and effective controls. Each section is data or an error. `email` only with `includeEmail` |
 | `get_controls` | Effective spend and usage limits for an account or entity |

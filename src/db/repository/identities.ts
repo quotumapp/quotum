@@ -67,7 +67,8 @@ export async function ensureCustomer(
 		INSERT INTO customers (project_id, billing_account_id, email)
 		VALUES (${projectId}, ${billingAccountId}, ${email})
 		ON CONFLICT (project_id, billing_account_id) DO UPDATE SET
-			email = COALESCE(${email}, customers.email),
+			email = CASE WHEN customers.email_managed OR customers.erased_at IS NOT NULL THEN customers.email ELSE COALESCE(${email}, customers.email) END,
+			profile_version=customers.profile_version + CASE WHEN NOT customers.email_managed AND ${email}::text IS NOT NULL AND customers.email IS DISTINCT FROM ${email} THEN 1 ELSE 0 END,
 			updated_at = now()
 		RETURNING id, billing_account_id, (old.id IS NULL) AS created
 	`
@@ -76,7 +77,8 @@ export async function ensureCustomer(
 		SELECT ${projectId}, ${billingAccountId}, ${email}
 		WHERE ${notErased}
 		ON CONFLICT (project_id, billing_account_id) DO UPDATE SET
-			email = COALESCE(${email}, customers.email),
+			email = CASE WHEN customers.email_managed OR customers.erased_at IS NOT NULL THEN customers.email ELSE COALESCE(${email}, customers.email) END,
+			profile_version=customers.profile_version + CASE WHEN NOT customers.email_managed AND ${email}::text IS NOT NULL AND customers.email IS DISTINCT FROM ${email} THEN 1 ELSE 0 END,
 			updated_at = now()
 		RETURNING id, billing_account_id, (old.id IS NULL) AS created
 	`,

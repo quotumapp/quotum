@@ -88,6 +88,7 @@ import { CommercialActionRepository } from "./repository/commercial-actions";
 import { ControlsEnterpriseRepository } from "./repository/controls-enterprise";
 import { CoreBillingRepository } from "./repository/core";
 import { CustomerErasureRepository } from "./repository/customer-erasures";
+import { CustomerManagement } from "./repository/customer-management";
 import { DomainEventDeliveryRepository } from "./repository/domain-events";
 import { GoogleBillingRepository } from "./repository/google";
 import { BillingInsightsRepository } from "./repository/insights";
@@ -265,6 +266,7 @@ export class BillingRepository {
 	private readonly recurringPricing: RecurringPricingRepository;
 	private readonly metering: MeteringBillingRepository;
 	private readonly catalog: CatalogControlPlane;
+	readonly customers: CustomerManagement;
 	readonly controlsEnterprise: ControlsEnterpriseRepository;
 	readonly usageApi: UsageApiRepository;
 	readonly promotions: PromotionRepository;
@@ -303,6 +305,7 @@ export class BillingRepository {
 		this.recurringPricing = new RecurringPricingRepository(database);
 		this.metering = new MeteringBillingRepository(database);
 		this.catalog = new CatalogControlPlane(database);
+		this.customers = new CustomerManagement(database);
 		this.controlsEnterprise = new ControlsEnterpriseRepository(database);
 		this.usageApi = new UsageApiRepository(database);
 		this.promotions = new PromotionRepository(database);

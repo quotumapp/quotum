@@ -215,7 +215,7 @@ async function convertTrial(
 			tax: c.terms.tax,
 			invoiceTemplateId: c.terms.invoiceTemplateId,
 		};
-		const review = await service.review(project, row.account, action);
+		const review = await service.review(project, row.account, action, undefined, true);
 		if (
 			review.config.accountIdentity !== c.providerAccountId ||
 			review.plan?.planVersionId !== c.planVersionId
@@ -228,6 +228,7 @@ async function convertTrial(
 			review.preview.previewToken,
 			key,
 			"trial-conversion",
+			true,
 		);
 		return outcome(receipt);
 	} catch (error) {

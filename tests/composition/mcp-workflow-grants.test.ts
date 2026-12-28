@@ -22,7 +22,7 @@ const PERMISSION_ACTIONS = {
 	"catalog.publish.production": { actions: ["catalog.publish"], target: ["production"] },
 	"operations.write": {
 		actions: list(`
-			contracts.publish migrations.publish commercial.execute controls.write entities.write
+			contracts.publish migrations.publish commercial.execute controls.write customers.create customers.update entities.edit entities.write
 			grants.create grants.revoke debits.create trials.start trials.end alerts.create
 			topups.write topups.reset licenses.assign licenses.release contracts.terminate
 			promotions.create promotions.apple-offers.link promotions.apple-offers.retire promotions.archive

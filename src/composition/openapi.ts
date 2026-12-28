@@ -349,7 +349,8 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		const actor =
 			route.path.endsWith("/provider-operations/:operationId/reconcile") ||
 			((tags.includes("catalog") || tags.includes("controls")) &&
-				!route.path.endsWith("/entities")) ||
+				!route.path.endsWith("/entities") &&
+				!route.path.endsWith("/entities/:entityId")) ||
 			(tags.includes("promotions") && route.path.startsWith("/v1/admin/")) ||
 			(tags.includes("referrals") && route.path.startsWith("/v1/admin/")) ||
 			tags.includes("balance-adjustments") ||
@@ -358,7 +359,8 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 			tags.includes("webhooks") ||
 			route.path.endsWith("/corrections") ||
 			operatorKeyPaths.admin(route.path) ||
-			route.path.endsWith("/invoice-actions");
+			route.path.endsWith("/invoice-actions") ||
+			route.path.endsWith("/invoice-preferences");
 		const paddleCheckout = route.path.endsWith("/providers/paddle/checkout-sessions");
 		const stripeCheckout = route.path.endsWith("/providers/stripe/checkout-sessions");
 		const idempotent =

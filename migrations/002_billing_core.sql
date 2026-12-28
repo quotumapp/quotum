@@ -89,6 +89,10 @@ CREATE TABLE IF NOT EXISTS customers (
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	billing_account_id TEXT NOT NULL,
 	email TEXT,
+	name TEXT,
+	email_managed BOOLEAN NOT NULL DEFAULT false,
+	profile_version INTEGER NOT NULL DEFAULT 1,
+	invoice_preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
 	metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
 	projection_sequence BIGINT NOT NULL DEFAULT 0 CHECK (projection_sequence >= 0),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -103,12 +107,27 @@ CREATE TABLE IF NOT EXISTS customers (
 	affiliate_key_set_at TIMESTAMPTZ,
 	CONSTRAINT customers_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT customers_erased_check CHECK (
-		erased_at IS NULL OR (email IS NULL AND metadata = '{}'::jsonb)
+		erased_at IS NULL OR (email IS NULL AND name IS NULL AND metadata = '{}'::jsonb AND invoice_preferences = '{}'::jsonb)
 	),
 	CONSTRAINT customers_affiliate_key_check CHECK (
 		(affiliate_key IS NULL) = (affiliate_key_set_at IS NULL)
 	)
 );
+
+CREATE INDEX IF NOT EXISTS idx_customer_directory ON customers (project_id, created_at, id) WHERE erased_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_customer_name_search ON customers USING gin (name gin_trgm_ops);
+
+CREATE TABLE IF NOT EXISTS customer_changes (
+	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+	action TEXT NOT NULL,
+	actor TEXT NOT NULL,
+	version INTEGER NOT NULL,
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_customer_changes ON customer_changes (project_id, customer_id, id);
 
 CREATE TABLE IF NOT EXISTS products (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),

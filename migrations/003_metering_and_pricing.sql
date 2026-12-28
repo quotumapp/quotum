@@ -422,6 +422,8 @@ CREATE TABLE IF NOT EXISTS entities (
 	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
 	external_id TEXT COLLATE "C" NOT NULL,
 	kind TEXT COLLATE "C" NOT NULL,
+	archived_at TIMESTAMPTZ,
+	version INTEGER NOT NULL DEFAULT 1,
 	metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),

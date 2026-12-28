@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { contact } from "../billing/customer-management";
 import type { UsageApiServiceLike } from "../billing/usage-api";
+import type { CustomerManagement } from "../db/repository/customer-management";
 import { LENIENT_JSON_PARSE, operationDetail } from "../shared/http";
 import { decimalDigitsQuery } from "../shared/input-bounds";
 import {
@@ -13,16 +15,28 @@ import {
 import { privateProject, rejectCallerProjectSelectorBody } from "./request-context";
 import type { BillingElysia } from "./types";
 
-export function registerUsageReceiptRoutes(app: BillingElysia, service: UsageApiServiceLike): void {
+export function registerUsageReceiptRoutes(
+	app: BillingElysia,
+	service: UsageApiServiceLike,
+	customers: CustomerManagement,
+): void {
 	app.put(
 		"/v1/billing-accounts/:billingAccountId",
-		async ({ params, project }) => ({
+		async ({ params, project, body }) => ({
 			success: true,
-			data: await service.createAccount(privateProject(project), params.billingAccountId),
+			data:
+				body && Object.keys(body).length
+					? await customers.create(
+							privateProject(project),
+							params.billingAccountId,
+							body,
+							"application",
+						)
+					: await service.createAccount(privateProject(project), params.billingAccountId),
 		}),
 		{
 			parse: [LENIENT_JSON_PARSE],
-			body: z.object({}).strict().optional(),
+			body: contact.optional(),
 			params: accountParamsSchema,
 			transform: rejectCallerProjectSelectorBody,
 			detail: operationDetail({

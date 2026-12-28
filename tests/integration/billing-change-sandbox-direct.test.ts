@@ -337,6 +337,46 @@ localDescribe("direct sandbox billing changes", () => {
 		expect(await context.sql`SELECT id FROM catalog_revisions`).toHaveLength(1);
 	});
 
+	it("requires reviewed customer changes and rejects a stale entity snapshot", async () => {
+		const changes = await billingChanges();
+		const parameters = ["customer-edit"];
+		const create = await changes.prepare(sandboxContext, {
+			action: "customers.create",
+			parameters,
+			body: { name: "Company", email: "buyer@example.com" },
+		});
+		expect(changes.canExecuteDirectly?.(create)).toBe(false);
+		expect((await changes.apply(sandboxContext, create, "mcp:customer-create")).status).toBe(200);
+		const update = await changes.prepare(sandboxContext, {
+			action: "customers.update",
+			parameters,
+			body: { name: "Company II", version: 1 },
+		});
+		expect(JSON.stringify(update.before)).not.toContain("buyer@");
+		expect((await changes.apply(sandboxContext, update, "mcp:customer-update")).status).toBe(200);
+		await context.repository.controlsEnterprise.createEntity(sandboxProject, {
+			billingAccountId: "customer-edit",
+			kind: "team",
+			externalId: "alpha",
+		});
+		const edit = await changes.prepare(sandboxContext, {
+			action: "entities.edit",
+			parameters: [...parameters, "alpha"],
+			body: { action: "archive", version: 1 },
+		});
+		expect(changes.canExecuteDirectly?.(edit)).toBe(false);
+		await context.repository.customers.entity(
+			sandboxProject,
+			"customer-edit",
+			"alpha",
+			{ action: "update", version: 1, kind: "org" },
+			"agent",
+		);
+		expect(await changes.apply(sandboxContext, edit, "mcp:customer-archive")).toMatchObject({
+			status: 409,
+			body: { error: { code: "BILLING_CHANGE_STALE" } },
+		});
+	});
 	it("creates new entities insert-only, preserves console upsert, and rejects existing/stale/raced writes", async () => {
 		await context.sql`INSERT INTO customers (project_id, billing_account_id) VALUES (${sandboxProject.projectInstanceId}, 'customer-a')`;
 		const changes = await billingChanges();

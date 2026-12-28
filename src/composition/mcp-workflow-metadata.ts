@@ -141,6 +141,32 @@ const billingActionMetadata: Readonly<Record<string, McpWorkflowActionMetadata>>
 			"Read effective controls with get_controls and current billing configuration with get_billing_configuration.",
 		],
 	}),
+	"customers.create": metadata({
+		title: "Create customer",
+		summary: "Create a billing account with optional contact details and metadata.",
+		parameters: ["billingAccountId"],
+		impact: "Requires browser approval. Identifiers and Stripe billing details stay unchanged.",
+		readiness: ["Check the account with get_customer_profile before proposing a change."],
+		nextSteps: ["Approve the reviewed change in the Quotum console.", commonNextStep],
+	}),
+	"customers.update": metadata({
+		title: "Update customer profile",
+		summary: "Change selected contact fields and metadata using the current profile version.",
+		parameters: ["billingAccountId"],
+		impact: "Requires browser approval. Identifiers and Stripe billing details stay unchanged.",
+		readiness: ["Check the account with get_customer_profile before proposing a change."],
+		nextSteps: ["Approve the reviewed change in the Quotum console.", commonNextStep],
+	}),
+	"entities.edit": metadata({
+		title: "Edit, archive or restore entity",
+		summary: "Edit kind or metadata, archive an unused entity, or restore it by external ID.",
+		parameters: ["billingAccountId", "externalId"],
+		impact: "Requires browser approval. Identifiers and Stripe billing details stay unchanged.",
+		readiness: [
+			"Check the version with get_billing_configuration resource entities and includeArchived=true.",
+		],
+		nextSteps: ["Approve the reviewed change in the Quotum console.", commonNextStep],
+	}),
 	"entities.write": metadata({
 		title: "Create billing entity",
 		summary: "Create a billing entity under a billing account with an external id and kind.",

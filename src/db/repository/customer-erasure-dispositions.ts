@@ -23,6 +23,7 @@ const quantity = "quantities and keys only; holds no direct identifier";
 
 export const customerErasureDispositions = {
 	customers: { kind: "rewrite" },
+	customer_changes: { kind: "delete" },
 	customer_erasures: { kind: "retain", reason: "the receipt of the erasure itself" },
 	provider_customers: { kind: "delete" },
 	provider_customer_unlinks: { kind: "delete" },
@@ -167,6 +168,7 @@ const ofAccount = (context: CustomerErasureContext) =>
 const digestOfId = drizzleSql`encode(sha256(convert_to(target.id::text, 'UTF8')), 'hex')`;
 
 export const deleteBatches: CustomerErasureBatch[] = [
+	deleteBatch("customer_changes", ofCustomer),
 	deleteBatch("projection_sync_jobs", ofCustomer),
 	deleteBatch("domain_events", ofCustomer),
 	deleteBatch("referral_codes", ofCustomer),

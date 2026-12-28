@@ -15,7 +15,7 @@ const CONTROLS_OPERATOR_PATH_PATTERN = /^\/v1\/admin\/(contracts|catalog-migrati
 
 export const operatorKeyPaths = {
 	invoices: (path: string): boolean =>
-		/^\/v1\/admin\/(?:invoices(?:\/|$)|invoice-templates$|billing-accounts\/[^/]+\/invoice-actions(?:\/|$))/.test(
+		/^\/v1\/admin\/(?:invoices(?:\/|$)|invoice-templates$|billing-accounts\/[^/]+\/(?:invoice-actions|invoice-preferences)(?:\/|$))/.test(
 			path,
 		),
 	/** Recovery and reconciliation actions in `src/app/admin-routes.ts`. */

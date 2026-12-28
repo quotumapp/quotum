@@ -675,7 +675,7 @@ export class MeteringBillingRepository extends RepositoryModule {
 		return await this.transaction(async (tx) => {
 			const projectId = project.projectInstanceId;
 			const customer = await ensureCustomer(tx, projectId, input.billingAccountId);
-			const entityId = await resolveEntityId(tx, projectId, customer.id, input.entityId);
+			const entityId = await resolveEntityId(tx, projectId, customer.id, input.entityId, true);
 			const feature = await requireMeteredFeature(tx, projectId, input.featureKey);
 			const quantity = positiveDecimal(input.quantity, "quantity", feature.credit_scale);
 			const inserted = await executeOne<{ id: string | number | bigint }>(
@@ -1965,7 +1965,7 @@ async function resolveMeteringSubject(
 				requireMeteredFeature(tx, projectId, input.featureKey),
 			])
 		)[1];
-	const entityId = await resolveEntityId(tx, projectId, customerId, input.entityId);
+	const entityId = await resolveEntityId(tx, projectId, customerId, input.entityId, true);
 	validateFilters(feature, input.filters);
 	const requestedQuantity = positiveDecimal(input.quantity, "quantity", feature.credit_scale);
 	const [

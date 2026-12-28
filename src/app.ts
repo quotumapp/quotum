@@ -8,6 +8,7 @@ import { registerCatalogRoutes } from "./app/catalog-routes";
 import { registerControlsRoutes } from "./app/controls-routes";
 import { createCredentialAccessGate } from "./app/credential-access";
 import { registerCustomerErasureRoutes } from "./app/customer-erasure-routes";
+import { registerCustomerManagementRoutes } from "./app/customer-management-routes";
 import { registerCustomerRoutes } from "./app/customer-routes";
 import { registerInsightsRoutes } from "./app/insights-routes";
 import { registerInvoiceRoutes } from "./app/invoice-routes";
@@ -630,7 +631,8 @@ export function createApp({
 		},
 	});
 	const usageApi = usageApiService ?? getRepository().usageApi;
-	registerUsageReceiptRoutes(app, usageApi);
+	registerUsageReceiptRoutes(app, usageApi, getRepository().customers);
+	registerCustomerManagementRoutes(app, getRepository().customers);
 	registerMeteringRoutes({
 		app,
 		meteringLimiter: createMeteringLimiter(),

@@ -171,6 +171,7 @@
         "src/db/repository/billing-accounts.ts",
         "src/db/repository/controls-enterprise.ts",
         "src/db/repository/customer-erasures.ts",
+        "src/db/repository/customer-management.ts",
         "src/db/repository/identities.ts",
         "src/db/repository/insights.ts",
         "src/db/repository/invoicing.ts",
@@ -525,6 +526,12 @@
       ]
     },
     {
+      "code": "CUSTOMER_VERSION_CONFLICT",
+      "sources": [
+        "src/db/repository/customer-management.ts"
+      ]
+    },
+    {
       "code": "DISCOUNT_CODE",
       "sources": [
         "src/billing/referrals.ts"
@@ -570,10 +577,24 @@
       ]
     },
     {
+      "code": "ENTITY_IN_USE",
+      "sources": [
+        "src/db/repository/customer-management.ts"
+      ]
+    },
+    {
       "code": "ENTITY_NOT_FOUND",
       "sources": [
         "src/db/repository/controls-enterprise.ts",
+        "src/db/repository/customer-management.ts",
         "src/db/repository/metering-persistence.ts"
+      ]
+    },
+    {
+      "code": "ENTITY_STATE_CONFLICT",
+      "sources": [
+        "src/db/repository/controls-enterprise.ts",
+        "src/db/repository/customer-management.ts"
       ]
     },
     {
