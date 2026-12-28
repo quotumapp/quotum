@@ -1,5 +1,7 @@
 # Customer management
 
+- Document kind: Current behavior
+
 Use a project credential on a trusted backend. The project and environment come from that
 credential. A read-only credential can list customers and read profiles and entities. Console
 edits require `operations.write` and production step-up. Billing account IDs and entity external
