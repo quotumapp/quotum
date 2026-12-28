@@ -97,6 +97,7 @@ function serviceFixture(
 		recurringPlan?: StripeRecurringCheckoutPlan;
 		defaultPaymentMethod?: string | null;
 		finalizedInvoice?: Record<string, unknown>;
+		activationInvoice?: Record<string, unknown>;
 		paidInvoice?: Record<string, unknown>;
 		payInvoiceError?: unknown;
 		/** Database clock pinned for live reconciliation read ordering. */
@@ -164,6 +165,7 @@ function serviceFixture(
 		config: { ...config, ...overrides.config },
 		logger: overrides.logger,
 		client: {
+			retrieveInvoice: async () => overrides.activationInvoice,
 			createCustomer(input) {
 				calls.push({ method: "createCustomer", input });
 				return Promise.resolve({ id: customerId } as Stripe.Customer);
@@ -1864,6 +1866,27 @@ describe("StripeBillingService", () => {
 		});
 	});
 
+	it("only gates invoice-intent updates on an unissued initial invoice", async () => {
+		for (const [status, billing_reason, expected] of [
+			["draft", "subscription_create", "ignored"],
+			["void", "subscription_create", "processed"],
+			["draft", "subscription_cycle", "processed"],
+		] as const) {
+			const sub = subscriptionObject();
+			const { service } = serviceFixture({
+				activationInvoice: { status, billing_reason },
+				webhookEvent: stripeEvent(
+					"customer.subscription.updated",
+					{ ...sub, metadata: { ...sub.metadata, quotum_invoice_intent: "operation" } },
+					"evt_invoice_update",
+				),
+			});
+			expect(
+				(await service.handleWebhook({ rawBody: "{}", signatureHeader: "stripe-signature" }))
+					.status,
+			).toBe(expected);
+		}
+	});
 	it("records subscription updated webhooks through subscription recording", async () => {
 		const { repositoryInputs, service } = serviceFixture({
 			webhookEvent: stripeEvent(

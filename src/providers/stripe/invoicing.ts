@@ -180,7 +180,26 @@ export class StripeInvoicing {
 			.filter((t) => t.status === "active")
 			.map((t) => ({ id: t.id, name: t.nickname, version: t.version }));
 	}
-	async review(project: ProjectInstanceContext, account: string, action: InvoiceAction) {
+	async review(
+		project: ProjectInstanceContext,
+		account: string,
+		action: InvoiceAction,
+		tokenToVerify?: string,
+	) {
+		// Pin Stripe's proration calculation for both execution reviews. The timestamp
+		// occupies eight hex digits of the 64-digit token and is bound into its digest.
+		const now = Math.floor(Date.now() / 1000);
+		const prorationDate =
+			action.kind === "change"
+				? tokenToVerify
+					? Number.parseInt(tokenToVerify.slice(0, 8), 16)
+					: now
+				: undefined;
+		if (
+			prorationDate !== undefined &&
+			(!Number.isInteger(prorationDate) || prorationDate > now + 30 || now - prorationDate > 900)
+		)
+			throw new BillingError("Invoice preview changed", "INVOICE_PREVIEW_STALE", 409);
 		const { stripe, config } = await this.context(project);
 		const pid = project.projectInstanceId;
 		const owner = await this.repo.owner(pid, account, config.accountIdentity);
@@ -272,7 +291,7 @@ export class StripeInvoicing {
 		const contract = plan
 			? await executeOne<{ terms: import("../../billing/invoicing").InvoiceTerms }>(
 					this.database,
-					sql`SELECT terms->'terms'->'collection' terms FROM enterprise_contracts WHERE project_id=${pid} AND customer_id=${owner.id} AND plan_version_id=${plan.planVersionId}::bigint AND status='published' AND effective_at<=now() AND (expires_at IS NULL OR expires_at>now()) ORDER BY effective_at DESC, version DESC,id DESC LIMIT 1`,
+					sql`SELECT terms->'terms'->'collection' terms FROM enterprise_contracts WHERE project_id=${pid} AND customer_id=${owner.id} AND plan_version_id=${plan.planVersionId}::bigint AND terms->'collectionApproved'='true'::jsonb AND status='published' AND effective_at<=now() AND (expires_at IS NULL OR expires_at>now()) ORDER BY effective_at DESC, version DESC,id DESC LIMIT 1`,
 				)
 			: null;
 		if (contract?.terms && contract.terms.collectionMethod !== "send_invoice")
@@ -290,6 +309,7 @@ export class StripeInvoicing {
 			tax?.mode === "automatic" ||
 			(tax?.mode !== "rate" &&
 				(original?.automatic_tax.enabled ??
+					existing?.automatic_tax?.enabled ??
 					(config.taxMode === "registered" || config.taxMode === "test")));
 		if (
 			automatic &&
@@ -307,7 +327,7 @@ export class StripeInvoicing {
 			? [rate.id]
 			: automatic
 				? []
-				: (original?.default_tax_rates.map((r) => r.id) ?? []);
+				: ((original?.default_tax_rates ?? existing?.default_tax_rates)?.map((r) => r.id) ?? []);
 		const templateId =
 			terms?.invoiceTemplateId ??
 			("invoiceTemplateId" in action ? action.invoiceTemplateId : undefined);
@@ -346,6 +366,7 @@ export class StripeInvoicing {
 							items: subItems,
 							default_tax_rates: rates,
 							proration_behavior: existing ? "always_invoice" : "none",
+							proration_date: prorationDate,
 						},
 						automatic_tax: { enabled: automatic },
 					})
@@ -388,6 +409,9 @@ export class StripeInvoicing {
 			(action.kind === "update" && original?.status === "draft");
 		if (editing && owner.external && currency) {
 			const quote = await stripe.invoices.createPreview({
+				// Supplying customer here can pull in its unrelated next subscription.
+				// Keep custom charges isolated from inherited customer discounts in both calls.
+				discounts: "",
 				customer_details: {
 					address: customer?.address
 						? Object.fromEntries(
@@ -416,7 +440,10 @@ export class StripeInvoicing {
 		const preview = {
 			planVersionId: plan?.planVersionId,
 			netTermsDays:
-				terms?.netTermsDays ?? ("netTermsDays" in action ? action.netTermsDays : undefined) ?? 30,
+				terms?.netTermsDays ??
+				("netTermsDays" in action ? action.netTermsDays : undefined) ??
+				existing?.days_until_due ??
+				30,
 			issueMethod:
 				terms?.issueMethod ??
 				("issueMethod" in action ? action.issueMethod : undefined) ??
@@ -449,7 +476,8 @@ export class StripeInvoicing {
 			(customer?.balance !== 0 || original.amount_paid !== original.total || original.total <= 0)
 		)
 			refuse("Resolve existing balance and previous payments before replacing this invoice");
-		const token = invoiceHash({
+		const digest = invoiceHash({
+			prorationDate,
 			terms,
 			items,
 			existing: existing?.items.data.map((i) => i.id),
@@ -465,6 +493,7 @@ export class StripeInvoicing {
 				customer.tax_exempt,
 				customer.email,
 				customer.invoice_settings.default_payment_method,
+				customer.default_source,
 			],
 			source,
 			original: original && [
@@ -472,10 +501,16 @@ export class StripeInvoicing {
 				original.due_date,
 				original.description,
 				original.payment_settings,
+				original.default_payment_method,
+				original.default_source,
 				original.rendering,
 				original.attempt_count,
 			],
 		});
+		const token =
+			prorationDate === undefined
+				? digest
+				: prorationDate.toString(16).padStart(8, "0") + digest.slice(8);
 		return {
 			stripe,
 			config,
@@ -542,7 +577,7 @@ export class StripeInvoicing {
 				throw new BillingError("Invoice request changed", "IDEMPOTENCY_CONFLICT", 409);
 			return providerOperationReceipt(await this.operations.get(project, account, previous.id));
 		}
-		const review = await this.review(project, account, action);
+		const review = await this.review(project, account, action, previewToken);
 		if (
 			review.preview.previewToken !== previewToken ||
 			review.config.versionId !== config.versionId
@@ -569,13 +604,26 @@ export class StripeInvoicing {
 								terms: {
 									collectionMethod: "send_invoice",
 									netTermsDays: review.preview.netTermsDays,
-									tax: review.terms?.tax,
+									tax: review.preview.automaticTax
+										? { mode: "automatic" }
+										: review.preview.taxRateIds.length === 1
+											? { mode: "rate", rateId: review.preview.taxRateIds[0] }
+											: review.terms?.tax,
 									invoiceTemplateId: review.preview.template?.id,
 									issueMethod: review.preview.issueMethod,
 								},
 							}
 						: {}),
 					...("invoiceId" in action ? { invoiceId: action.invoiceId } : {}),
+					...(action.kind === "finalize" ? { send: action.send === true } : {}),
+					...(action.kind === "reissue" && review.original?.status === "paid"
+						? {
+								creditMinor: review.original.total,
+								totalMinor: review.preview.totalMinor,
+								currency: review.preview.currency,
+								send: review.preview.issueMethod === "send",
+							}
+						: {}),
 					...(action.kind === "pay" && action.payment.mode === "external"
 						? { reference: action.payment.reference }
 						: {}),
@@ -585,7 +633,7 @@ export class StripeInvoicing {
 				},
 			},
 			write: async (op) => {
-				const current = await this.review(project, account, action).catch(() => {
+				const current = await this.review(project, account, action, previewToken).catch(() => {
 					throw new RejectedProviderWrite("INVOICE_PREVIEW_STALE");
 				});
 				if (current.preview.previewToken !== previewToken)
@@ -716,6 +764,7 @@ export class StripeInvoicing {
 			const draft = await stripe.invoices.create(
 				{
 					...common,
+					discounts: "",
 					customer: owner.external,
 					currency: preview.currency,
 					collection_method: "send_invoice",
@@ -885,6 +934,7 @@ export class StripeInvoicing {
 			const note = await stripe.creditNotes.create(creditParams(a, original), options("credit"));
 			await save("credit", note.id);
 		}
+		if (a.kind === "reissue" && original) await save("replaced", original.id);
 		const invoice = await fresh();
 		await save("completed", invoice.id);
 		return {

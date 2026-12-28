@@ -845,7 +845,9 @@ export class ControlsEnterpriseRepository
 			await executeOne(
 				tx,
 				drizzleSql`
-				UPDATE enterprise_contracts SET status = 'published', published_at = now(), updated_at = now()
+				UPDATE enterprise_contracts SET status = 'published', published_at = now(), updated_at = now(),
+					terms = CASE WHEN terms->'terms' ? 'collection'
+						THEN terms || '{"collectionApproved":true}'::jsonb ELSE terms END
 				WHERE project_id = ${context.projectId} AND id = ${String(row.id)}::bigint RETURNING id
 			`,
 			);

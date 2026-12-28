@@ -75,10 +75,19 @@ export async function materializeUsageInvoicePeriod(
 				price.id AS price_component_id, item.quantity::text AS included_quantity,
 				price.billing_units::text AS billing_units, price.unit_amount_minor, price.currency,
 				price.pricing_model,price.threshold_amount_minor,
- coalesce((SELECT terms->'terms'->'collection' FROM enterprise_contracts
+				coalesce((
+					SELECT o.request->'terms' FROM provider_operations o
+					JOIN customers c ON c.project_id=o.project_id AND c.billing_account_id=o.billing_account_id
+					WHERE o.project_id=subscription.project_id AND c.id=subscription.customer_id
+						AND o.provider=subscription.provider AND o.provider='stripe'
+						AND (subscription.provider_account_id IS NULL OR o.provider_account_id=subscription.provider_account_id)
+						AND o.checkpoint->>'subscription'=subscription.external_subscription_id
+						AND o.operation IN ('invoice.subscribe','invoice.change') AND o.status='succeeded'
+					ORDER BY o.created_at DESC,o.id DESC LIMIT 1
+				), (SELECT terms->'terms'->'collection' FROM enterprise_contracts
  WHERE project_id=subscription.project_id AND customer_id=subscription.customer_id AND plan_version_id=item.plan_version_id
- AND status='published' AND effective_at<=now() AND (expires_at IS NULL OR expires_at>now())
- ORDER BY effective_at DESC,version DESC,id DESC LIMIT 1),(SELECT request->'terms' FROM provider_operations WHERE project_id=subscription.project_id AND provider='stripe' AND checkpoint->>'subscription'=subscription.external_subscription_id AND status='succeeded' ORDER BY created_at DESC LIMIT 1)) invoice_terms
+ AND terms->'collectionApproved'='true'::jsonb AND status='published' AND effective_at<=now() AND (expires_at IS NULL OR expires_at>now())
+ ORDER BY effective_at DESC,version DESC,id DESC LIMIT 1)) invoice_terms
  FROM subscriptions subscription
 			JOIN plan_items item
 				ON item.project_id = subscription.project_id

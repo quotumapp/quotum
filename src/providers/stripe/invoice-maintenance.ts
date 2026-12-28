@@ -83,9 +83,13 @@ export async function recoverInvoice(
 		return { status: "requires_review", errorCode: "INVOICE_CONNECTION_CHANGED" };
 	const pid = project.projectInstanceId;
 	const owner = await service.repo.owner(pid, op.billingAccountId, op.providerAccountId);
-	const row = await executeOne<{ checkpoint: Record<string, string> }>(
+	const row = await executeOne<{
+		checkpoint: Record<string, string>;
+		reviewed: boolean;
+		lease: string | null;
+	}>(
 		service.database,
-		sql`SELECT checkpoint FROM provider_operations WHERE project_id=${pid} AND id=${op.id}`,
+		sql`SELECT checkpoint,jsonb_array_length(review_requests)>0 AS reviewed,lease_token AS lease FROM provider_operations WHERE project_id=${pid} AND id=${op.id}`,
 	);
 	const saved = row?.checkpoint ?? {};
 	if (saved.trial)
@@ -98,11 +102,69 @@ export async function recoverInvoice(
 			: null);
 	if (id) {
 		const invoice = await service.sync(pid, owner, stripe, id);
+		// A paid reissue can be manually finished after the credit was recorded but
+		// the finalize response was lost. Only an operator-requested reconciliation
+		// may accept a matching credit and the exact reviewed balance allocation.
+		if (
+			!saved.completed &&
+			op.operation === "invoice.reissue" &&
+			row?.reviewed &&
+			row.lease &&
+			saved.credit &&
+			saved.draft === id &&
+			typeof op.request.invoiceId === "string" &&
+			invoice.metadata?.quotum_operation === op.id &&
+			invoice.currency === op.request.currency &&
+			invoice.total === op.request.totalMinor &&
+			(invoice.status === "paid" ||
+				(invoice.status === "open" && (!op.request.send || saved.sent === id)))
+		) {
+			const sourceId = await service.repo.externalId(pid, owner.id, op.request.invoiceId);
+			const source = await service.sync(pid, owner, stripe, sourceId);
+			const credit = await stripe.creditNotes.retrieve(saved.credit);
+			if (
+				source.status === "paid" &&
+				source.total === op.request.creditMinor &&
+				source.currency === invoice.currency &&
+				invoice.metadata.quotum_replaces === sourceId &&
+				source.post_payment_credit_notes_amount === source.total &&
+				credit.status === "issued" &&
+				credit.invoice === sourceId &&
+				credit.customer === owner.external &&
+				credit.currency === source.currency &&
+				credit.amount === source.total &&
+				credit.customer_balance_transaction &&
+				!credit.out_of_band_amount &&
+				!credit.refunds?.length &&
+				invoice.starting_balance === -source.total &&
+				invoice.amount_remaining === Math.max(0, invoice.total - source.total) &&
+				invoice.ending_balance === Math.min(0, invoice.total - source.total)
+			) {
+				const recorded = await executeOne(
+					service.database,
+					sql`
+					UPDATE provider_operations SET checkpoint=checkpoint||jsonb_build_object('replaced',${sourceId}::text,'completed',${id}::text)
+					WHERE project_id=${pid} AND id=${op.id} AND status='reconciling' AND lease_token=${row.lease} AND lease_until>clock_timestamp()
+					RETURNING id`,
+				);
+				if (recorded) {
+					await service.sync(pid, owner, stripe, id);
+					return {
+						status: "succeeded",
+						providerObjectId: id,
+						result: { status: invoice.status, remainingMinor: invoice.amount_remaining },
+					};
+				}
+			}
+		}
 		if (
 			saved.completed ||
 			(op.operation === "invoice.pay" && saved.payment === id && invoice.status === "paid") ||
 			(op.operation === "invoice.void" && saved.void === id && invoice.status === "void") ||
-			(op.operation === "invoice.finalize" && saved.finalized && invoice.status !== "draft") ||
+			(op.operation === "invoice.finalize" &&
+				saved.finalized === id &&
+				invoice.status !== "draft" &&
+				(op.request.send === false || saved.sent === id)) ||
 			(op.operation === "invoice.issue_credit_note" && saved.credit)
 		) {
 			return { status: "succeeded", providerObjectId: id, result: { status: invoice.status } };
@@ -124,33 +186,56 @@ async function convertTrial(
 	row: Conversion,
 ) {
 	const { conversion: c } = row;
-	const action: InvoiceAction = {
-		kind: "subscribe",
-		reason: `Trial conversion ${row.id}`,
-		planKey: row.plan,
-		issueMethod: "send",
-		netTermsDays: c.terms.netTermsDays,
-		tax: c.terms.tax,
-		invoiceTemplateId: c.terms.invoiceTemplateId,
-	};
-	const review = await service.review(project, row.account, action);
-	if (
-		review.config.accountIdentity !== c.providerAccountId ||
-		review.plan?.planVersionId !== c.planVersionId
-	)
-		return { status: "requires_review", error: "TRIAL_PLAN_CHANGED" };
-	const receipt = await service.execute(
-		project,
-		row.account,
-		action,
-		review.preview.previewToken,
-		`trial:${row.id}`,
-		"trial-conversion",
-	);
-	return {
-		status: receipt.status === "succeeded" ? "converted" : "requires_review",
+	const key = `trial:${row.id}`;
+	const findOperation = () =>
+		executeOne<{ id: string; status: string }>(
+			service.database,
+			sql`SELECT id,status FROM provider_operations WHERE project_id=${project.projectInstanceId}
+			AND billing_account_id=${row.account} AND provider='stripe' AND provider_account_id=${c.providerAccountId}
+			AND idempotency_key=${key} AND operation='invoice.subscribe' AND request->>'actor'='trial-conversion'`,
+		);
+	const outcome = (receipt: { id: string; status: string }) => ({
+		status:
+			receipt.status === "succeeded"
+				? "converted"
+				: ["prepared", "in_flight", "reconciling"].includes(receipt.status)
+					? "pending"
+					: "requires_review",
 		operationId: receipt.id,
-	};
+	});
+	const existing = await findOperation();
+	if (existing) return outcome(existing);
+	try {
+		const action: InvoiceAction = {
+			kind: "subscribe",
+			reason: `Trial conversion ${row.id}`,
+			planKey: row.plan,
+			issueMethod: "send",
+			netTermsDays: c.terms.netTermsDays,
+			tax: c.terms.tax,
+			invoiceTemplateId: c.terms.invoiceTemplateId,
+		};
+		const review = await service.review(project, row.account, action);
+		if (
+			review.config.accountIdentity !== c.providerAccountId ||
+			review.plan?.planVersionId !== c.planVersionId
+		)
+			return { status: "requires_review", error: "TRIAL_PLAN_CHANGED" };
+		const receipt = await service.execute(
+			project,
+			row.account,
+			action,
+			review.preview.previewToken,
+			key,
+			"trial-conversion",
+		);
+		return outcome(receipt);
+	} catch (error) {
+		// Another worker may have activated the plan between lookup and review.
+		const concurrent = await findOperation();
+		if (concurrent) return outcome(concurrent);
+		throw error;
+	}
 }
 
 export async function maintainInvoices(

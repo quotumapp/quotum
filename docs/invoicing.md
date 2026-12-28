@@ -71,11 +71,17 @@ The [HTTP contract](../contracts/v1/openapi.json) defines all accepted action bo
 Paid replacements and immediate changes require issuance. Net terms default to 30 days
 and accept 1 through 365 days. Published enterprise contracts accept `terms.collection`
 with `collectionMethod` of `charge_automatically` or `send_invoice`. Invoice actions read
-the effective matching plan version. Existing Stripe subscriptions keep their own settings
+the effective matching plan version. Publish collection settings with invoicing enabled.
+Historical contract metadata alone cannot change collection. Existing Stripe subscriptions keep their own settings
 until changed. Use `GET /v1/admin/invoice-templates` for active templates. Manage the design
 in Stripe. Preview pins the chosen template ID and version.
 
 Use `customLineItems` to replace all lines or `addLines` and `removeLines` for a delta.
+A subscription change preview fixes its proration time for 15 minutes. Request a new
+preview after that. Changes inherit the subscription's tax settings and net terms unless
+overridden. Standalone, replacement and immediate change invoices exclude inherited customer
+discounts so that a separate subscription cannot change the quoted amount.
+
 Use the line IDs in the preview for subscription adjustments. Currency amounts are integers
 in minor units. An invoice can inherit tax settings, use `tax.mode` of `automatic` with
 configured Stripe Tax and customer location, or specify `{"mode":"rate","rateId":"txr_…"}`.
@@ -101,5 +107,9 @@ for a pending receipt. Recovery observes provider state. If the outcome is uncer
 the Stripe request log, invoice payment and credit note before further action. A draft may
 exist after a partial failure. A paid replacement can leave credit on the customer's balance
 if finalization fails. Check the original and replacement together. Never retry an uncertain
-charge, refund or credit under a fresh key. Review trial conversion exceptions against the
+charge, refund or credit under a fresh key. If a paid correction was completed in Stripe, request
+`POST /v1/admin/billing-accounts/{billingAccountId}/provider-operations/{operationId}/reconcile`.
+Quotum verifies the original credit, replacement, and applied balance before releasing
+the hold. Missing or conflicting evidence keeps the operation under review.
+Review trial conversion exceptions against the
 saved plan version and Stripe connection before proceeding.

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import Stripe from "stripe";
 import type { InvoiceAction } from "../../src/billing/invoicing";
+import { reconcileProviderOperation } from "../../src/billing/provider-operations";
 import { PlanGrantRepository } from "../../src/db/repository/plan-grants";
 import type { TransactionalQueryExecutor } from "../../src/db/repository/types";
 import type { RuntimeConnectionResolver } from "../../src/projects/connections";
@@ -13,6 +14,7 @@ import { StripeInvoicing } from "../../src/providers/stripe/invoicing";
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
+import { subscribeToEveryEvent } from "./helpers/domain-event-fixtures";
 import {
 	stripeSubscriptionItemObject,
 	stripeSubscriptionObject,
@@ -71,6 +73,9 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 	};
 	const notes: { id: string; invoice: string; amount: number; status: string }[] = [];
 	let lostPaymentResponse = false;
+	let lostSendResponse = false;
+	let lostFinalizeResponse = false;
+	const prorations: (number | undefined)[] = [];
 	let authenticationRequired = false;
 	let taxMode = "disabled";
 	const price = {
@@ -102,6 +107,8 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 					customer: "cus_a",
 					metadata,
 					collection_method: "send_invoice",
+					default_tax_rates: [{ id: "txr_original" }],
+					automatic_tax: { enabled: false },
 					items: {
 						data: [
 							stripeSubscriptionItemObject({
@@ -150,28 +157,36 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		invoices: {
 			retrieve: async (id: string) => structuredClone(invoices.get(id)),
 			removeLines: async () => calls.push("remove"),
-			createPreview: async ({ subscription }: Stripe.InvoiceCreatePreviewParams) => ({
-				automatic_tax: { status: "complete" },
-				total: 1200,
-				lines: {
-					data: [
-						{
-							amount: 1200,
-							description: "Monthly plan",
-							parent: { subscription_item_details: { proration: true } },
-						},
-						...(subscription
-							? [
-									{
-										amount: 1200,
-										description: "Next renewal",
-										parent: { subscription_item_details: { proration: false } },
-									},
-								]
-							: []),
-					],
-				},
-			}),
+			createPreview: async ({
+				subscription,
+				subscription_details,
+				discounts,
+			}: Stripe.InvoiceCreatePreviewParams) => {
+				if (subscription) prorations.push(subscription_details?.proration_date);
+				if (!subscription_details) expect(discounts).toBe("");
+				return {
+					automatic_tax: { status: "complete" },
+					total: 1200,
+					lines: {
+						data: [
+							{
+								amount: 1200,
+								description: "Monthly plan",
+								parent: { subscription_item_details: { proration: true } },
+							},
+							...(subscription
+								? [
+										{
+											amount: 1200,
+											description: "Next renewal",
+											parent: { subscription_item_details: { proration: false } },
+										},
+									]
+								: []),
+						],
+					},
+				};
+			},
 			update: async (id: string) => invoices.get(id),
 			voidInvoice: async (id: string) => {
 				calls.push("void");
@@ -181,6 +196,7 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 				return i;
 			},
 			create: async (input: Stripe.InvoiceCreateParams) => {
+				expect(input.discounts).toBe("");
 				calls.push("create");
 				const draft = invoice("in_new", "draft");
 				draft.metadata = input.metadata ?? {};
@@ -192,12 +208,17 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 				calls.push("finalize");
 				const i = invoices.get(id);
 				if (!i) throw new Error("Unknown invoice");
+				Object.assign(i, { starting_balance: customer.balance, ending_balance: 0 });
 				i.status = customer.balance ? "paid" : "open";
 				i.amount_remaining += customer.balance;
 				customer.balance = 0;
+				if (lostFinalizeResponse) throw new Error("Finalization response lost");
 				return i;
 			},
-			sendInvoice: async () => calls.push("send"),
+			sendInvoice: async () => {
+				calls.push("send");
+				if (lostSendResponse) throw new Error("Delivery response lost");
+			},
 			pay: async (id: string, params: Stripe.InvoicePayParams) => {
 				calls.push(params.paid_out_of_band ? "external" : "charge");
 				if (authenticationRequired)
@@ -217,6 +238,12 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 			},
 		},
 		creditNotes: {
+			retrieve: async (id: string) => ({
+				...notes.find((n) => n.id === id),
+				customer: "cus_a",
+				currency: "usd",
+				customer_balance_transaction: "cbtxn_fixture",
+			}),
 			list: ({ invoice }: { invoice: string }) => ({
 				autoPagingToArray: async () => notes.filter((n) => n.invoice === invoice),
 			}),
@@ -246,10 +273,14 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 	});
 	beforeEach(async () => {
 		await resetAndSeedIntegrationData(context.sql);
+		await subscribeToEveryEvent(context.sql, pid);
 		invoices.clear();
 		notes.length = 0;
 		calls.length = 0;
 		lostPaymentResponse = false;
+		lostSendResponse = false;
+		lostFinalizeResponse = false;
+		prorations.length = 0;
 		authenticationRequired = false;
 		taxMode = "disabled";
 		customer.balance = 0;
@@ -326,6 +357,15 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		await sql`UPDATE plan_grants SET starts_at=starts_at-interval '5 days',ends_at=ends_at-interval '5 days' WHERE origin='trial'`;
 		await new PlanGrantRepository(service.database).reconcilePlanGrants(10);
 		await maintainInvoices(service, context.projectContextResolver);
+		await maintainInvoices(service, context.projectContextResolver);
+		expect(
+			(
+				await sql`SELECT invoice_conversion->>'status' AS status FROM plan_grants WHERE origin='trial'`
+			)[0].status,
+		).toBe("converted");
+		expect(calls).toEqual(["subscribe", "finalize", "send"]);
+		// A second worker can still see a pending grant after the first worker claimed it.
+		await sql`UPDATE plan_grants SET invoice_conversion=invoice_conversion||'{"status":"pending"}'::jsonb WHERE origin='trial'`;
 		await maintainInvoices(service, context.projectContextResolver);
 		expect(
 			(
@@ -569,7 +609,15 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 			customLineItems: undefined,
 		});
 		expect(prorated.preview.subtotalMinor).toBe(1200);
+		expect(prorated.preview.taxRateIds).toEqual(["txr_original"]);
+		expect(prorations[0]).toEqual(Number.parseInt(prorated.preview.previewToken.slice(0, 8), 16));
+		await expect(
+			service.execute(project, account, change, "0".repeat(64), "stale-change", "merchant"),
+		).rejects.toThrow("preview changed");
+		prorations.length = 0;
 		await perform(change, "change");
+		expect(prorations).toHaveLength(3);
+		expect(new Set(prorations).size).toBe(1);
 		expect(calls).toEqual([
 			"subscribe",
 			"remove",
@@ -583,6 +631,18 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		expect((await list()).items.find((i) => i.externalInvoiceId === "in_new")?.subscriptionId).toBe(
 			"sub_trial",
 		);
+		await perform(
+			{
+				kind: "pay",
+				invoiceId: (await list()).items.find((i) => i.externalInvoiceId === "in_new")?.id ?? "",
+				reason: "collect",
+				payment: { mode: "charge" },
+			},
+			"change-payment",
+		);
+		expect(
+			await context.sql`SELECT id FROM domain_events WHERE type='invoice.paid' AND data->'invoice'->>'externalInvoiceId'='in_new'`,
+		).toHaveLength(1);
 	});
 	it("limits draft payment methods, replaces its lines and sends after finalization", async () => {
 		invoices.set("in_a", {
@@ -674,6 +734,9 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		const invoiceId = (await list()).items[0]?.id ?? "";
 		await perform({ kind: "reissue", invoiceId, reason: "correct references" }, "replace-open");
 		expect(calls).toEqual(["create", "add", "void", "finalize"]);
+		expect(
+			await context.sql`SELECT id FROM domain_events WHERE type='invoice.replaced'`,
+		).toHaveLength(1);
 		expect((await list()).items.find((i) => i.id === invoiceId)?.status).toBe("void");
 	});
 	it("routes a line credit and a separately recorded external settlement", async () => {
@@ -871,6 +934,9 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		);
 		expect(result.status).toBe("reconciling");
 		expect(calls).toEqual(["create"]);
+		expect(
+			await context.sql`SELECT id FROM domain_events WHERE type='invoice.replaced'`,
+		).toHaveLength(0);
 	});
 	it("stops before dispatch if a second read loses the reviewed customer", async () => {
 		const invoiceId = (await list()).items[0]?.id ?? "";
@@ -953,6 +1019,50 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		expect(after.items[0]?.details.credits).toHaveLength(1);
 		expect(calls).toEqual(["external", "credit"]);
 	});
+	it("releases a paid correction hold only on operator review of the exact balance allocation", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		await perform(
+			{ kind: "pay", invoiceId, reason: "charge", payment: { mode: "charge" } },
+			"paid",
+		);
+		const action: InvoiceAction = { kind: "reissue", invoiceId, reason: "correction" };
+		const { preview } = await service.review(project, account, action);
+		lostFinalizeResponse = true;
+		const receipt = await service.execute(
+			project,
+			account,
+			action,
+			preview.previewToken,
+			"repair",
+			"merchant",
+		);
+		expect(receipt.status).toBe("reconciling");
+		const reconcile = () =>
+			reconcileProviderOperation({
+				project,
+				store: service.operations,
+				billingAccountId: account,
+				operationId: receipt.id,
+				resolve: async () => ({
+					provider: "stripe",
+					providerAccountId: "acct_ar",
+					observe: (op) => recoverInvoice(service, project, op),
+				}),
+			});
+		expect((await reconcile()).status).toBe("requires_review");
+		await service.operations.requestReview(project, account, receipt.id, "merchant");
+		const replacement = invoices.get("in_new");
+		if (!replacement) throw new Error("Missing replacement");
+		Object.assign(replacement, { starting_balance: -1199 });
+		expect((await reconcile()).status).toBe("requires_review");
+		Object.assign(replacement, { starting_balance: -1200 });
+		await service.operations.requestReview(project, account, receipt.id, "merchant");
+		expect((await reconcile()).status).toBe("succeeded");
+		expect(calls).toEqual(["charge", "create", "add", "credit", "finalize"]);
+		expect(
+			await context.sql`SELECT id FROM domain_events WHERE type='invoice.replaced'`,
+		).toHaveLength(1);
+	});
 	it("credits a paid replacement once and never issues a second charge", async () => {
 		const invoiceId = (await list()).items[0]?.id ?? "";
 		await perform(
@@ -985,6 +1095,42 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		await perform({ kind: "void", invoiceId, reason: "cancel" }, "cancel");
 		expect(calls).toEqual(["create", "add", "finalize", "void"]);
 		expect((await list()).items.find((i) => i.id === invoiceId)?.status).toBe("void");
+	});
+	it("requires a new payment preview when Stripe changes only the default payment source", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		const action: InvoiceAction = {
+			kind: "pay",
+			invoiceId,
+			reason: "collect",
+			payment: { mode: "charge" },
+		};
+		const { preview } = await service.review(project, account, action);
+		for (const key of ["default_payment_method", "default_source"]) {
+			invoices.set("in_a", { ...invoice("in_a"), [key]: "changed" });
+			await expect(
+				service.execute(project, account, action, preview.previewToken, "new-default", "merchant"),
+			).rejects.toThrow("preview changed");
+		}
+		expect(calls).toEqual([]);
+	});
+	it("does not infer delivery from finalization when a send response is lost", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		invoices.set("in_a", invoice("in_a", "draft"));
+		const action: InvoiceAction = { kind: "finalize", invoiceId, reason: "issue", send: true };
+		const { preview } = await service.review(project, account, action);
+		lostSendResponse = true;
+		const receipt = await service.execute(
+			project,
+			account,
+			action,
+			preview.previewToken,
+			"lost-send",
+			"merchant",
+		);
+		expect(receipt.status).toBe("reconciling");
+		const operation = await service.operations.get(project, account, receipt.id);
+		expect((await recoverInvoice(service, project, operation)).status).toBe("requires_review");
+		expect(calls).toEqual(["finalize", "send"]);
 	});
 	it("never charges twice on an ambiguous payment response", async () => {
 		const invoiceId = (await list()).items[0]?.id ?? "";

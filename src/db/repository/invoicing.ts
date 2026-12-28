@@ -181,16 +181,19 @@ export class InvoiceRepository extends RepositoryModule {
 			refuse("Unexpected Stripe invoice identity");
 		const sub = i.parent?.subscription_details?.subscription;
 		let subscription = typeof sub === "string" ? sub : (sub?.id ?? null);
+		let replaces: string | null = null;
 		// A corrected or prorated invoice is created outside Stripe's subscription cycle.
 		// Only link it to a subscription through a local, scoped operation receipt.
 		if (!subscription && i.metadata?.quotum_operation) {
-			const reference = await executeOne<{ external: string | null }>(
+			const reference = await executeOne<{ external: string | null; replaced: string | null }>(
 				this.database,
-				sql`SELECT coalesce(o.request->>'subscriptionId',prior.external_subscription_id) external FROM provider_operations o
+				sql`SELECT coalesce(o.request->>'subscriptionId',prior.external_subscription_id) external,
+ CASE WHEN o.operation='invoice.reissue' AND o.checkpoint->>'replaced'=prior.external_invoice_id THEN prior.external_invoice_id END replaced FROM provider_operations o
  LEFT JOIN billing_invoices prior ON prior.project_id=o.project_id AND prior.customer_id=${owner.id} AND prior.id::text=o.request->>'invoiceId'
  WHERE o.project_id=${project} AND o.provider='stripe' AND o.id::text=${i.metadata.quotum_operation} AND o.billing_account_id=${owner.account} AND o.checkpoint->>'draft'=${i.id} AND o.operation IN ('invoice.change','invoice.reissue')`,
 			);
 			subscription = reference?.external ?? null;
+			replaces = reference?.replaced ?? null;
 		}
 		const ar = {
 			kind: kind ?? (subscription ? "subscription" : "standalone"),
@@ -203,7 +206,7 @@ export class InvoiceRepository extends RepositoryModule {
 			subtotal: i.subtotal,
 			taxes: i.total_taxes,
 			discounts: i.total_discount_amounts,
-			replaces: i.metadata?.quotum_replaces ?? null,
+			replaces,
 			payments: i.payments?.data.map((p) => ({
 				id: p.id,
 				status: p.status,
@@ -262,9 +265,9 @@ export class InvoiceRepository extends RepositoryModule {
 			await emit("invoice.created");
 			if (i.status_transitions.finalized_at) await emit("invoice.finalized");
 			if (i.status === "void") await emit("invoice.voided");
-			if (i.status === "paid" && !subscription) await emit("invoice.paid");
-			if (failed && !subscription)
-				await emit("invoice.payment_failed", `${i.id}:${i.attempt_count}`);
+			// Only a Stripe subscription parent also goes through the subscription event path.
+			if (i.status === "paid" && !sub) await emit("invoice.paid");
+			if (failed && !sub) await emit("invoice.payment_failed", `${i.id}:${i.attempt_count}`);
 			if (ar.replaces) await emit("invoice.replaced");
 			if (
 				i.status === "open" &&

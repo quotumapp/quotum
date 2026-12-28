@@ -2766,7 +2766,13 @@ export class StripeBillingService
 					await this.dependencies.client.retrieveInvoice(invoiceId),
 					"Stripe subscription invoice",
 				);
-				if (invoice.status === "draft" || invoice.status === "void")
+				// A void invoice was already finalized. A renewal draft must not suppress
+				// cancellation or plan updates on a subscription that is already active.
+				if (
+					invoice.status === "draft" &&
+					invoice.billing_reason !== "subscription_cycle" &&
+					invoice.billing_reason !== "subscription_update"
+				)
 					return { status: "ignored", eventType: parsedEvent.type, entitlements: null };
 			}
 		}

@@ -67,6 +67,41 @@ localDescribe("Usage invoice period materialization", () => {
 		await context.sql`UPDATE billing_invoices SET status='paid' WHERE external_invoice_id='in_overdue'`;
 		expect(await use("1", "settled")).toMatchObject({ allowed: true });
 	});
+	it("does not treat legacy contract metadata as a collection instruction", async () => {
+		await consumeRegion("us");
+		await consumeRegion("eu");
+		await context.sql`
+			INSERT INTO enterprise_contracts(project_id,customer_id,contract_key,version,status,plan_version_id,effective_at,terms,preview_token,intent_hash,created_by,published_at)
+			SELECT s.project_id,s.customer_id,'legacy',1,'published',s.plan_version_id,now(),
+			'{"terms":{"collection":{"collectionMethod":"send_invoice"}}}',repeat('a',64),repeat('b',64),'merchant',now()
+			FROM subscriptions s WHERE s.provider='stripe' LIMIT 1
+		`;
+		await closeUsageWindows(context.sql);
+		await context.repository.materializeAndClaimUsageInvoicePeriods("worker", 10);
+		const terms = await context.sql`SELECT invoice_terms FROM usage_invoice_periods`;
+		expect(terms).toEqual([{ invoice_terms: null }]);
+	});
+	it("retains subscription net terms after a contract changes to automatic collection", async () => {
+		await consumeRegion("us");
+		await consumeRegion("eu");
+		await context.sql`
+			INSERT INTO enterprise_contracts(project_id,customer_id,contract_key,version,status,plan_version_id,effective_at,terms,preview_token,intent_hash,created_by,published_at)
+			SELECT s.project_id,s.customer_id,'contract',1,'published',s.plan_version_id,now(),
+			'{"collectionApproved":true,"terms":{"collection":{"collectionMethod":"charge_automatically"}}}',repeat('a',64),repeat('b',64),'merchant',now()
+			FROM subscriptions s WHERE s.provider='stripe' LIMIT 1
+		`;
+		await context.sql`
+			INSERT INTO provider_operations(project_id,billing_account_id,provider,provider_account_id,connection_version_id,idempotency_key,resource_key,operation,request_hash,request,checkpoint,status,result,provider_object_id)
+			SELECT s.project_id,c.billing_account_id,s.provider,coalesce(s.provider_account_id,'acct_demo'),gen_random_uuid(),'invoice-key','invoice-sub','invoice.subscribe',repeat('a',64),
+			'{"terms":{"collectionMethod":"send_invoice","netTermsDays":45}}',jsonb_build_object('subscription',s.external_subscription_id),'succeeded','{}','in_1'
+			FROM subscriptions s JOIN customers c ON c.id=s.customer_id WHERE s.provider='stripe'
+		`;
+		await closeUsageWindows(context.sql);
+		await context.repository.materializeAndClaimUsageInvoicePeriods("worker", 10);
+		const terms =
+			await context.sql`SELECT invoice_terms->>'netTermsDays' days FROM usage_invoice_periods`;
+		expect(terms).toEqual([{ days: "45" }]);
+	});
 	it("serializes concurrent threshold claims and subtracts issued segments at close", async () => {
 		await context.sql`UPDATE price_components SET threshold_amount_minor=50 WHERE component_kind='metered_overage'`;
 		await consumeRegion("us");
