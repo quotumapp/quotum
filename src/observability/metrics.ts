@@ -1,6 +1,7 @@
 export type BillingMetricName =
 	| "billing_verification_failures_total"
 	| "billing_webhook_failures_total"
+	| "billing_pricing_rejections_total"
 	| "billing_http_errors_total"
 	| "billing_provider_operations_total"
 	| "billing_projection_delivery_total"

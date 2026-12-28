@@ -41,7 +41,14 @@ import { receiptId } from "./usage-receipts";
 
 function receiptContext(receipt: UsageReceipt): UsageMeteredContext {
 	const { featureId, entityId, usage, rated, balance } = receipt;
-	return { featureId, entityId, usage, rated, balance };
+	return {
+		...(receipt.pricing ? { pricing: receipt.pricing } : {}),
+		featureId,
+		entityId,
+		usage,
+		rated,
+		balance,
+	};
 }
 
 /** This read uses the database clock without performing expiry maintenance or taking row locks. */
@@ -56,6 +63,7 @@ async function readReservation(
 		entity_id: string | null;
 		feature_key: string;
 		unit: string;
+		rating_trace: UsageReservation["pricing"] | null;
 		requested_quantity: unknown;
 		confirmed_quantity: unknown | null;
 		status: UsageReservation["status"];
@@ -67,7 +75,7 @@ async function readReservation(
 		executor,
 		sql`
 		SELECT r.id, c.billing_account_id, entity.external_id AS entity_id, feature.key AS feature_key,
-			feature.unit, r.requested_quantity, r.confirmed_quantity,
+			feature.unit,r.rating_trace,r.requested_quantity, r.confirmed_quantity,
 			CASE WHEN r.status = 'active' AND r.expires_at <= statement_timestamp() THEN 'expired' ELSE r.status END AS status,
 			r.created_at, r.expires_at,
 			CASE WHEN r.status = 'active' AND r.expires_at <= statement_timestamp() THEN r.expires_at ELSE r.finalized_at END AS finalized_at,
@@ -85,6 +93,7 @@ async function readReservation(
 	if (row === null)
 		throw new NotFoundBillingError("Reservation was not found", "RESERVATION_NOT_FOUND");
 	return {
+		...(row.rating_trace ? { pricing: row.rating_trace } : {}),
 		reservationId: row.id,
 		billingAccountId: row.billing_account_id,
 		featureId: row.feature_key,
@@ -119,6 +128,7 @@ export class UsageReservationRepository extends RepositoryModule {
 			billingAccountId: input.billingAccountId,
 			entityId: input.entityId,
 			featureKey: input.featureId,
+			dimensions: input.dimensions,
 			quantity: publicUsageValue(input.value),
 			idempotencyKey: input.operationId,
 			expiresInSeconds,
@@ -196,6 +206,7 @@ export class UsageReservationRepository extends RepositoryModule {
 						reservationId: input.reservationId,
 					};
 					const context: UsageMeteredContext = {
+						...(reservation.rating_trace ? { pricing: reservation.rating_trace } : {}),
 						featureId: current.featureId,
 						entityId: current.entityId,
 						usage: { ...current.usage, value: mutation.quantity },

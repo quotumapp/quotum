@@ -39,6 +39,7 @@ export async function administrationTarget(
 		case "projections.retry":
 			query = sql`SELECT to_jsonb(j) - 'payload' AS target FROM projection_sync_jobs j WHERE j.project_id=${projectId} AND j.id=${account}::uuid`;
 			break;
+		case "pricing.execute":
 		case "catalog.publish":
 			query = sql`SELECT jsonb_build_object(
 				'features', COALESCE((

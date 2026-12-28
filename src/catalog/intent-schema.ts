@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { dimensionDefinitions, multipliers, rateRules } from "../billing/dimensions";
+import { priceBookSchema } from "../billing/price-books";
 import { billingProviders } from "../billing/types";
 import {
 	billingCadenceUnits,
@@ -19,6 +21,7 @@ const featureSchema = z
 		meterKind: z.enum(["consumable", "non_consumable"]).nullable(),
 		unit: z.string().trim().min(1).max(120),
 		creditScale: z.number().int().min(0).max(9),
+		dimensions: dimensionDefinitions.optional(),
 		filterDimensions: z.array(z.string().trim().min(1).max(120)).max(8),
 	})
 	.strict();
@@ -41,6 +44,7 @@ const priceTierSchema = z
 
 const priceSchema = z
 	.object({
+		priceBook: priceBookSchema.optional(),
 		key: z.string().trim().min(1).max(120),
 		currency: z.string().trim().length(3),
 		unitAmountMinor: z.number().int().nonnegative(),
@@ -50,6 +54,7 @@ const priceSchema = z
 		minimumQuantity: z.number().int().min(1).max(maxInt4),
 		maximumQuantity: z.number().int().min(1).max(maxInt4).nullable(),
 		taxBehavior: z.enum(["inclusive", "exclusive", "unspecified"]),
+		multipliers: multipliers.optional(),
 		thresholdBilling: z
 			.object({ amountMinor: z.number().int().positive().max(99999999) })
 			.strict()
@@ -190,7 +195,9 @@ const rateCardSchema = z
 		meterFeatureKey: z.string().trim().min(1).max(120),
 		walletFeatureKey: z.string().trim().min(1).max(120),
 		ratePerUnit: z.string().trim().min(1).max(80),
-		pricingModel: z.enum(["flat", "graduated"]).optional(),
+		pricingModel: z.enum(["flat", "graduated", "volume"]).optional(),
+		rates: rateRules.optional(),
+		multipliers: multipliers.optional(),
 		tiers: z
 			.array(
 				z
@@ -208,6 +215,7 @@ const rateCardSchema = z
 
 const topupSchema = z
 	.object({
+		priceBook: priceBookSchema.optional(),
 		key: z.string().trim().min(1).max(120),
 		featureKey: z.string().trim().min(1).max(120),
 		quantity: z.string().trim().min(1).max(80),

@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { checkControls } from "../../src/db/repository/controls-runtime";
+import type { QueryExecutor } from "../../src/db/repository/types";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
 import {
 	createLocalPostgresContext,
@@ -274,6 +276,46 @@ localDescribe("an entity's limit beside the account's", () => {
 		expect(allowed).toBe(20);
 	});
 
+	it("requires currency coverage for the entity even with a matching account cap", async () => {
+		await account("cap-scope");
+		const actor = "billing-test";
+		const customers = context.repository.customers;
+		const report = await customers.pricing(project, actor, {});
+		await customers.pricing(
+			project,
+			actor,
+			{},
+			{ reviewHash: report.reviewHash, key: "scope-pricing" },
+		);
+		const cap = (entityId: string | null, currency: string) =>
+			controls().upsertControl(project, {
+				billingAccountId: "cap-scope",
+				entityId,
+				controlKind: "spend_limit",
+				currency,
+				limitValue: "100",
+				interval: "day",
+				actor,
+			});
+		await cap(null, "USD");
+		await cap("w1", "EUR");
+		const [scope] =
+			await context.sql`SELECT c.id AS "customerId",e.id::text AS "entityId",c.project_id AS "projectId",f.id::text AS "featureId" FROM customers c JOIN entities e ON e.customer_id=c.id JOIN features f ON f.project_id=c.project_id WHERE c.billing_account_id='cap-scope' AND e.external_id='w1' AND f.key='ai_credits'`;
+		const charge = () =>
+			checkControls(context.db as unknown as QueryExecutor, {
+				projectId: scope.projectId,
+				customerId: scope.customerId,
+				entityId: scope.entityId,
+				featureId: scope.featureId,
+				featureKey: "ai_credits",
+				usageDelta: "1",
+				spendMinorDelta: "10",
+				currency: "USD",
+			});
+		await expect(charge()).rejects.toMatchObject({ code: "CURRENCY_CAP_MISSING" });
+		await cap("w1", "USD");
+		expect(await charge()).toBeNull();
+	});
 	it("lists an entity's spend limit beside the account's", async () => {
 		await account("spend");
 		const spendLimit = (limitValue: string, entityId: string | null) =>

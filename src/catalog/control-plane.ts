@@ -6,7 +6,9 @@ import {
 	sha256Hex,
 	stableJson,
 } from "../billing/decimal";
+import { validateDefinitions, validateRules } from "../billing/dimensions";
 import { BillingError, InvalidRequestError, PersistenceConflictError } from "../billing/errors";
+import { validateBook } from "../billing/price-books";
 import { type BillingProvider, isBillingProvider } from "../billing/types";
 import { RepositoryModule } from "../db/repository/base";
 import { heldBasePlanSql } from "../db/repository/base-plan-sources";
@@ -643,6 +645,12 @@ function normalizeCatalog(
 			...new Set(feature.filterDimensions.map((key) => normalizedKey(key, "filter dimension"))),
 		].sort(),
 	}));
+	for (const feature of features)
+		if (feature.dimensions) {
+			validateDefinitions(feature.dimensions);
+			if (feature.kind !== "metered")
+				throw new InvalidRequestError("Only meters support pricing dimensions");
+		}
 	assertUnique(
 		features.map(({ key }) => key),
 		"feature key",
@@ -905,7 +913,7 @@ function normalizeCatalog(
 	);
 	for (const topup of topups) {
 		assertUnique(
-			topup.providerBindings.map(providerBindingIdentity),
+			fullBindings(topup).map(providerBindingIdentity),
 			`top-up ${topup.key} provider binding`,
 		);
 	}
@@ -957,12 +965,46 @@ function normalizeCatalog(
 	assertUnique(
 		[
 			...plans.flatMap((plan) => allPlanPriceBindings(plan).map(providerBindingIdentity)),
-			...topups.flatMap((topup) => topup.providerBindings.map(providerBindingIdentity)),
+			...topups.flatMap((topup) => fullBindings(topup).map(providerBindingIdentity)),
 			...gifts.flatMap((gift) => gift.providerBindings.map(providerBindingIdentity)),
 		],
 		"provider product binding",
 	);
 
+	for (const plan of plans) {
+		if (plan.basePrice?.multipliers?.length)
+			throw new InvalidRequestError("Only metered overages support price multipliers");
+		for (const item of plan.items) {
+			if (!item.price?.multipliers?.length) continue;
+			if (item.itemKind !== "meter_limit")
+				throw new InvalidRequestError("Only metered overages support price multipliers");
+			validateRules(featureByKey.get(item.featureKey)?.dimensions, item.price);
+		}
+	}
+	for (const t of topups) validateBook(t);
+	for (const plan of plans) {
+		const components = [
+			...(plan.basePrice ? [plan.basePrice] : []),
+			...plan.items.flatMap((i) => (i.price ? [i.price] : [])),
+		];
+		const options = new Set<string>();
+		for (const p of components) {
+			validateBook(p);
+			for (const alt of p.priceBook ?? []) options.add(alt.currency);
+		}
+		for (const currency of options) {
+			if (components.some((p) => !p.priceBook?.some((c) => c.currency === currency)))
+				throw new InvalidRequestError("Missing plan component in alternate currency");
+			const caps = plan.controls?.filter((c) => c.controlKind === "spend_limit") ?? [];
+			if (
+				caps.length &&
+				![...components.map((p) => p.currency), currency].every((code) =>
+					caps.some((c) => c.currency?.toUpperCase() === code),
+				)
+			)
+				throw new InvalidRequestError("Missing spend limit for a price-book currency");
+		}
+	}
 	const rateCards = catalog.rateCards.map((entry) => {
 		const pricingModel = entry.pricingModel ?? "flat";
 		const tiers = (entry.tiers ?? []).map((tier) => ({
@@ -978,6 +1020,8 @@ function normalizeCatalog(
 			"rate card",
 		);
 		return {
+			...(entry.rates ? { rates: entry.rates } : {}),
+			...(entry.multipliers ? { multipliers: entry.multipliers } : {}),
 			meterFeatureKey: normalizedKey(entry.meterFeatureKey, "meter feature key"),
 			walletFeatureKey: normalizedKey(entry.walletFeatureKey, "wallet feature key"),
 			ratePerUnit: positiveDecimal(entry.ratePerUnit, "ratePerUnit", 18),
@@ -997,6 +1041,7 @@ function normalizeCatalog(
 				"Rate cards must reference features in the same catalog intent",
 			);
 		}
+		validateRules(meter.dimensions, entry, entry.pricingModel !== "flat");
 		if (
 			meter.key === wallet.key ||
 			wallet.kind !== "metered" ||
@@ -1263,13 +1308,16 @@ function controlIdentity(control: CatalogControlIntent): string {
  * Every product a plan binds: each price's bindings (a binding two prices share stays twice, so the
  * uniqueness check can refuse it), then the provider-priced products no price binds.
  */
+function fullBindings(price: Pick<CatalogPriceIntent, "providerBindings" | "priceBook">) {
+	return [...price.providerBindings, ...(price.priceBook ?? []).flatMap((e) => e.providerBindings)];
+}
 function allPlanPriceBindings(
 	plan: Pick<CatalogPlanIntent, "basePrice" | "items" | "providerBindings">,
 ): CatalogProviderBindingIntent[] {
 	const prices = [plan.basePrice ?? null, ...plan.items.map((item) => item.price ?? null)].filter(
 		(price): price is CatalogPriceIntent => price !== null,
 	);
-	const priced = prices.flatMap((price) => price.providerBindings);
+	const priced = prices.flatMap(fullBindings);
 	const pricedIdentities = new Set(priced.map(providerBindingIdentity));
 	return [
 		...priced,
@@ -1288,11 +1336,11 @@ function allPlanPriceBindings(
 function planProductBindings(
 	plan: Pick<CatalogPlanIntent, "basePrice" | "items" | "providerBindings">,
 ): CatalogProviderBindingIntent[] {
-	if ((plan.basePrice ?? null) !== null) return plan.providerBindings;
+	if (plan.basePrice) return unionBindings(plan.providerBindings, fullBindings(plan.basePrice));
 	return unionBindings(
 		plan.providerBindings,
 		plan.items.flatMap((item) =>
-			item.itemKind === "licensed_quantity" ? (item.price?.providerBindings ?? []) : [],
+			item.itemKind === "licensed_quantity" && item.price ? fullBindings(item.price) : [],
 		),
 	);
 }
@@ -1849,6 +1897,7 @@ async function publishPlans(
 										? ("licensed" as const)
 										: ("metered_overage" as const),
 								planItemId: requireMap(planItemIds, item.featureKey),
+								dimensions: catalog.features.find((f) => f.key === item.featureKey)?.dimensions,
 							},
 						],
 			),
@@ -1861,7 +1910,7 @@ async function publishPlans(
 						project_id, plan_version_id, plan_item_id, key, component_kind,
 						charge_timing, currency, unit_amount_minor, billing_units,
 						billing_interval, billing_interval_count, minimum_quantity, maximum_quantity,
-						tax_behavior, pricing_model,threshold_amount_minor
+						tax_behavior, pricing_model,threshold_amount_minor,rating_policy,price_book
 					)
 					VALUES (
 						${projectId}, ${versionId}::bigint, ${component.planItemId}::bigint,
@@ -1871,7 +1920,7 @@ async function publishPlans(
 						${component.price.billingUnits}::numeric, ${component.price.billingInterval},
 						${component.price.billingIntervalCount ?? 1},
 						${component.price.minimumQuantity}, ${component.price.maximumQuantity},
-						${component.price.taxBehavior}, ${component.price.pricingModel ?? "flat"},${component.price.thresholdBilling?.amountMinor ?? null}
+						${component.price.taxBehavior}, ${component.price.pricingModel ?? "flat"},${component.price.thresholdBilling?.amountMinor ?? null},${"dimensions" in component && component.dimensions?.length ? JSON.stringify({ dimensions: component.dimensions, multipliers: component.price.multipliers }) : null}::text::jsonb,${component.price.priceBook ? JSON.stringify(component.price.priceBook) : null}::text::jsonb
 					)
 					RETURNING id
 				`,
@@ -1998,14 +2047,15 @@ async function publishRateCards(
 			drizzleSql`
 				INSERT INTO rate_card_entries (
 					project_id, catalog_revision_id, meter_feature_id, wallet_feature_id,
-					rate_per_unit, pricing_model
+					rate_per_unit, pricing_model, rating_policy
 				)
 				VALUES (
 					${projectId}, ${revisionId}::bigint,
 					${requireMap(featureIds, entry.meterFeatureKey)}::bigint,
 					${requireMap(featureIds, entry.walletFeatureKey)}::bigint,
 					${canonicalDecimal(entry.ratePerUnit, "ratePerUnit", 18)}::numeric,
-					${entry.pricingModel ?? "flat"}
+					${entry.pricingModel ?? "flat"},
+ ${catalog.features.find((f) => f.key === entry.meterFeatureKey)?.dimensions?.length ? JSON.stringify({ dimensions: catalog.features.find((f) => f.key === entry.meterFeatureKey)?.dimensions, rates: entry.rates, multipliers: entry.multipliers }) : null}::text::jsonb
 				)
 				RETURNING id
 			`,
@@ -2094,7 +2144,7 @@ async function resolvePlanBinding(
 				AND sp.active = true
 				AND p.active = true
 				AND p.type = 'subscription'
-			LIMIT 1
+ LIMIT 1
 		`,
 	);
 	if (storeProduct === null) {
@@ -2183,8 +2233,8 @@ async function resolvePriceBinding(
 			FROM store_products sp
 			JOIN products p ON p.project_id = sp.project_id AND p.id = sp.product_id
 			WHERE sp.project_id = ${projectId}
-				AND p.key = ${binding.productKey}
-				AND sp.provider = ${binding.provider}
+				AND p.key = ${binding.productKey} AND (${!price.priceBook} OR sp.external_price_id IS NOT NULL)
+ AND sp.provider = ${binding.provider}
 				AND sp.channel = ${binding.channel}
 				AND sp.active = true
 				AND p.active = true
@@ -2194,6 +2244,7 @@ async function resolvePriceBinding(
 	);
 	if (
 		storeProduct === null ||
+		(price.priceBook && storeProduct.price_amount === null) ||
 		((price.pricingModel ?? "flat") === "flat" &&
 			Number(storeProduct.price_amount) !== price.unitAmountMinor) ||
 		storeProduct.currency?.toUpperCase() !== price.currency ||
@@ -2234,7 +2285,7 @@ async function assertPublishable(
 	}
 	await assertPlanBindingsReady(executor, projectId, changedPlans);
 	for (const topup of catalog.topups) {
-		for (const binding of topup.providerBindings) {
+		for (const binding of fullBindings(topup)) {
 			await resolveTopupBinding(executor, projectId, topup, binding);
 		}
 	}
@@ -2337,14 +2388,17 @@ async function assertPlanVersionsAvailable(
 async function resolveTopupBinding(
 	executor: QueryExecutor,
 	projectId: string,
-	topup: Pick<CatalogTopupIntent, "key">,
+	topup: CatalogTopupIntent,
 	binding: CatalogProviderBindingIntent,
 ): Promise<{ id: string }> {
+	const alternate = topup.priceBook?.find((e) =>
+		e.providerBindings.some((b) => providerBindingIdentity(b) === providerBindingIdentity(binding)),
+	);
 	const storeProduct = await executeOne<{ id: string }>(
 		executor,
 		drizzleSql`
-			SELECT sp.id
-			FROM store_products sp
+ SELECT sp.id
+ FROM store_products sp
 			JOIN products p ON p.project_id = sp.project_id AND p.id = sp.product_id
 			WHERE sp.project_id = ${projectId}
 				AND p.key = ${binding.productKey}
@@ -2352,8 +2406,8 @@ async function resolveTopupBinding(
 				AND sp.channel = ${binding.channel}
 				AND sp.active = true
 				AND p.active = true
-				AND p.type = 'consumable'
-			LIMIT 1
+				AND p.type = 'consumable' AND (sp.channel <> 'web' OR ${alternate !== undefined} OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(${JSON.stringify(topup.priceBook ?? [])}::text::jsonb) b WHERE b->>'currency'=upper(sp.currency))) AND (${alternate?.currency ?? null}::text IS NULL OR (upper(sp.currency)=${alternate?.currency ?? null} AND sp.price_amount=${alternate?.unitAmountMinor ?? null} AND sp.external_price_id IS NOT NULL))
+ LIMIT 1
 		`,
 	);
 	if (storeProduct === null) {
@@ -2387,6 +2441,15 @@ async function assertPlanBindingsReady(
 			for (const binding of price.providerBindings) {
 				await resolvePriceBinding(executor, projectId, plan, price, binding);
 			}
+			for (const alt of price.priceBook ?? [])
+				for (const binding of alt.providerBindings)
+					await resolvePriceBinding(
+						executor,
+						projectId,
+						plan,
+						{ ...price, currency: alt.currency, unitAmountMinor: alt.unitAmountMinor },
+						binding,
+					);
 		}
 	}
 }
@@ -2406,30 +2469,40 @@ async function publishProviderPriceBindings(
 			),
 		];
 		for (const price of prices) {
-			for (const binding of price.providerBindings) {
-				const storeProduct = await resolvePriceBinding(executor, projectId, plan, price, binding);
-				await recordProviderAdoption(executor, {
-					projectId,
-					revisionId,
-					provider: binding.provider,
-					channel: binding.channel,
-					action: "adopt_price",
-					storeProductId: storeProduct.id,
-				});
-				await executeOne(
-					executor,
-					drizzleSql`
+			for (const variant of [
+				price,
+				...(price.priceBook ?? []).map((entry) => ({ ...price, ...entry, tiers: price.tiers })),
+			])
+				for (const binding of variant.providerBindings) {
+					const storeProduct = await resolvePriceBinding(
+						executor,
+						projectId,
+						plan,
+						variant,
+						binding,
+					);
+					await recordProviderAdoption(executor, {
+						projectId,
+						revisionId,
+						provider: binding.provider,
+						channel: binding.channel,
+						action: "adopt_price",
+						storeProductId: storeProduct.id,
+					});
+					await executeOne(
+						executor,
+						drizzleSql`
 						INSERT INTO provider_price_bindings (
-							project_id, price_component_id, store_product_id, provider, channel, status
+ book_currency,							project_id, price_component_id, store_product_id, provider, channel, status
 						)
 						VALUES (
-							${projectId}, ${requireMap(priceComponentIds, `${plan.key}:${price.key}`)}::bigint,
+							${variant === price ? "" : variant.currency},${projectId}, ${requireMap(priceComponentIds, `${plan.key}:${price.key}`)}::bigint,
 							${storeProduct.id}, ${binding.provider}, ${binding.channel}, 'published'
 						)
 						RETURNING id
 					`,
-				);
-			}
+					);
+				}
 		}
 	}
 }
@@ -2447,7 +2520,7 @@ async function publishTopupOptions(
 			executor,
 			drizzleSql`
 				INSERT INTO topup_options (
-					project_id,
+ price_book, project_id,
 					catalog_revision_id,
 					key,
 					feature_id,
@@ -2457,7 +2530,7 @@ async function publishTopupOptions(
 					expiry_interval_count
 				)
 				VALUES (
-					${projectId},
+					${topup.priceBook ? JSON.stringify(topup.priceBook) : null}::text::jsonb,${projectId},
 					${revisionId}::bigint,
 					${topup.key},
 					${requireMap(featureIds, topup.featureKey)}::bigint,
@@ -2483,7 +2556,7 @@ async function publishTopupProviderBindings(
 	topupOptionIds: Map<string, string>,
 ): Promise<void> {
 	for (const topup of catalog.topups) {
-		for (const binding of topup.providerBindings) {
+		for (const binding of fullBindings(topup)) {
 			const storeProduct = await resolveTopupBinding(executor, projectId, topup, binding);
 			await recordProviderAdoption(executor, {
 				projectId,

@@ -312,7 +312,7 @@ function configurationResourcesFromSchema(): readonly string[] {
 
 describe("merchant console MCP workflow inventory", () => {
 	it("pins every committed /api operation and resolves billing paths from the operation table", () => {
-		expect(openApiOperations).toHaveLength(157);
+		expect(openApiOperations).toHaveLength(161);
 		expect(openApiOperations.length).toBeGreaterThan(0);
 		expect(new Set(openApiRoutes).size).toBe(openApiRoutes.length);
 		const billingRoutes = openApiOperations
@@ -486,7 +486,7 @@ describe("merchant console MCP workflow inventory", () => {
 		);
 		expect(billingChangeDescriptors).toEqual([...billingChangeActions, ...webhookChangeActions]);
 		expect(managementActions.length).toBeGreaterThan(0);
-		expect(mcpWorkflowActions).toHaveLength(53);
+		expect(mcpWorkflowActions).toHaveLength(54);
 		expect(managementActions).toHaveLength(12);
 		expect(new Set(managementActions.map((descriptor) => descriptor.action)).size).toBe(
 			managementActions.length,
@@ -763,7 +763,8 @@ describe("merchant console MCP workflow inventory", () => {
 				expect((MCP_BILLING_PERMISSIONS as readonly string[]).includes(permission)).toBe(true);
 				expect(permissionScope(permission)).toBe(MCP_WRITE_SCOPE);
 				const requiredCapability =
-					descriptor.action === "catalog.publish" && environment === "production"
+					(descriptor.action === "catalog.publish" || descriptor.action === "pricing.execute") &&
+					environment === "production"
 						? "catalog.publish.production"
 						: descriptor.capability;
 				for (const role of roles) {

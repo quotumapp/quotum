@@ -7,6 +7,7 @@ import {
 	signedDecimalToUnits,
 	unitsToDecimal,
 } from "../../billing/decimal";
+import { BillingError } from "../../billing/errors";
 import type { BillingProvider } from "../../billing/types";
 import { type ProviderCapabilityLookup, providersImplementing } from "../../providers/capabilities";
 import {
@@ -17,6 +18,7 @@ import {
 	controlIdentityWindowsSql,
 	controlReachSql,
 	controlWindowBounds,
+	controlWindowKey,
 	eventInControlReachSql,
 	openingControlConsumptionSql,
 	readAlertWindowUsage,
@@ -29,6 +31,7 @@ import {
 import { recordAutoTopupOutcome, recordUsageAlertTriggered } from "./domain-event-facts";
 import { executeOne, executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
+import { pricingEnabled } from "./web-currency";
 
 export interface ControlDenial {
 	kind: "spend_limit" | "usage_limit";
@@ -108,6 +111,7 @@ async function evaluateControls(
 			now,
 		}),
 	]);
+	await requireCapCoverage(executor, input.projectId, effectiveControls, input.currency);
 	const controls = effectiveControls
 		.filter(
 			(control) =>
@@ -310,6 +314,28 @@ interface ControlIdentityRow {
 	entity_id: string | number | bigint | null;
 }
 
+/** Each independent entity or account window must have a spend cap in the charge currency. */
+async function requireCapCoverage(
+	executor: QueryExecutor,
+	projectId: string,
+	limits: ControlLimit[],
+	currency?: string | null,
+) {
+	if (!currency) return;
+	const covered = new Set<string>();
+	const required = new Set<string>();
+	for (const c of limits) {
+		if (c.controlKind !== "spend_limit") continue;
+		const key = [
+			c.source === "entity" ? "entity" : "account",
+			controlWindowKey(c.interval, c.intervalCount),
+		].join(":");
+		required.add(key);
+		if (c.currency === currency.toUpperCase()) covered.add(key);
+	}
+	if (required.size !== covered.size && (await pricingEnabled(executor, projectId)))
+		throw new BillingError("No matching spend cap", "CURRENCY_CAP_MISSING", 409);
+}
 /** Controls of one kind, feature, currency and entity scope count the same usage. */
 function controlIdentityKey(row: ControlIdentityRow): string {
 	return [
@@ -372,6 +398,7 @@ export async function confirmControlHolds(
 			now: now,
 		}),
 	]);
+	await requireCapCoverage(executor, input.projectId, resolvedControls, input.currency);
 	const activeControls = resolvedControls
 		.filter(
 			(control) =>
@@ -1088,7 +1115,7 @@ export function queryAutoTopupPolicies(
 		JOIN provider_topup_bindings binding ON binding.project_id = policy.project_id
 			AND binding.topup_option_id = policy.topup_option_id AND binding.provider = policy.provider
 			AND binding.status = 'published'
-		JOIN store_products store ON store.project_id = binding.project_id AND store.id = binding.store_product_id
+		JOIN store_products store ON store.project_id = binding.project_id AND store.id = binding.store_product_id AND (policy.selected_currency IS NULL OR policy.selected_currency=upper(store.currency))
 		WHERE policy.project_id = ${input.projectId} AND policy.customer_id = ${input.customerId}
 			AND policy.feature_id = ${input.featureId}::bigint AND policy.active = true
 			AND (policy.entity_id IS NULL OR policy.entity_id = ${input.entityId}::bigint)

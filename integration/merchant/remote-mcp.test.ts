@@ -295,6 +295,8 @@ const readOnlyRemoteToolNames = [
 	"list_projection_jobs",
 	"list_store_events",
 	"get_store_event",
+	"get_pricing",
+	"simulate_pricing",
 	"get_catalog",
 	"get_stripe_catalog",
 	"get_provider_capabilities",
@@ -2917,14 +2919,16 @@ describe("remote MCP registration and authorization", () => {
 		expect(names).toContain("prepare_billing_change");
 		expect(names).not.toContain("get_billing_configuration");
 		const prepare = tools.find((tool) => tool.name === "prepare_billing_change");
-		expect(actionNamesFromInputSchema(prepare?.inputSchema)).toEqual(["catalog.publish"]);
+		expect(actionNamesFromInputSchema(prepare?.inputSchema)).toEqual([
+			"catalog.publish",
+			"pricing.execute",
+		]);
 		const prepareProperties = (prepare?.inputSchema.properties ?? {}) as Record<
 			string,
 			Record<string, unknown>
 		>;
 		const changeSchema = prepareProperties.change;
-		expect(changeSchema?.type).toBe("object");
-		expect(changeSchema?.anyOf).toBeUndefined();
+		expect(changeSchema?.anyOf).toHaveLength(2);
 		expect(prepareProperties.environment).toMatchObject({ enum: ["sandbox"] });
 		expect(JSON.stringify(prepareProperties.environment)).not.toContain("production");
 
@@ -3115,7 +3119,10 @@ describe("remote MCP registration and authorization", () => {
 		const developerNames = developer.map((tool) => tool.name);
 		expect(developerNames).not.toContain("get_billing_configuration");
 		const developerPrepare = developer.find((tool) => tool.name === "prepare_billing_change");
-		expect(actionNamesFromInputSchema(developerPrepare?.inputSchema)).toEqual(["catalog.publish"]);
+		expect(actionNamesFromInputSchema(developerPrepare?.inputSchema)).toEqual([
+			"catalog.publish",
+			"pricing.execute",
+		]);
 		const developerCaps = JSON.parse(
 			(await callRemoteTool(tokens.access_token, "get_mcp_capabilities", sandboxTarget)).content[0]
 				?.text ?? "[]",
@@ -3365,7 +3372,10 @@ describe("remote MCP registration and authorization", () => {
 			(initialPrepare.inputSchema.properties as Record<string, Record<string, unknown>>)
 				.environment,
 		).toMatchObject({ enum: ["sandbox"] });
-		expect(actionNamesFromInputSchema(initialPrepare.inputSchema)).toEqual(["catalog.publish"]);
+		expect(actionNamesFromInputSchema(initialPrepare.inputSchema)).toEqual([
+			"catalog.publish",
+			"pricing.execute",
+		]);
 
 		await createBillingAccount();
 		await f.sql`UPDATE platform_mcp_authorizations SET permissions=${JSON.stringify(["catalog.publish.sandbox", "operations.write"])}::text::jsonb WHERE id=${grant.id}`;

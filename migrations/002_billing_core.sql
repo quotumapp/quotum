@@ -129,6 +129,20 @@ CREATE TABLE IF NOT EXISTS customer_changes (
 );
 CREATE INDEX IF NOT EXISTS idx_customer_changes ON customer_changes (project_id, customer_id, id);
 
+CREATE TABLE IF NOT EXISTS pricing_reviews (
+ id UUID PRIMARY KEY DEFAULT uuidv7(),
+ project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+ customer_id UUID REFERENCES customers(id) ON DELETE RESTRICT,
+ actor TEXT NOT NULL,
+ request_hash TEXT NOT NULL,
+ idempotency_hash TEXT NOT NULL,
+ currency TEXT,
+ receipt JSONB NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ CONSTRAINT pricing_reviews_request UNIQUE (project_id,idempotency_hash),
+ CONSTRAINT pricing_reviews_project_customer_fk FOREIGN KEY(project_id,customer_id) REFERENCES customers(project_id,id) ON DELETE RESTRICT
+);
+
 CREATE TABLE IF NOT EXISTS products (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
@@ -663,6 +677,9 @@ CREATE INDEX IF NOT EXISTS idx_billing_entitlements_entitlement_key_trgm
 	ON entitlements USING gin (entitlement_key gin_trgm_ops);
 
 CREATE TABLE IF NOT EXISTS checkout_requests (
+ selected_currency TEXT,
+ paid_currency TEXT,
+ currency_released_at TIMESTAMPTZ,
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,

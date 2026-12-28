@@ -4,6 +4,7 @@ import type { StripeProrationBehavior } from "./pricing";
 import type { BillingProvider, SubscriptionStatus } from "./types";
 
 export interface SubscriptionChangeInput {
+	currency?: string;
 	billingAccountId: string;
 	externalSubscriptionId: string;
 	targetPlanKey: string;
@@ -93,6 +94,7 @@ export interface SubscriptionChangeOperation {
 }
 
 export interface UsageInvoiceJob {
+	pricedLines?: import("./dimensional-overage").RatedLine[];
 	invoiceTerms?: import("./invoicing").InvoiceTerms;
 	threshold?: boolean;
 	jobKind: "period" | "adjustment";

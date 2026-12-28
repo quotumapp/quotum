@@ -9,6 +9,7 @@ import type { PaddlePlanPin } from "../../providers/paddle/plan";
 import { RepositoryModule } from "./base";
 import { executeOne, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
+import { selectWebCurrency } from "./web-currency";
 
 export interface ReservePaddleCheckout {
 	billingAccountId: string;
@@ -265,10 +266,16 @@ export async function reservePaddleCheckoutInTx(
 	);
 	if (active?.active)
 		throw new BillingError("A base plan is already active", "BASE_PLAN_ALREADY_ACTIVE", 409);
+	await selectWebCurrency(
+		tx,
+		projectId,
+		input.billingAccountId,
+		input.target.binding.currency,
+		true,
+	);
 	const row = await executeOne<{ id: string }>(
 		tx,
-		sql`
-		INSERT INTO paddle_checkout_reservations (project_id, billing_account_id, owner_kind, idempotency_key,
+		sql`INSERT INTO paddle_checkout_reservations (project_id, billing_account_id, owner_kind, idempotency_key,
 			preview_token, provider_account_id, connection_version_id, target)
 		VALUES (${projectId}, ${input.billingAccountId}, ${kind}, ${input.idempotencyKey}, ${input.previewToken ?? null},
 			${input.providerAccountId}, ${input.connectionVersionId}, ${jsonb(input.target)}) RETURNING id

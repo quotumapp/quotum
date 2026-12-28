@@ -13,6 +13,7 @@ import type { ProjectInstanceContext } from "../../projects/context";
 import { billingProviders } from "../../shared/provider-capabilities";
 import { RepositoryModule } from "./base";
 import { executeOne, executeRows, jsonb } from "./query";
+import { selectWebCurrency } from "./web-currency";
 
 const intentSchema = z.object({
 	billingAccountId: z.string().min(1).max(200),
@@ -145,6 +146,14 @@ export class ProviderOperationRepository
 				throw new PersistenceConflictError(
 					"A provider operation for this resource is unresolved",
 					"PROVIDER_OPERATION_PENDING",
+				);
+			if (typeof input.request.purchaseCurrency === "string")
+				await selectWebCurrency(
+					tx,
+					project.projectInstanceId,
+					input.billingAccountId,
+					input.request.purchaseCurrency,
+					true,
 				);
 			const created = await executeOne<OperationRow>(
 				tx,

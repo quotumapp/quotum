@@ -6,6 +6,7 @@ import type {
 	AutoTopupJob,
 	AutoTopupPhase,
 } from "../../billing/auto-topup";
+import { BillingError } from "../../billing/errors";
 import type { BillingProvider } from "../../billing/types";
 import { providerCapabilityDeclaration } from "../../providers/capabilities";
 import { RepositoryModule } from "./base";
@@ -15,6 +16,7 @@ import { enqueueProjectionSyncJob, recomputeCustomerEntitlements } from "./entit
 import { upsertPurchase } from "./mutations";
 import { executeOne, executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
+import { selectWebCurrency } from "./web-currency";
 import { readWorkerClock, workerRetryAtSql, workerStaleBeforeSql } from "./worker-clock";
 
 type AutoTopupFailureKind = "retryable" | "action_required" | "safety_limit_exceeded";
@@ -465,6 +467,15 @@ async function prepareClaimedJob(
 	if (amount <= 0 || row.currency === null) {
 		await suspendUnclaimableJob(executor, row, "Auto top-up price is unavailable", now);
 		return null;
+	}
+	if (!recovering) {
+		try {
+			await selectWebCurrency(executor, row.project_id, row.billing_account_id, row.currency, true);
+		} catch (error) {
+			if (!(error instanceof BillingError)) throw error;
+			await suspendUnclaimableJob(executor, row, error.message, now);
+			return null;
+		}
 	}
 	// The initial charge and its stale lease reclaim own the scheduling cooldown. Pending
 	// retries wait for it. Reconciling or crediting an existing payment must always proceed.

@@ -202,7 +202,7 @@ describe("remote MCP catalog publication", () => {
 		);
 		expect(
 			listed.actions.filter((entry) => entry.kind === "mutation").map((entry) => entry.action),
-		).toEqual(["catalog.publish"]);
+		).toEqual(["pricing.execute", "catalog.publish"]);
 		const action = toolJson<{
 			permittedEnvironments: Array<{ environment: string; permission: string }>;
 			permissions: Record<string, string>;

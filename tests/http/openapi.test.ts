@@ -42,6 +42,21 @@ test("exports each declared operation once, including delegated auth and billing
 	}
 	expect(new Set(all.map((entry) => entry.operation.operationId)).size).toBe(all.length);
 
+	const pricingPost = (prefix: string, action: string) =>
+		all.find((entry) => entry.path === `${prefix}/admin/catalog/pricing/${action}`)?.operation;
+	expect(pricingPost("/api/billing", "execute")?.requestBody).toMatchObject({
+		content: { "application/json": { schema: { required: ["previewToken"] } } },
+	});
+	expect(pricingPost("/v1", "execute")?.requestBody).toMatchObject({
+		content: { "application/json": { schema: { required: ["reviewHash"] } } },
+	});
+	expect(pricingPost("/api/billing", "preview")?.responses?.["200"]).toMatchObject({
+		content: {
+			"application/json": {
+				schema: { properties: { data: { properties: { previewToken: { minLength: 64 } } } } },
+			},
+		},
+	});
 	const merchantPaths = Object.entries(document.paths ?? {}).filter(([path]) =>
 		path.startsWith("/api/billing"),
 	);

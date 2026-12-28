@@ -77,6 +77,8 @@ const coreToolNames = [
 	"list_projection_jobs",
 	"list_store_events",
 	"get_store_event",
+	"get_pricing",
+	"simulate_pricing",
 	"get_catalog",
 	"get_stripe_catalog",
 	"get_provider_capabilities",

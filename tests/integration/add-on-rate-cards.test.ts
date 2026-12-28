@@ -28,6 +28,106 @@ localDescribe("rate cards across an account's pinned revisions", () => {
 		await context.sql.close();
 	});
 
+	it("persists declared dimensions when the base rate needs no overrides", async () => {
+		const intent = catalog("1", [plan("pro", "base", 3), plan("boost", "addon")]);
+		const meter = intent.features.find((f) => f.key === "model_tokens");
+		if (!meter) throw new Error("Missing fixture");
+		meter.dimensions = [{ key: "gpu", type: "string", values: ["H100"] }];
+		await publish(intent, 2);
+		await subscribe(context.sql, "declared", "pro", 3);
+		await grantCredits("declared");
+		const subject = { billingAccountId: "declared", featureKey: "model_tokens", quantity: "10" };
+		expect(
+			await context.repository.checkUsage(integrationProjectContext(), {
+				...subject,
+				dimensions: { gpu: "H100" },
+			}),
+		).toMatchObject({
+			walletQuantity: "10",
+			rateCard: { pricing: { dimensions: { gpu: "H100" }, rule: null } },
+		});
+		await expect(
+			context.repository.checkUsage(integrationProjectContext(), subject),
+		).rejects.toThrow("Missing pricing dimension");
+	});
+	it("pins dimensional prices, holds, and replay to the authored rules", async () => {
+		const intent = catalog("1", [plan("pro", "base", 3), plan("boost", "addon")]);
+		const meter = intent.features.find((f) => f.key === "model_tokens");
+		if (!meter || !intent.rateCards[0]) throw new Error("Missing fixture");
+		meter.dimensions = [
+			{ key: "gpu", type: "string", values: ["H100", "A100"] },
+			{ key: "spot", type: "boolean", values: [true, false], fallback: false },
+		];
+		intent.rateCards[0].rates = [{ key: "h100", when: { gpu: "H100" }, ratePerUnit: "20" }];
+		intent.rateCards[0].multipliers = [{ key: "spot", when: { spot: true }, factor: "0.3" }];
+		await publish(intent, 2);
+		await subscribe(context.sql, "compute", "pro", 3);
+		await grantCredits("compute");
+		const p = integrationProjectContext();
+		const subject = { billingAccountId: "compute", featureKey: "model_tokens", quantity: "10" };
+		await expect(context.repository.checkUsage(p, subject)).rejects.toThrow(
+			"Missing pricing dimension",
+		);
+		expect(
+			await context.repository.checkUsage(p, { ...subject, dimensions: { gpu: "H100" } }),
+		).toMatchObject({ walletQuantity: "200", allowed: false });
+		const input = { ...subject, dimensions: { gpu: "H100", spot: true }, idempotencyKey: "rated" };
+		const first = await context.repository.consumeUsage(p, input);
+		expect(first).toMatchObject({
+			walletQuantity: "60",
+			allowed: true,
+			rateCard: { pricing: { dimensions: input.dimensions, revision: 3, rule: "h100" } },
+		});
+		expect(await context.repository.consumeUsage(p, input)).toMatchObject({
+			usageEventId: first.usageEventId,
+			walletQuantity: "60",
+		});
+		await expect(
+			context.repository.consumeUsage(p, { ...input, dimensions: { gpu: "A100" } }),
+		).rejects.toThrow();
+	});
+	it("honors a stored dimensional price after republishing and partially confirming", async () => {
+		const p = integrationProjectContext(),
+			api = context.repository.usageApi;
+		const plans = [plan("pro", "base", 3), plan("boost", "addon")];
+		const intent = catalog("2", plans);
+		const feature = intent.features.find((x) => x.key === "model_tokens"),
+			card = intent.rateCards[0];
+		if (!feature || !card) throw new Error("fixture");
+		feature.dimensions = [{ key: "spot", type: "boolean", values: [true, false] }];
+		card.multipliers = [{ key: "spot", factor: "0.3", when: { spot: true } }];
+		await publish(intent, 2);
+		await subscribe(context.sql, "render", "pro", 3);
+		await grantCredits("render");
+		const subject = {
+			billingAccountId: "render",
+			featureId: "model_tokens",
+			value: "10",
+			dimensions: { spot: true },
+		};
+		expect(await api.check(p, subject)).toMatchObject({
+			allowed: true,
+			pricing: { revision: 3 },
+			rated: { value: "6" },
+		});
+		const hold = await api.reserve(p, { ...subject, operationId: "hold" });
+		if (!hold.allowed) throw new Error("expected a hold");
+		const input = { billingAccountId: "render", reservationId: hold.reservationId };
+		expect((await api.getReservation(p, input)).pricing?.dimensions).toEqual(subject.dimensions);
+		await publish(catalog("7", [plan("pro", "base", 4), plan("boost", "addon")]), 3);
+		const result = await api.confirm(p, { ...input, value: "4", operationId: "finish" });
+		expect(result).toMatchObject({
+			allowed: true,
+			pricing: { revision: 3 },
+			rated: { value: "2.4" },
+		});
+		if (!result.allowed) throw new Error("expected confirmation");
+		const receipt = await api.getReceipt(p, {
+			billingAccountId: "render",
+			receiptId: result.receiptId,
+		});
+		expect(receipt.pricing?.dimensions).toEqual(subject.dimensions);
+	});
 	it("prices usage with the base plan's revision after an add-on from a later one", async () => {
 		await subscribe(context.sql, "grandfathered", "pro", 1);
 		await subscribe(context.sql, "grandfathered", "boost", 2);

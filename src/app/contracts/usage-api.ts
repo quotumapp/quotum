@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dimensionValues, ratingTrace } from "../../billing/dimensions";
 import { storableDateTimeSchema } from "../../shared/input-bounds";
 
 export const publicIdSchema = z
@@ -12,6 +13,7 @@ export const operationLookupQuerySchema = z
 	.strict();
 export const checkBodySchema = z
 	.object({
+		dimensions: dimensionValues.optional(),
 		featureId: z
 			.string()
 			.min(1)
@@ -52,6 +54,7 @@ const balanceSchema = z.object({
 });
 const scopeShape = { featureId: z.string(), entityId: z.string().nullable() };
 export const meteredShape = {
+	pricing: ratingTrace.optional(),
 	...scopeShape,
 	usage: quantitySchema,
 	rated: quantitySchema,
@@ -146,6 +149,7 @@ export const reservationSchema = z.object({
 	reservationId: z.string(),
 	billingAccountId: z.string(),
 	usage: quantitySchema,
+	pricing: ratingTrace.optional(),
 	confirmedValue: z.string().nullable(),
 	status: z.enum(["active", "confirmed", "released", "expired"]),
 	createdAt: z.string(),

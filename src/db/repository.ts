@@ -764,19 +764,23 @@ export class BillingRepository {
 	async getStripeWebStoreProductByKey(
 		project: ProjectInstanceContext,
 		productKey: string,
+		account?: string,
+		currency?: string,
 	): Promise<StripeWebStoreProductRow> {
-		return await this.stripe.getStripeWebStoreProductByKey(project, productKey);
+		return await this.stripe.getStripeWebStoreProductByKey(project, productKey, account, currency);
 	}
 
 	async getStripeRecurringCheckoutPlanByKey(
 		project: ProjectInstanceContext,
 		planKey: string,
 		billingAccountId: string,
+		currency?: string,
 	): Promise<StripeRecurringCheckoutPlan> {
 		return await this.stripe.getStripeRecurringCheckoutPlanByKey(
 			project,
 			planKey,
 			billingAccountId,
+			currency,
 		);
 	}
 

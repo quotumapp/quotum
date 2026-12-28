@@ -58,6 +58,7 @@ import {
 import { listAccountReferralsQuerySchema } from "../app/referral-routes";
 import type { ProjectProviderServiceResolver } from "../app/types";
 import { refuseEmbeddedCheckout, refuseRefund } from "../billing/commercial";
+import { currencyReview, merchantPricingExecution } from "../billing/currency";
 import {
 	contact,
 	directoryQuery,
@@ -77,6 +78,7 @@ import { MeteringService } from "../billing/metering";
 import { providerOperationReceipt } from "../billing/provider-operations";
 import { publicRefundRequest } from "../billing/refunds";
 import { publicOperationLookup } from "../billing/usage-api";
+import { simulatePricing, simulationInput } from "../catalog/pricing-simulation";
 import type { BillingRepository } from "../db/repository";
 import type { WebhookEndpointServiceLike } from "../events/endpoints";
 import { WebhookEndpointService } from "../events/service";
@@ -309,6 +311,33 @@ export function createMerchantBillingPort(
 			}
 			case "providers.capabilities":
 				return ok(await capabilityReads.environment(project));
+			case "pricing.inspect":
+				return ok(
+					await repo.customers.pricing(
+						project,
+						"inspection",
+						parse(currencyReview, command.query ?? {}),
+					),
+				);
+			case "pricing.simulate":
+				return ok(simulatePricing(parse(simulationInput, command.body)));
+			case "pricing.preview": {
+				const data = await repo.customers.pricing(
+					project,
+					actor,
+					parse(currencyReview, command.body),
+				);
+				return ok({ ...data, previewToken: data.reviewHash });
+			}
+			case "pricing.execute": {
+				const { previewToken, ...query } = parse(merchantPricingExecution, command.body);
+				return ok(
+					await repo.customers.pricing(project, actor, query, {
+						reviewHash: previewToken,
+						key: requireKey(command),
+					}),
+				);
+			}
 			case "catalog.preview":
 				return ok(
 					await repo.previewCatalog(

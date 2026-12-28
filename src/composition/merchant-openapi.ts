@@ -1,4 +1,6 @@
 import type { OpenAPIObject } from "openapi3-ts/oas31";
+import { z } from "zod";
+import { merchantPricingExecution, merchantPricingPreview } from "../billing/currency";
 import { merchantBillingOperations } from "../platform/application/billing-port";
 import { merchantBillingRoute } from "../platform/billing";
 import { CREDENTIAL_ACCESS_EXTENSION } from "../shared/http";
@@ -14,6 +16,7 @@ import {
  */
 export function rewriteStaffOperationsForMerchantBilling(
 	staffDocument: OpenAPIObject,
+	renderer: { render(schema: z.ZodType, io: "input" | "output"): unknown },
 ): Record<string, unknown> {
 	const paths: Record<string, unknown> = {};
 	for (const entry of merchantBillingOperations) {
@@ -81,6 +84,25 @@ export function rewriteStaffOperationsForMerchantBilling(
 		];
 		// The merchant surface uses the shared error envelope and retry headers, not the staff rate limiter.
 		const responses = rewritten.responses as Record<string, Record<string, unknown>> | undefined;
+		// The browser and MCP approval flow pass a preview token instead of a staff review hash.
+		if (entry[2] === "pricing.execute") {
+			rewritten.requestBody = {
+				required: true,
+				content: {
+					"application/json": { schema: renderer.render(merchantPricingExecution, "input") },
+				},
+			};
+		}
+		if (entry[2] === "pricing.preview" && responses?.["200"]) {
+			responses["200"].content = {
+				"application/json": {
+					schema: renderer.render(
+						z.object({ success: z.literal(true), data: merchantPricingPreview }),
+						"output",
+					),
+				},
+			};
+		}
 		if (responses !== undefined)
 			for (const [status, response] of Object.entries(responses)) {
 				const headers = response.headers as Record<string, unknown> | undefined;

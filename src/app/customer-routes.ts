@@ -51,6 +51,10 @@ export const checkoutUiModeSchema = z.enum(["hosted", "embedded"]);
 
 const stripeCheckoutSessionBodySchema = z
 	.object({
+		currency: z
+			.string()
+			.regex(/^[a-zA-Z]{3}$/)
+			.optional(),
 		productKey: z.string().trim().min(1).optional(),
 		planKey: z.string().trim().min(1).optional(),
 		quantities: z.record(z.string().trim().min(1), z.number().int().positive()).optional(),
@@ -95,6 +99,10 @@ const paymentSetupSessionRouteParamsSchema = stripeCustomerRouteParamsSchema.ext
 
 const stripeSubscriptionChangeBodySchema = z
 	.object({
+		currency: z
+			.string()
+			.regex(/^[a-zA-Z]{3}$/)
+			.optional(),
 		targetPlanKey: z.string().trim().min(1),
 		quantities: z.record(z.string().trim().min(1), z.number().int().positive()).default({}),
 		effectiveMode: z.enum(["immediate", "period_end"]).optional(),
@@ -106,6 +114,10 @@ export const commercialActionIntentSchemas = {
 	checkoutPlan: z
 		.object({
 			kind: z.literal("checkout_plan"),
+			currency: z
+				.string()
+				.regex(/^[a-zA-Z]{3}$/)
+				.optional(),
 			planKey: z.string().trim().min(1),
 			quantities: z.record(z.string().trim().min(1), z.number().int().positive()).default({}),
 			email: z.string().trim().min(1).nullable().optional(),
@@ -125,6 +137,10 @@ export const commercialActionIntentSchemas = {
 	checkoutProduct: z
 		.object({
 			kind: z.literal("checkout_product"),
+			currency: z
+				.string()
+				.regex(/^[a-zA-Z]{3}$/)
+				.optional(),
 			productKey: z.string().trim().min(1),
 			email: z.string().trim().min(1).nullable().optional(),
 			successUrl: z.string().trim().check(z.url()).nullable().optional(),
@@ -143,6 +159,10 @@ export const commercialActionIntentSchemas = {
 	subscriptionChange: z
 		.object({
 			kind: z.literal("subscription_change"),
+			currency: z
+				.string()
+				.regex(/^[a-zA-Z]{3}$/)
+				.optional(),
 			externalSubscriptionId: z.string().trim().min(1),
 			targetPlanKey: z.string().trim().min(1),
 			quantities: z.record(z.string().trim().min(1), z.number().int().positive()).default({}),
@@ -588,6 +608,7 @@ export function registerCustomerRoutes({
 				await providerServices.stripeBillingService(privateProject(project)),
 			);
 			const sessionInput = {
+				currency: body.currency,
 				billingAccountId: params.billingAccountId,
 				email: body.email,
 				expiresAt: body.expiresAt,
@@ -683,6 +704,7 @@ export function registerCustomerRoutes({
 				billingAccountId: params.billingAccountId,
 				externalSubscriptionId: params.subscriptionId,
 				targetPlanKey: body.targetPlanKey,
+				currency: body.currency,
 				quantities: body.quantities,
 				effectiveMode: body.effectiveMode,
 				prorationBehavior: body.prorationBehavior,

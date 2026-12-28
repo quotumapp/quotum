@@ -33,6 +33,7 @@ interface CheckoutExecution {
 export type CommercialActionIntent =
 	| {
 			kind: "checkout_plan";
+			currency?: string;
 			planKey: string;
 			quantities: Record<string, number>;
 			email?: string | null;
@@ -45,6 +46,7 @@ export type CommercialActionIntent =
 	  }
 	| {
 			kind: "checkout_product";
+			currency?: string;
 			productKey: string;
 			email?: string | null;
 			successUrl?: string | null;
@@ -56,6 +58,7 @@ export type CommercialActionIntent =
 	  }
 	| {
 			kind: "subscription_change";
+			currency?: string;
 			externalSubscriptionId: string;
 			targetPlanKey: string;
 			quantities: Record<string, number>;

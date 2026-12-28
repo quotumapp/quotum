@@ -208,6 +208,29 @@ localDescribe("Usage invoice period materialization", () => {
 		).toBe(0);
 	});
 
+	it("reassigns the first 25 included units on a closed-period dimensional correction", async () => {
+		await context.sql`UPDATE price_components SET rating_policy='{"dimensions":[{"key":"spot","type":"boolean","values":[true,false]}],"multipliers":[{"key":"spot","when":{"spot":true},"factor":"0.3"}]}' WHERE component_kind='metered_overage'`;
+		const subject = { billingAccountId: account, featureKey: overageFeatureKey(account) };
+		const first = await context.repository.consumeUsage(project, {
+			...subject,
+			quantity: "25",
+			dimensions: { spot: false },
+			idempotencyKey: "first",
+		});
+		await context.repository.consumeUsage(project, {
+			...subject,
+			quantity: "100",
+			dimensions: { spot: true },
+			idempotencyKey: "second",
+		});
+		await closeUsageWindows(context.sql);
+		const claim = await context.repository.materializeAndClaimUsageInvoicePeriods("worker", 10);
+		expect(claim.jobs).toHaveLength(1);
+		expect((await periodRows())[0]).toMatchObject({ amount_minor: "15" });
+		if (!first.usageEventId || !first.recordedAt) throw new Error("Missing receipt");
+		await correctTen({ usageEventId: first.usageEventId, recordedAt: first.recordedAt });
+		expect((await adjustmentRows())[0]).toMatchObject({ amount_minor: "-1" });
+	});
 	it("adjusts the aggregate period when the worker materializes it before a correction", async () => {
 		const original = await consumeRegion("us");
 		await consumeRegion("eu");

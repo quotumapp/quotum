@@ -20,6 +20,11 @@ export interface WebCatalog {
 			featureUnit: string | null;
 			includedQuantity: string | null;
 			currency: string;
+			priceBook?: {
+				currency: string;
+				unitAmountMinor: number;
+				tiers: { unitAmountMinor: number; flatAmountMinor?: number }[];
+			}[];
 			unitAmountMinor: number;
 			pricingModel: "flat" | "graduated" | "volume";
 			tiers: Array<{

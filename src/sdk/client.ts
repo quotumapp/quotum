@@ -167,6 +167,18 @@ export class BillingClient {
 		if (typeof this.requestFetch !== "function")
 			throw new Error("A fetch implementation is required");
 		this.catalog = {
+			pricing: (input: { billingAccountId?: string } = {}) =>
+				this.request(pathWithQuery("/v1/pricing", input)),
+			simulate: (body: unknown) => this.request("/v1/pricing/simulate", { method: "POST", body }),
+			previewPricing: (body: unknown) =>
+				this.request("/v1/admin/catalog/pricing/preview", { method: "POST", operator: true, body }),
+			executePricing: (body: unknown, idempotencyKey: string) =>
+				this.request("/v1/admin/catalog/pricing/execute", {
+					method: "POST",
+					operator: true,
+					body,
+					idempotencyKey,
+				}),
 			bindings: {
 				list: () => this.request<BindingResult[]>("/v1/admin/catalog/bindings", { operator: true }),
 				adopt: (input: BindingAdoption, idempotencyKey: string) =>
@@ -284,6 +296,7 @@ export class BillingClient {
 						method: "POST",
 						body: {
 							featureId: input.featureId,
+							dimensions: input.dimensions,
 							value: input.value,
 							entityId: input.entityId,
 							expiresInSeconds: input.expiresInSeconds,
@@ -837,6 +850,7 @@ async function readEnvelope<T>(response: Response): Promise<T | null> {
 function publicUsageBody(input: UsageCheckInput) {
 	return {
 		featureId: input.featureId,
+		dimensions: input.dimensions,
 		value: input.value,
 		entityId: input.entityId,
 		occurredAt: input.occurredAt?.toISOString(),

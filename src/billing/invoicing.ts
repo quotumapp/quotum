@@ -73,6 +73,10 @@ export const invoiceAction = z.discriminatedUnion("kind", [
 	z
 		.object({
 			kind: z.literal("start_trial"),
+			currency: z
+				.string()
+				.regex(/^[a-zA-Z]{3}$/)
+				.optional(),
 			reason: key,
 			planKey: key,
 			onEnd: z.literal("bill"),
@@ -85,6 +89,10 @@ export const invoiceAction = z.discriminatedUnion("kind", [
 	z
 		.object({
 			kind: z.literal("subscribe"),
+			currency: z
+				.string()
+				.regex(/^[a-zA-Z]{3}$/)
+				.optional(),
 			reason: key,
 			planKey: key,
 			quantities: z.record(key, z.number().int().positive()).optional(),
@@ -95,6 +103,10 @@ export const invoiceAction = z.discriminatedUnion("kind", [
 	z
 		.object({
 			kind: z.literal("change"),
+			currency: z
+				.string()
+				.regex(/^[a-zA-Z]{3}$/)
+				.optional(),
 			reason: key,
 			subscriptionId: key,
 			planKey: key,

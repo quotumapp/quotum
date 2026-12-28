@@ -436,6 +436,11 @@ export function createApp({
 				sources: JSON.stringify(classified.details.sources ?? []),
 			});
 		}
+		if (classified.code.startsWith("CURRENCY_") || classified.code.startsWith("PRICING_"))
+			safelyIncrementBillingMetric(billingMetrics, "billing_pricing_rejections_total", {
+				route_group: routeGroup,
+				code: classified.code,
+			});
 		if (classified.status >= 500) {
 			safelyIncrementBillingMetric(billingMetrics, "billing_http_errors_total", {
 				route_group: routeGroup,

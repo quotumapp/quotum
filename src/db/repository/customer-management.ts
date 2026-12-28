@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
+import type { CurrencyReview } from "../../billing/currency";
 import type {
 	Contact,
 	DirectoryItem,
@@ -21,6 +22,7 @@ import { RepositoryModule } from "./base";
 import { applyDefaultPlan, assertBillingAccountNotErased } from "./identities";
 import { executeOne, executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
+import { pricingEnabled, reviewCurrency } from "./web-currency";
 
 type Project = ProjectInstanceContext;
 const profileFields = sql`c.id,c.billing_account_id AS "billingAccountId",c.name,c.email,c.profile_version AS version,
@@ -75,6 +77,30 @@ async function read(tx: QueryExecutor, pid: string, account: string, lock = fals
 	return row;
 }
 export class CustomerManagement extends RepositoryModule {
+	pricingEnabled(p: Project) {
+		return pricingEnabled(this.database, p.projectInstanceId);
+	}
+	async finishCurrency(p: Project, account: string, session: string, paidCurrency: string | null) {
+		await executeRows(
+			this.database,
+			sql`UPDATE checkout_requests r SET currency_released_at=coalesce(r.currency_released_at,now()),paid_currency=coalesce(r.paid_currency,upper(${paidCurrency}::text)) FROM customers c WHERE r.project_id=${p.projectInstanceId} AND r.customer_id=c.id AND c.project_id=r.project_id AND c.billing_account_id=${account} AND r.external_session_id=${session}`,
+		);
+	}
+	async releaseCurrency(p: Project, account: string, key: string) {
+		await executeRows(
+			this.database,
+			sql`UPDATE checkout_requests r SET currency_released_at=now() FROM customers c WHERE r.project_id=${p.projectInstanceId} AND r.customer_id=c.id AND c.project_id=r.project_id AND c.billing_account_id=${account} AND r.idempotency_key=${key} AND r.status='creating'`,
+		);
+	}
+	pricing(
+		p: Project,
+		actor: string,
+		query: CurrencyReview,
+		execute?: { key: string; reviewHash: string },
+	) {
+		return this.transaction((tx) => reviewCurrency(tx, p.projectInstanceId, actor, query, execute));
+	}
+
 	async directory(project: Project, input: DirectoryQuery) {
 		const pid = project.projectInstanceId;
 		const asc = input.sort === "oldest";

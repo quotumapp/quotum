@@ -1,4 +1,5 @@
 import type { ProjectInstanceContext } from "../projects/context";
+import type { Dimensions, RatingTrace } from "./dimensions";
 import type { BillingProvider } from "./types";
 import type { UsageOperationLookupInput, UsageOperationLookupResult } from "./usage-operations";
 
@@ -10,6 +11,7 @@ export interface MeteringSubjectInput {
 	featureKey: string;
 	entityId?: string | null;
 	quantity: string;
+	dimensions?: Dimensions;
 	filters?: Record<string, string | number | boolean>;
 	occurredAt?: Date | null;
 }
@@ -125,7 +127,8 @@ export interface RateCardReceipt {
 	entryId: string | null;
 	meterFeatureKey: string;
 	walletFeatureKey: string;
-	pricingModel: "flat" | "graduated";
+	pricingModel: "flat" | "graduated" | "volume";
+	pricing?: RatingTrace;
 	ratePerUnit: string;
 	tiers: Array<{
 		upToQuantity: string | null;

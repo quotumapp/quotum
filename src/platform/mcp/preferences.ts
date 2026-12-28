@@ -64,7 +64,8 @@ const preset = new Set([
 	"promotions.codes.generate",
 ]);
 export function preferenceKeys(action: string) {
-	if (["customers.create", "customers.update", "entities.edit"].includes(action)) return [];
+	if (["pricing.execute", "customers.create", "customers.update", "entities.edit"].includes(action))
+		return [];
 	if (action === "entities.write") return ["entities.write.new", "entities.write.update"];
 	if (action === "catalog.publish") return ["catalog.publish.additive", "catalog.publish.other"];
 	return [action];
@@ -110,6 +111,7 @@ export function coversPreview(
 
 export function alwaysNeedsPickup(action: string) {
 	return (
+		action === "pricing.execute" ||
 		action === "credentials.rotate" ||
 		action === "webhooks.endpoints.create" ||
 		action === "webhooks.endpoints.rotate-secret"

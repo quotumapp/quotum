@@ -2,6 +2,12 @@
 
 - Document kind: Current behavior
 
+Use `get_pricing` to inspect activation and account currency history and `simulate_pricing`
+to quote usage against a published rate card or overage. `check_usage` accepts typed dimensions.
+On remote MCP, prepare `pricing.execute` with the environment's catalog publication permission.
+Use an empty body for activation or supply `billingAccountId` and `currency` for mixed history.
+Approval always goes through the browser, including with Auto enabled. See [pricing](pricing.md).
+
 `src/mcp/` is a [Model Context Protocol](https://modelcontextprotocol.io) server for coding agents
 such as Claude Code, Codex and Cursor. Over stdio it serves one sandbox or read-only production
 instance with a project API key. It explains why a consume is denied, what an idempotency key

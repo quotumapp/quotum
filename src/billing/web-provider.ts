@@ -54,6 +54,7 @@ export interface WebBillingService {
 		uiMode?: CheckoutUiMode;
 	}): Promise<{ sessionId: string; duplicate?: boolean } & CheckoutSessionHandle>;
 	requestSubscriptionChange?(input: {
+		currency?: string;
 		billingAccountId: string;
 		externalSubscriptionId: string;
 		targetPlanKey: string;

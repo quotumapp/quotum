@@ -71,8 +71,8 @@ export class ProjectScopedBillingRepository {
 			accountIdentity,
 		);
 	}
-	getPaddlePlan(billingAccountId: string, planKey: string) {
-		return this.repository.paddle.plan(this.project, billingAccountId, planKey);
+	getPaddlePlan(billingAccountId: string, planKey: string, currency?: string) {
+		return this.repository.paddle.plan(this.project, billingAccountId, planKey, currency);
 	}
 	getPaddleProduct(productKey: string) {
 		return this.repository.paddle.product(this.project, productKey);
@@ -171,18 +171,38 @@ export class ProjectScopedBillingRepository {
 		);
 	}
 
-	async getStripeWebStoreProductByKey(productKey: string): Promise<StripeWebStoreProductRow> {
-		return await this.repository.getStripeWebStoreProductByKey(this.project, productKey);
+	pricingEnabled() {
+		return this.repository.customers.pricingEnabled(this.project);
+	}
+	finishCurrency(account: string, session: string, paidCurrency: string | null) {
+		return this.repository.customers.finishCurrency(this.project, account, session, paidCurrency);
+	}
+	releaseCurrency(account: string, key: string) {
+		return this.repository.customers.releaseCurrency(this.project, account, key);
+	}
+	async getStripeWebStoreProductByKey(
+		productKey: string,
+		account?: string,
+		currency?: string,
+	): Promise<StripeWebStoreProductRow> {
+		return await this.repository.getStripeWebStoreProductByKey(
+			this.project,
+			productKey,
+			account,
+			currency,
+		);
 	}
 
 	async getStripeRecurringCheckoutPlanByKey(
 		planKey: string,
 		billingAccountId: string,
+		currency?: string,
 	): Promise<StripeRecurringCheckoutPlan> {
 		return await this.repository.getStripeRecurringCheckoutPlanByKey(
 			this.project,
 			planKey,
 			billingAccountId,
+			currency,
 		);
 	}
 

@@ -48,6 +48,7 @@ import { ensureCustomer, lockCustomer } from "./identities";
 import { desiredLicensePoolsSql, syncLicensePools } from "./license-pools";
 import { executeOne, executeRows, jsonb } from "./query";
 import type { QueryExecutor } from "./types";
+import { selectWebCurrency } from "./web-currency";
 
 interface EffectiveControlRow {
 	id: string | number | bigint;
@@ -522,13 +523,18 @@ export class ControlsEnterpriseRepository
 				"thresholdQuantity",
 				feature.credit_scale,
 			);
+			const web = input.provider === "stripe" || input.provider === "paddle";
+			const selected = web
+				? await selectWebCurrency(tx, projectId, input.billingAccountId)
+				: undefined;
 			const option = await executeOne<{
+				currency: string | null;
 				id: string | number | bigint;
 				amount_minor: string | number | bigint | null;
 			}>(
 				tx,
 				drizzleSql`
-				SELECT option.id, store.price_amount AS amount_minor
+				SELECT option.id,upper(store.currency) currency,store.price_amount AS amount_minor
 				FROM topup_options option
 				JOIN catalog_revisions revision ON revision.project_id = option.project_id
 					AND revision.id = option.catalog_revision_id AND revision.status = 'published'
@@ -540,7 +546,7 @@ export class ControlsEnterpriseRepository
 				JOIN store_products store ON store.project_id = binding.project_id
 					AND store.id = binding.store_product_id
 				WHERE option.project_id = ${projectId} AND option.key = ${requiredText(input.topupKey, "topupKey", 120)}
-					AND option_feature.id = ${feature.id}::bigint
+					AND option_feature.id = ${feature.id}::bigint AND (store.channel<>'web' OR CASE WHEN ${selected ?? null}::text IS NULL THEN NOT EXISTS(SELECT 1 FROM jsonb_array_elements(option.price_book) book WHERE book->>'currency'=upper(store.currency)) ELSE upper(store.currency)=${selected ?? null} END)
 				LIMIT 1
 			`,
 			);
@@ -601,12 +607,12 @@ export class ControlsEnterpriseRepository
 					? await executeOne<{ id: string | number | bigint }>(
 							tx,
 							drizzleSql`
-					INSERT INTO auto_topup_policies (
+					INSERT INTO auto_topup_policies (selected_currency,
 						project_id, customer_id, entity_id, feature_id, topup_option_id, provider,
 						threshold_quantity, cooldown_seconds, limit_interval_seconds,
 						max_purchases_per_interval, max_spend_minor, max_consecutive_failures, created_by
 					) VALUES (
-						${projectId}, ${customer.id}, ${entity?.id ?? null}::bigint, ${feature.id}::bigint,
+						${option.currency},${projectId}, ${customer.id}, ${entity?.id ?? null}::bigint, ${feature.id}::bigint,
 						${String(option.id)}::bigint, ${input.provider}, ${threshold}::numeric,
 						${values.cooldown}, ${values.interval}, ${values.purchases}, ${maxSpendMinor},
 						${values.failures}, ${requiredText(input.actor, "actor", 200)}
@@ -616,7 +622,7 @@ export class ControlsEnterpriseRepository
 					: await executeOne<{ id: string | number | bigint }>(
 							tx,
 							drizzleSql`
-					UPDATE auto_topup_policies SET topup_option_id = ${String(option.id)}::bigint,
+					UPDATE auto_topup_policies SET selected_currency=${option.currency},topup_option_id = ${String(option.id)}::bigint,
 						provider = ${input.provider}, threshold_quantity = ${threshold}::numeric,
 						cooldown_seconds = ${values.cooldown}, limit_interval_seconds = ${values.interval},
 						max_purchases_per_interval = ${values.purchases}, max_spend_minor = ${maxSpendMinor},

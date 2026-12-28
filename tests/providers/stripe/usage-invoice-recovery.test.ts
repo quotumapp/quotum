@@ -81,6 +81,35 @@ function fixture(readStripeClock = async () => new Date()) {
 }
 
 describe("Stripe usage invoice recovery", () => {
+	it("itemizes dimension groups and retries a lost provider response without a second line or payment", async () => {
+		const { client, service, counts } = fixture();
+		const pricedLines = [
+			{ dimensions: { gpu: "H100", spot: true }, amountMinor: "25", quantity: "5" },
+			{ dimensions: { gpu: "H100", spot: false }, amountMinor: "100", quantity: "10" },
+		];
+		let externalInvoiceId = "";
+		const add = client.addInvoiceLines;
+		client.addInvoiceLines = async (...args) => {
+			await add(...args);
+			throw new Error("response lost");
+		};
+		await expect(
+			service.createUsageInvoice(usageJob({ pricedLines }), async ({ invoiceId }) => {
+				externalInvoiceId = invoiceId;
+			}),
+		).rejects.toThrow("response lost");
+		const snapshot = (await client.retrieveInvoice(externalInvoiceId)) as {
+			lines: { data: { amount: number }[] };
+		};
+		expect(snapshot.lines.data.map((l) => l.amount)).toEqual([25, 100]);
+		const job = usageJob({ pricedLines, externalInvoiceId });
+		expect(await service.createUsageInvoice(job)).toBe(externalInvoiceId);
+		expect(counts.line).toBe(1);
+		expect(counts.pay).toBe(1);
+		await expect(
+			service.createUsageInvoice({ ...job, pricedLines: pricedLines.slice(0, 1) }),
+		).rejects.toThrow();
+	});
 	it("uses database time even when the host lags the attempt by two days", async () => {
 		const attemptedAt = new Date();
 		const { service, counts } = fixture(async () => new Date(attemptedAt.getTime() + 48 * 3600000));

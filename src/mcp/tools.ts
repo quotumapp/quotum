@@ -1,5 +1,11 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+
+const dimensionValues = z.record(
+	z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/),
+	z.union([z.string().min(1).max(120), z.number().int(), z.boolean()]),
+);
+
 import type { BillingClient, UsageOperationKind } from "../sdk/index";
 import { billingProviders } from "../shared/provider-capabilities";
 import type { RecordMcpRead } from "./read-inventory";
@@ -253,6 +259,7 @@ export function registerQuotumTools(
 			inputSchema: z.object({
 				billingAccountId,
 				featureId: z.string().min(1),
+				dimensions: dimensionValues.optional(),
 				value: z
 					.string()
 					.regex(/^\d+(\.\d+)?$/u)
@@ -433,6 +440,39 @@ export function registerQuotumTools(
 			),
 	);
 
+	register(
+		"get_pricing",
+		{
+			title: "Web billing currency",
+			description:
+				"Inspect activation, paid currencies, pending selections and conflicts. Supply billingAccountId for one customer.",
+			inputSchema: z.object({ billingAccountId: billingAccountId.optional() }),
+			annotations: readOnly,
+		},
+		(input, client) => runTool(() => client.catalog.pricing(input), log),
+	);
+	register(
+		"simulate_pricing",
+		{
+			title: "Simulate a published rate",
+			description:
+				"Quote metered wallet usage or a first overage within the published plan's included allowance. No writes.",
+			inputSchema: z.object({
+				featureKey: z.string().min(1),
+				quantity: z.string().min(1),
+				dimensions: dimensionValues.optional(),
+				planKey: z.string().optional(),
+				currency: z.string().optional(),
+			}),
+			annotations: readOnly,
+		},
+		(input, client) =>
+			runTool(
+				async () =>
+					client.catalog.simulate({ ...input, catalog: (await client.catalog.status()).catalog }),
+				log,
+			),
+	);
 	register(
 		"get_catalog",
 		{

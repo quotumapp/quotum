@@ -26,6 +26,7 @@ import { ProviderOperationRepository } from "../../db/repository/provider-operat
 import { executeOne } from "../../db/repository/query";
 import { StripeBillingRepository } from "../../db/repository/stripe";
 import type { TransactionalQueryExecutor } from "../../db/repository/types";
+import { pricingEnabled, selectWebCurrency } from "../../db/repository/web-currency";
 import type { StripeBillingEnv } from "../../env";
 import type { RuntimeConnectionResolver } from "../../projects/connections";
 import type { ProjectInstanceContext } from "../../projects/context";
@@ -194,6 +195,7 @@ export class StripeInvoicing {
 		const { stripe, config } = await this.context(project);
 		const pid = project.projectInstanceId;
 		const owner = await this.repo.owner(pid, account, config.accountIdentity);
+
 		const row = await this.defaults(pid, owner.id);
 		if (!owner.external) return { ...row, contact: null };
 		const customer = await stripe.customers.retrieve(owner.external);
@@ -255,6 +257,8 @@ export class StripeInvoicing {
 		const { stripe, config } = await this.context(project);
 		const pid = project.projectInstanceId;
 		const owner = await this.repo.owner(pid, account, config.accountIdentity);
+		if (action.kind === "create" && (await pricingEnabled(this.database, pid)))
+			await selectWebCurrency(this.database, pid, account, action.currency);
 		const customer = owner.external ? await stripe.customers.retrieve(owner.external) : null;
 		if (customer?.deleted) refuse("Stripe customer was deleted");
 		if (action.kind !== "billing_details" && !customer) refuse("Save billing details first");
@@ -278,7 +282,12 @@ export class StripeInvoicing {
 				: null;
 		const store = new StripeBillingRepository(this.database);
 		const plan = recurring
-			? await store.getStripeRecurringCheckoutPlanByKey(project, recurring.planKey, account)
+			? await store.getStripeRecurringCheckoutPlanByKey(
+					project,
+					recurring.planKey,
+					account,
+					recurring.currency,
+				)
 			: null;
 		if (action.kind === "start_trial") {
 			const eligibility = await new PlanGrantRepository(this.database).trialEligibility(
@@ -656,6 +665,12 @@ export class StripeInvoicing {
 				operation: `invoice.${action.kind}`,
 				requestHash,
 				request: {
+					...(action.kind === "subscribe" ||
+					action.kind === "create" ||
+					action.kind === "change" ||
+					action.kind === "start_trial"
+						? { purchaseCurrency: review.preview.currency }
+						: {}),
 					actor,
 					reason: action.reason,
 					...(action.kind === "change" ? { subscriptionId: action.subscriptionId } : {}),
@@ -728,6 +743,7 @@ export class StripeInvoicing {
 				actor: String(op.request.actor),
 				idempotencyKey: `ar:${op.id}`,
 				conversion: {
+					currency: preview.currency ?? undefined,
 					planVersionId: plan.planVersionId,
 					providerAccountId: op.providerAccountId,
 					terms: {

@@ -78,6 +78,10 @@ interface StripeClientLike {
 		list?(params: Stripe.SubscriptionListParams): Promise<Stripe.ApiList<Stripe.Subscription>>;
 	};
 	invoices?: {
+		listLineItems?(
+			invoiceId: string,
+			options: { limit: number },
+		): AsyncIterable<Stripe.InvoiceLineItem>;
 		retrieve?(invoiceId: string, params?: Stripe.InvoiceRetrieveParams): Promise<Stripe.Invoice>;
 		search?(
 			params: Stripe.InvoiceSearchParams,
@@ -416,9 +420,18 @@ export class StripeBillingClient {
 		);
 	}
 
-	retrieveInvoice(invoiceId: string) {
+	async retrieveInvoice(invoiceId: string) {
 		if (!this.stripe.invoices?.retrieve) throw new Error("Stripe invoice recovery is unavailable");
-		return this.stripe.invoices.retrieve(invoiceId, { expand: ["payments"] });
+		const invoice = await this.stripe.invoices.retrieve(invoiceId, { expand: ["payments"] });
+		if (invoice.lines?.has_more && this.stripe.invoices.listLineItems) {
+			const data: Stripe.InvoiceLineItem[] = [];
+			for await (const row of this.stripe.invoices.listLineItems(invoiceId, { limit: 100 })) {
+				if (data.length >= 100) throw new Error("Usage pricing lines exceed the reviewed limit");
+				data.push(row);
+			}
+			return { ...invoice, lines: { ...invoice.lines, data, has_more: false } };
+		}
+		return invoice;
 	}
 
 	/** Finds invoices carrying every given metadata entry, used once an idempotency key may have expired. */

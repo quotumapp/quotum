@@ -11,6 +11,7 @@ import {
 	materializeUsageInvoicePeriod,
 	type UsageInvoicePeriodKey,
 } from "../../db/repository/usage-invoice-periods";
+import { pricingEnabled } from "../../db/repository/web-currency";
 import type {
 	ProjectInstanceContext,
 	ProjectInstanceContextResolver,
@@ -178,7 +179,12 @@ interface Conversion {
 	id: string;
 	account: string;
 	plan: string;
-	conversion: { providerAccountId: string; planVersionId: string; terms: InvoiceTerms };
+	conversion: {
+		currency?: string;
+		providerAccountId: string;
+		planVersionId: string;
+		terms: InvoiceTerms;
+	};
 }
 async function convertTrial(
 	service: StripeInvoicing,
@@ -210,6 +216,9 @@ async function convertTrial(
 			kind: "subscribe",
 			reason: `Trial conversion ${row.id}`,
 			planKey: row.plan,
+			...(c.currency && (await pricingEnabled(service.database, project.projectInstanceId))
+				? { currency: c.currency }
+				: {}),
 			issueMethod: "send",
 			netTermsDays: c.terms.netTermsDays,
 			tax: c.terms.tax,
@@ -218,7 +227,8 @@ async function convertTrial(
 		const review = await service.review(project, row.account, action, undefined, true);
 		if (
 			review.config.accountIdentity !== c.providerAccountId ||
-			review.plan?.planVersionId !== c.planVersionId
+			review.plan?.planVersionId !== c.planVersionId ||
+			(c.currency && review.preview.currency !== c.currency)
 		)
 			return { status: "requires_review", error: "TRIAL_PLAN_CHANGED" };
 		const receipt = await service.execute(

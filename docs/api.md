@@ -13,6 +13,7 @@ consult the generated contract rather than applying the billing envelope to ever
 
 ## Topic guides
 
+- [Dimensional pricing and price books](pricing.md) covers simulation, activation and account currency review.
 - [Customer management](customer-management.md) covers directory filters, profiles, entity archival and billing preferences.
 - [Stripe invoicing and receivables](invoicing.md) covers invoice actions, collection terms and aging.
 

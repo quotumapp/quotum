@@ -152,7 +152,7 @@ export function normalizeStripeCheckoutSessionTermination(input: {
 }): NormalizedStripeCheckoutPromotionReleaseCommand | NormalizedStripeCommand {
 	const metadata = optionalRecord(input.session.metadata) ?? {};
 	const redemptionId = optionalString(metadata.quotumPromotionRedemptionId);
-	if (redemptionId === null) {
+	if (redemptionId === null && !metadata.billingAccountId) {
 		return ignored({
 			eventId: input.eventId,
 			eventType: input.eventType,

@@ -1,3 +1,5 @@
+import type { Definitions, Rules } from "../billing/dimensions";
+import type { PriceBook } from "../billing/price-books";
 import type { BillingChannel, BillingProvider } from "../billing/types";
 import type { ProjectInstanceContext } from "../projects/context";
 import type { CatalogProviderCompatibility } from "../providers/catalog-compatibility-types";
@@ -12,6 +14,7 @@ export interface CatalogFeatureIntent {
 	unit: string;
 	creditScale: number;
 	filterDimensions: string[];
+	dimensions?: Definitions;
 }
 
 export interface CatalogPlanItemIntent {
@@ -48,6 +51,8 @@ export interface CatalogProviderBindingIntent {
 }
 
 export interface CatalogPriceIntent {
+	priceBook?: PriceBook;
+	multipliers?: Rules["multipliers"];
 	thresholdBilling?: { amountMinor: number };
 	key: string;
 	currency: string;
@@ -104,11 +109,11 @@ export interface CatalogPlanIntent {
 	providerBindings: CatalogProviderBindingIntent[];
 }
 
-export interface CatalogRateCardIntent {
+export interface CatalogRateCardIntent extends Rules {
 	meterFeatureKey: string;
 	walletFeatureKey: string;
 	ratePerUnit: string;
-	pricingModel?: "flat" | "graduated";
+	pricingModel?: "flat" | "graduated" | "volume";
 	tiers?: Array<{
 		upToQuantity: string | null;
 		ratePerUnit: string;
@@ -116,6 +121,7 @@ export interface CatalogRateCardIntent {
 }
 
 export interface CatalogTopupIntent {
+	priceBook?: PriceBook;
 	key: string;
 	featureKey: string;
 	quantity: string;
@@ -264,6 +270,7 @@ export interface CanonicalPlan {
 }
 
 export interface CanonicalTopup {
+	priceBook?: PriceBook;
 	key: string;
 	featureKey: string;
 	quantity: string;
@@ -352,6 +359,7 @@ export type AuthoredPlanItemIntent =
 
 /** A canonical top-up with optional expiry. */
 export interface AuthoredTopupIntent {
+	priceBook?: PriceBook;
 	key: string;
 	featureKey: string;
 	quantity: string;
