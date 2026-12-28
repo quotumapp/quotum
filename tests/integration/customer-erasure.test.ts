@@ -220,6 +220,20 @@ localDescribe("customer erasure", () => {
 
 	it("previews, requires acknowledgement, erases and leaves nothing that names the account", async () => {
 		const seeded = await seedAccount();
+		const profile = await context.repository.customers.profile(project, canary);
+		await context.repository.customers.update(
+			project,
+			canary,
+			{ version: profile.version, name: canary, email: "customer@example.com" },
+			"operator",
+		);
+		await context.repository.customers.savePreferences(
+			project,
+			canary,
+			profile.version + 1,
+			{ invoiceTemplateId: canary },
+			"operator",
+		);
 		expect(await tablesMentioningCanary()).toContain("store_events");
 
 		const preview = await (await seeded.preview()).json();
@@ -239,10 +253,24 @@ localDescribe("customer erasure", () => {
 		expect(erasure).toMatchObject({ state: "running", basis: "data_subject_request" });
 		// Frozen at once: the id is gone from the account before any batch ran.
 		const [stub] = await context.sql`
-			SELECT billing_account_id, email, erased_at FROM customers WHERE id = ${seeded.customerId}
+			SELECT billing_account_id, email, name,invoice_preferences,erased_at FROM customers WHERE id = ${seeded.customerId}
 		`;
 		expect(stub.billing_account_id).toBe(`erased:${erasure.id}`);
 		expect(stub.email).toBeNull();
+		expect(stub.name).toBeNull();
+		expect(stub.invoice_preferences).toEqual({});
+		await expect(
+			context.repository.customers.create(project, canary, { name: "Resurrect" }, "operator"),
+		).rejects.toMatchObject({ code: "BILLING_ACCOUNT_ERASED" });
+		expect(
+			(
+				await context.repository.customers.directory(project, {
+					q: canary,
+					limit: 1,
+					sort: "newest",
+				})
+			).items,
+		).toEqual([]);
 		expect(stub.erased_at).not.toBeNull();
 
 		await work();

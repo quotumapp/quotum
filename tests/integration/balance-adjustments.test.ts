@@ -189,6 +189,46 @@ localDescribe("operator grants and administrative debits", () => {
 		expect(grants.map((row) => row.feature)).toEqual(["ai_credits"]);
 	});
 
+	it("preserves receipt recovery after archival and rejects new spending and funding", async () => {
+		const { grant, usage, correct } = fixture();
+		const name = "archivable";
+		expect((await grant(name, "initial", "10")).status).toBe(201);
+		const entityId = "workspace";
+		await context.repository.controlsEnterprise.createEntity(project, {
+			billingAccountId: name,
+			externalId: entityId,
+			kind: "team",
+		});
+		const spend = (key: string, action = "consume") =>
+			usage(name, action, key, { featureId: "model_tokens", value: "200", entityId });
+		const original = await spend("before");
+		expect(original.status).toBe(200);
+		const receipt = (await original.json()).data;
+		const archive = () =>
+			context.repository.customers.entity(
+				project,
+				name,
+				entityId,
+				{ action: "archive", version: 1 },
+				"agent",
+			);
+		const held = await spend("hold", "reservations");
+		expect(held.status).toBe(200);
+		await expect(archive()).rejects.toMatchObject({ code: "ENTITY_IN_USE" });
+		const release = await usage(
+			name,
+			`reservations/${(await held.json()).data.reservationId}/release`,
+			"release",
+			{},
+		);
+		expect(release.status).toBe(200);
+		await archive();
+		expect((await spend("before")).status).toBe(200);
+		expect((await spend("after")).status).toBe(404);
+		expect((await spend("reserve-after", "reservations")).status).toBe(404);
+		expect((await grant(name, "grant-after", "10", { entityId })).status).toBe(404);
+		expect((await correct(name, "adjust-before", receipt, "200")).status).toBe(200);
+	});
 	it("spends an entity's own credit before the shared pool at the same expiry", async () => {
 		const { usage, grant } = fixture();
 		const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -204,6 +244,15 @@ localDescribe("operator grants and administrative debits", () => {
 			expiresAt,
 		});
 		expect(own.status).toBe(201);
+		const archive = () =>
+			context.repository.customers.entity(
+				project,
+				"support_account",
+				"seat-1",
+				{ action: "archive", version: 1 },
+				"operator",
+			);
+		await expect(archive()).rejects.toMatchObject({ code: "ENTITY_IN_USE" });
 
 		const entityUsage = await usage("support_account", "consume", "spend-seat", {
 			featureId: "model_tokens",

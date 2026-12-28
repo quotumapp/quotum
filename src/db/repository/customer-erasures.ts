@@ -176,7 +176,7 @@ export class CustomerErasureRepository
 			// The id is rewritten here, so from this commit no path reaches the account by its own id.
 			await tx.execute(drizzleSql`
 				UPDATE customers
-				SET billing_account_id = ${`erased:${created.id}`}, email = NULL, metadata = '{}'::jsonb,
+				SET billing_account_id = ${`erased:${created.id}`}, email = NULL, name=NULL, invoice_preferences='{}'::jsonb,email_managed=false,metadata = '{}'::jsonb,
 					erased_at = now(), updated_at = now()
 				WHERE project_id = ${projectId} AND id = ${customer.id}
 			`);

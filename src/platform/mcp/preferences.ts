@@ -64,6 +64,7 @@ const preset = new Set([
 	"promotions.codes.generate",
 ]);
 export function preferenceKeys(action: string) {
+	if (["customers.create", "customers.update", "entities.edit"].includes(action)) return [];
 	if (action === "entities.write") return ["entities.write.new", "entities.write.update"];
 	if (action === "catalog.publish") return ["catalog.publish.additive", "catalog.publish.other"];
 	return [action];

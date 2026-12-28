@@ -51,6 +51,25 @@ localDescribe("Usage invoice period materialization", () => {
 		await context.sql.close();
 	});
 
+	it("blocks archiving while closed overage windows await the first invoice segment", async () => {
+		await consumeRegion("us");
+		await closeUsageWindows(context.sql);
+		const entity = await context.repository.controlsEnterprise.createEntity(project, {
+			billingAccountId: account,
+			externalId: "office",
+			kind: "team",
+		});
+		await context.sql`update subscriptions set status='expired',scope_mode='entity',entity_id=${entity.id} where project_id=${project.projectInstanceId}`;
+		await expect(
+			context.repository.customers.entity(
+				project,
+				account,
+				"office",
+				{ action: "archive", version: 1 },
+				"operator",
+			),
+		).rejects.toMatchObject({ code: "ENTITY_IN_USE" });
+	});
 	it("preserves included metered access and restores overage after overdue debt clears", async () => {
 		const use = (quantity: string, key: string) =>
 			context.repository.consumeUsage(project, {

@@ -180,6 +180,17 @@ export const BILLING_OPERATION_COVERAGE = {
 	"usage.operation": read("get_usage_operation"),
 	"usage.check": read("check_usage"),
 	stats: read("get_project_stats"),
+	"customers.create": billingAction("customers.create"),
+	"customers.update": billingAction("customers.update"),
+	"entities.edit": billingAction("entities.edit"),
+	"customers.profile": read("get_customer_profile"),
+	"customers.list": read("list_customers"),
+	"invoices.details": excluded(
+		"Stripe contact details are available only to operators outside MCP.",
+	),
+	"invoices.preferences": excluded(
+		"Stripe invoice preferences require direct operator authorization.",
+	),
 	"customers.search": read("find_customer"),
 	"customers.account": read("get_customer_overview"),
 	"customers.detail": read("get_customer_detail"),

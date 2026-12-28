@@ -4,8 +4,6 @@ import type { BillingChangesPort } from "./billing-changes";
 
 /** Consumer-owned operation boundary. It carries no credentials, HTTP requests, or database handles. */
 export const mcpBillingOperations = [
-	["POST", "/billing-accounts/:billingAccountId/entities", "entities.write"],
-	["GET", "/billing-accounts/:billingAccountId/entities", "entities"],
 	["POST", "/admin/operator-grants/:billingAccountId", "grants.create"],
 	["POST", "/admin/operator-grants/:billingAccountId/:grantId/revoke", "grants.revoke"],
 	["GET", "/admin/operator-grants/:billingAccountId", "grants"],
@@ -32,6 +30,15 @@ export const mcpBillingOperations = [
 ] as const;
 
 export const merchantBillingOperations = [
+	["POST", "/billing-accounts/:billingAccountId/entities", "entities.write"],
+	["GET", "/billing-accounts/:billingAccountId/entities", "entities"],
+	["GET", "/admin/customers", "customers.list"],
+	["GET", "/billing-accounts/:billingAccountId/profile", "customers.profile"],
+	["PUT", "/billing-accounts/:billingAccountId", "customers.create"],
+	["PATCH", "/billing-accounts/:billingAccountId", "customers.update"],
+	["PATCH", "/billing-accounts/:billingAccountId/entities/:entityId", "entities.edit"],
+	["GET", "/admin/billing-accounts/:billingAccountId/invoice-preferences", "invoices.details"],
+	["PUT", "/admin/billing-accounts/:billingAccountId/invoice-preferences", "invoices.preferences"],
 	["GET", "/catalog", "stripe.catalog"],
 	["GET", "/billing-accounts/:billingAccountId/balances/:featureKey", "usage.balance"],
 	[
@@ -148,6 +155,8 @@ export type MerchantBillingOperation = (
 	| typeof mcpBillingOperations
 )[number][2];
 export interface MerchantBillingCommand {
+	/** Only the legacy MCP proposal flow has a checked entity list snapshot. Console creation must be insert-only. */
+	reviewedEntityUpsert?: true;
 	/** Server-owned options used only by preview operations for MCP proposals. */
 	previewOptions?: PreviewOptions;
 	operation: MerchantBillingOperation;

@@ -25,6 +25,7 @@ const readPatterns = [
 	"admin/invoices",
 	"admin/invoice-templates",
 	"admin/stats/summary",
+	"admin/customers",
 	"admin/customers/search",
 	`admin/customers/by-billing-account/${account}`,
 	`admin/customers/${id}(?:/(?:purchases|subscriptions|store-events|projection-jobs))?`,
@@ -35,7 +36,7 @@ const readPatterns = [
 	"admin/usage-events",
 	"admin/catalog(?:/(?:products|store-products))?",
 	"admin/providers/capabilities",
-	`admin/billing-accounts/${account}/(?:billing-summary|billing-account|available-actions|controls|usage/(?:events|series)|promotion-redemptions|referrals|refunds|invoices(?:/${id})?)`,
+	`admin/billing-accounts/${account}/(?:profile|entities|billing-summary|billing-account|available-actions|controls|usage/(?:events|series)|promotion-redemptions|referrals|refunds|invoices(?:/${id})?)`,
 	`admin/promotions(?:/${account}(?:/(?:codes|code-batches|redemptions))?)?`,
 	`admin/webhook-endpoints(?:/${id})?`,
 	"admin/webhook-deliveries",
@@ -67,6 +68,17 @@ export function merchantBillingRoute(
 		};
 	}
 	const path = `/v1/${suffix.replace(/^admin\/billing-accounts\//, "billing-accounts/")}`;
+	if (
+		(method === "GET" || method === "PUT") &&
+		/^admin\/billing-accounts\/[^/]+\/invoice-preferences$/.test(suffix)
+	)
+		return {
+			path: `/v1/${suffix}`,
+			readOnly: method === "GET",
+			capability: "operations.write",
+			action: method === "PUT" ? "operations.write" : null,
+			sensitive: method === "PUT" && environment === "production",
+		};
 	// The setup session read hands back an actionable hosted link, so it is a write-level action.
 	if (
 		method === "GET" &&
@@ -123,7 +135,9 @@ export function merchantBillingRoute(
 			/^(?:admin\/(?:contracts|catalog-migrations)\/publish|admin\/billing-accounts\/[^/]+\/(?:commercial-actions|usage\/events\/[^/]+\/corrections)|admin\/promotions(?:\/[^/]+\/(?:archive|terms|provider-sync|apple-offers|apple-offers\/[^/]+\/retire|codes|codes\/generate|codes\/[^/]+\/deactivate))?|admin\/promotion-redemptions\/[^/]+\/revoke)$/.test(
 				suffix,
 			)) ||
-		(method === "PUT" && /^admin\/billing-accounts\/[^/]+\/controls$/.test(suffix))
+		(method === "POST" && /^admin\/billing-accounts\/[^/]+\/entities$/.test(suffix)) ||
+		(method === "PATCH" && /^admin\/billing-accounts\/[^/]+(?:\/entities\/[^/]+)?$/.test(suffix)) ||
+		(method === "PUT" && /^admin\/billing-accounts\/[^/]+(?:\/controls)?$/.test(suffix))
 	)
 		return {
 			path,

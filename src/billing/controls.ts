@@ -40,6 +40,8 @@ export interface EffectiveControl {
 }
 
 export interface EntityRecord {
+	version: number;
+	archivedAt: string | null;
 	id: string;
 	externalId: string;
 	kind: string;
@@ -216,7 +218,11 @@ export interface ControlsEnterpriseRepositoryLike {
 			metadata?: Record<string, unknown>;
 		},
 	): Promise<EntityRecord>;
-	listEntities(project: ProjectInstanceContext, billingAccountId: string): Promise<EntityRecord[]>;
+	listEntities(
+		project: ProjectInstanceContext,
+		billingAccountId: string,
+		includeArchived?: boolean,
+	): Promise<EntityRecord[]>;
 	getEntity(
 		project: ProjectInstanceContext,
 		billingAccountId: string,

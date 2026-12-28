@@ -17,6 +17,32 @@ import {
 } from "../../src/platform/security";
 import { actionCapability, canonicalJson, mutationTarget } from "../../src/platform/step-up";
 
+describe("customer permissions", () => {
+	it("requires operator access to billing details and step-up for production edits", () => {
+		const root = "/api/billing/admin/billing-accounts/customer";
+		for (const [method, suffix] of [
+			["PATCH", ""],
+			["PUT", ""],
+			["POST", "/entities"],
+			["PATCH", "/entities/workspace"],
+			["PUT", "/invoice-preferences"],
+		] as const) {
+			expect(merchantBillingRoute(method, root + suffix, "production")).toMatchObject({
+				capability: "operations.write",
+				sensitive: true,
+				action: "operations.write",
+			});
+			expect(merchantBillingRoute(method, root + suffix, "sandbox")).toMatchObject({
+				capability: "operations.write",
+				sensitive: false,
+			});
+		}
+		expect(merchantBillingRoute("GET", `${root}/invoice-preferences`, "production")).toMatchObject({
+			capability: "operations.write",
+			readOnly: true,
+		});
+	});
+});
 describe("merchant security boundaries", () => {
 	it("uses unpredictable opaque tokens and keyed hashes", () => {
 		const first = randomToken();

@@ -51,6 +51,8 @@ const entityRecordSchema = z
 	.object({
 		id: z.string(),
 		externalId: z.string(),
+		version: z.number().int().positive().optional(),
+		archivedAt: z.null().optional(),
 		kind: z.string(),
 		metadata: z.record(z.string(), z.unknown()),
 		createdAt: z.string(),

@@ -1478,6 +1478,7 @@ export async function resolveEntityId(
 	projectId: string,
 	customerId: string | null,
 	externalEntityId: string | null | undefined,
+	forWrite = false,
 ): Promise<string | null> {
 	const normalized = externalEntityId?.trim();
 	if (normalized === undefined || normalized === "") return null;
@@ -1494,8 +1495,8 @@ export async function resolveEntityId(
 			FROM entities
 			WHERE project_id = ${projectId}
 				AND customer_id = ${customerId}
-				AND external_id = ${normalized}
-			LIMIT 1
+				AND external_id = ${normalized} AND archived_at IS NULL
+			LIMIT 1 ${forWrite ? drizzleSql`FOR SHARE` : drizzleSql``}
 		`,
 	);
 	if (row === null) {

@@ -50,10 +50,14 @@ export async function dispatchExtendedBilling(
 	}
 	switch (c.operation) {
 		case "entities":
-			return ok(await controls.listEntities(project, billingAccountId));
+			return ok(
+				await controls.listEntities(project, billingAccountId, c.query.includeArchived === "true"),
+			);
 		case "entities.write":
 			return ok(
-				await controls.createEntity(project, { billingAccountId, ...parse(entityBody) }),
+				c.reviewedEntityUpsert
+					? await controls.createEntity(project, { billingAccountId, ...parse(entityBody) })
+					: await controls.insertNewEntity(project, { billingAccountId, ...parse(entityBody) }),
 				201,
 			);
 		case "grants.create": {

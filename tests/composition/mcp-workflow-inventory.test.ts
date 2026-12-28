@@ -312,7 +312,7 @@ function configurationResourcesFromSchema(): readonly string[] {
 
 describe("merchant console MCP workflow inventory", () => {
 	it("pins every committed /api operation and resolves billing paths from the operation table", () => {
-		expect(openApiOperations).toHaveLength(148);
+		expect(openApiOperations).toHaveLength(157);
 		expect(openApiOperations.length).toBeGreaterThan(0);
 		expect(new Set(openApiRoutes).size).toBe(openApiRoutes.length);
 		const billingRoutes = openApiOperations
@@ -390,9 +390,14 @@ describe("merchant console MCP workflow inventory", () => {
 
 		for (const [operation, coverage] of Object.entries(BILLING_OPERATION_COVERAGE)) {
 			if (
-				["invoices.list", "invoices.templates", "invoices.preview", "invoices.execute"].includes(
-					operation,
-				)
+				[
+					"invoices.details",
+					"invoices.preferences",
+					"invoices.list",
+					"invoices.templates",
+					"invoices.preview",
+					"invoices.execute",
+				].includes(operation)
 			) {
 				expect(coverage.kind, operation).toBe("excluded");
 			} else expect(coverage.kind, operation).not.toBe("excluded");
@@ -455,8 +460,10 @@ describe("merchant console MCP workflow inventory", () => {
 			([, coverage]) => coverage.kind === "excluded",
 		);
 		expect(billingExcluded.map(([operation]) => operation).sort()).toEqual([
+			"invoices.details",
 			"invoices.execute",
 			"invoices.list",
+			"invoices.preferences",
 			"invoices.preview",
 			"invoices.templates",
 		]);
@@ -479,7 +486,7 @@ describe("merchant console MCP workflow inventory", () => {
 		);
 		expect(billingChangeDescriptors).toEqual([...billingChangeActions, ...webhookChangeActions]);
 		expect(managementActions.length).toBeGreaterThan(0);
-		expect(mcpWorkflowActions).toHaveLength(50);
+		expect(mcpWorkflowActions).toHaveLength(53);
 		expect(managementActions).toHaveLength(12);
 		expect(new Set(managementActions.map((descriptor) => descriptor.action)).size).toBe(
 			managementActions.length,

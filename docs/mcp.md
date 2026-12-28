@@ -437,6 +437,10 @@ still checks live consent, role, scope, target and proposal state.
 
 ### Workflow tools
 
+Remote merchant connections can use `list_customers` for directory filters and
+`get_customer_profile` for the [profile and version](customer-management.md).
+Email and metadata require opt-in. Both tools require a selected project and environment.
+
 Each authenticated remote request builds these tools from the live grant, token scopes, role and
 deployment flags. Mutation tools appear only when at least one action is currently allowed.
 `execute_quotum_change` appears only when direct execution is fully available.

@@ -39,6 +39,8 @@ const readOnlyOperations = [
 	"getV1BillingAccountsByBillingAccountIdUsageReservationsByReservationId",
 	"getV1BillingAccountsByBillingAccountIdUsageReceiptsByReceiptIdDeductions",
 	"getV1AdminCatalog",
+	"getV1AdminCustomers",
+	"getV1CustomerProfile",
 	"getV1AdminCustomersByBillingAccountByBillingAccountId",
 	"getV1AdminCustomersByCustomerId",
 	"getV1AdminCustomersByCustomerIdProjectionJobs",

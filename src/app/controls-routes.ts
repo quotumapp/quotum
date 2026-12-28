@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ControlsEnterpriseRepositoryLike } from "../billing/controls";
+import { entityQuery } from "../billing/customer-management";
 import { BillingError } from "../billing/errors";
 import { collectionTerms } from "../billing/invoicing";
 import { billingProviders } from "../billing/types";
@@ -192,14 +193,19 @@ export function registerControlsRoutes({
 
 	app.get(
 		"/v1/billing-accounts/:billingAccountId/entities",
-		async ({ params, project }) => {
+		async ({ params, project, query }) => {
 			return {
 				success: true,
-				data: await service.listEntities(privateProject(project), params.billingAccountId),
+				data: await service.listEntities(
+					privateProject(project),
+					params.billingAccountId,
+					query.includeArchived === "true",
+				),
 			};
 		},
 		{
 			params: accountParams,
+			query: entityQuery,
 			detail: operationDetail({
 				operationId: "getV1BillingAccountsByBillingAccountIdEntities",
 				credentialAccess: "read_only",

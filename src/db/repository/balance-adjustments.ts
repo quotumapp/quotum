@@ -142,7 +142,7 @@ export class BalanceAdjustmentRepository
 				});
 			}
 			const quantity = positiveDecimal(input.quantity, "quantity", feature.credit_scale);
-			const entityId = await resolveEntityId(tx, projectId, customer.id, input.entityId);
+			const entityId = await resolveEntityId(tx, projectId, customer.id, input.entityId, true);
 			const expiresAt = input.expiresAt?.toISOString() ?? null;
 			if (expiresAt !== null) {
 				const bound = await executeOne<{ future: boolean }>(

@@ -237,6 +237,10 @@ export const customers = pgTable(
 			.references(() => projects.id, { onDelete: "restrict" }),
 		billingAccountId: text("billing_account_id").notNull(),
 		email: text("email"),
+		name: text("name"),
+		emailManaged: boolean("email_managed").notNull().default(false),
+		profileVersion: integer("profile_version").notNull().default(1),
+		invoicePreferences: jsonb("invoice_preferences").notNull().default({}),
 		metadata: metadataColumn(),
 		projectionSequence: bigint("projection_sequence", { mode: "number" }).notNull().default(0),
 		...timestampColumns(),
@@ -245,10 +249,14 @@ export const customers = pgTable(
 		affiliateKeySetAt: timestamp("affiliate_key_set_at", { withTimezone: true }),
 	},
 	(table): PgTableExtraConfigValue[] => [
+		index("idx_customer_directory")
+			.on(table.projectId, table.createdAt, table.id)
+			.where(sql`${table.erasedAt} IS NULL`),
+		index("idx_customer_name_search").using("gin", table.name.op("gin_trgm_ops")),
 		check("customers_projection_sequence_check", sql`((projection_sequence >= 0))`),
 		check(
 			"customers_erased_check",
-			sql`${table.erasedAt} IS NULL OR (${table.email} IS NULL AND ${table.metadata} = '{}'::jsonb)`,
+			sql`${table.erasedAt} IS NULL OR (${table.email} IS NULL AND ${table.name} IS NULL AND ${table.metadata} = '{}'::jsonb AND ${table.invoicePreferences} = '{}'::jsonb)`,
 		),
 		check(
 			"customers_affiliate_key_check",
@@ -269,6 +277,29 @@ export const customers = pgTable(
 	],
 );
 
+export const customerChanges = pgTable(
+	"customer_changes",
+	{
+		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		projectId: uuid("project_id")
+			.notNull()
+			.references(() => projects.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id")
+			.notNull()
+			.references(() => customers.id, { onDelete: "cascade" }),
+		action: text("action").notNull(),
+		actor: text("actor").notNull(),
+		version: integer("version").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		foreignKey({
+			columns: [t.projectId, t.customerId],
+			foreignColumns: [customers.projectId, customers.id],
+		}).onDelete("cascade"),
+		index("idx_customer_changes").on(t.projectId, t.customerId, t.id),
+	],
+);
 export const products = pgTable(
 	"products",
 	{
@@ -3103,6 +3134,8 @@ export const entities = pgTable(
 			.references(() => customers.id, { onDelete: "cascade" }),
 		externalId: text("external_id").notNull(),
 		kind: text("kind").notNull(),
+		archivedAt: timestamp("archived_at", { withTimezone: true }),
+		version: integer("version").notNull().default(1),
 		metadata: metadataColumn(),
 		...timestampColumns(),
 	},

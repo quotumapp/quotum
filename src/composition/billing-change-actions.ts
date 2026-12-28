@@ -25,6 +25,7 @@ import {
 	revokePromotionRedemptionBodySchema,
 } from "../app/promotion-routes";
 import { endTrialBodySchema, startTrialBodySchema } from "../app/trial-routes";
+import { contact, entityEdit, profileEdit } from "../billing/customer-management";
 import type { BillingChangeDescriptor } from "../platform/application/billing-changes";
 import type { MerchantBillingOperation } from "../platform/application/billing-port";
 import { bigintIdSchema, hasUnstorableText } from "../shared/input-bounds";
@@ -81,6 +82,9 @@ export const billingChangeActions: readonly Action[] = [
 		external: true,
 	}),
 	operation("controls.write", account, controlBody, "controls"),
+	operation("customers.create", account, contact, "customers.profile"),
+	operation("customers.update", account, profileEdit, "customers.profile"),
+	operation("entities.edit", z.tuple([text, text]), entityEdit, "entities"),
 	operation("entities.write", account, entityBody, "entities"),
 	operation("grants.create", account, operatorGrantBodySchema, "grants"),
 	operation("grants.revoke", accountUuid, operatorGrantRevokeBodySchema, "grants"),

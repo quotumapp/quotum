@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { preferenceEdit, preferences } from "../billing/customer-management";
 import { requireIdempotencyKey } from "../billing/idempotency-key";
 import { invoiceAction } from "../billing/invoicing";
 import type { StripeInvoicing } from "../providers/stripe/invoicing";
@@ -90,6 +91,59 @@ export function registerInvoiceRoutes({
 	registerPostAuthGuard: (guard: PostAuthGuard) => void;
 }) {
 	registerPostAuthGuard(operatorApiKeyGuard(operatorApiKey, operatorKeyPaths.invoices));
+	const path = "/v1/admin/billing-accounts/:billingAccountId/invoice-preferences";
+	const saved = z.object({ version: z.number(), preferences });
+	const details = saved.extend({
+		contact: z
+			.object({
+				name: z.string().nullable(),
+				email: z.string().nullable(),
+				address: z.record(z.string(), z.string().nullable()).nullable(),
+				taxExempt: z.string(),
+				taxIds: z.array(z.object({ type: z.string(), last4: z.string() })),
+			})
+			.nullable(),
+	});
+	app.get(
+		path,
+		async ({ project, params }) => ({
+			success: true,
+			data: await service.details(privateProject(project), params.billingAccountId),
+		}),
+		{
+			params,
+			detail: operationDetail({
+				path,
+				operationId: "getV1CustomerBillingDetails",
+				tags: ["invoices"],
+				responses: { 200: response(details) },
+			}),
+		},
+	);
+	app.put(
+		path,
+		async ({ project, params, body, request }) => ({
+			success: true,
+			data: await service.savePreferences(
+				privateProject(project),
+				params.billingAccountId,
+				body,
+				requireActor(request.headers),
+			),
+		}),
+		{
+			params,
+			body: preferenceEdit,
+			parse: [LENIENT_JSON_PARSE],
+			transform: rejectCallerProjectSelectorBody,
+			detail: operationDetail({
+				path,
+				operationId: "putV1CustomerInvoicePreferences",
+				tags: ["invoices"],
+				responses: { 200: response(saved) },
+			}),
+		},
+	);
 	app.get(
 		"/v1/admin/invoices",
 		async ({ project, query }) => ({

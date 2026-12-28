@@ -210,6 +210,50 @@ function defineMerchantRead<
 
 const readDefinitions = [
 	defineMerchantRead({
+		tool: "list_customers",
+		operation: "customers.list",
+		title: "List customers",
+		description:
+			"List billing accounts with current plans and providers. Filter by prefix, subscription status, plan, provider or creation range. Email is omitted by default. Follow nextCursor with the same filters.",
+		paged: false,
+		schema: z.object({
+			...page,
+			q: z.string().trim().min(1).max(128).optional(),
+			planKey: optionalText("Current plan key"),
+			provider: adminFilterFields.provider,
+			status: z.enum(subscriptionStatuses).optional(),
+			sort: z.enum(["oldest", "newest"]).optional(),
+			from: storableDateTime.optional(),
+			to: storableDateTime.optional(),
+			includeEmail: includeEmailField,
+		}),
+		request: ({ includeEmail, ...query }) => ({
+			parameters: [],
+			query: queryRecord(query),
+			includeEmail,
+			includeMetadata: false,
+		}),
+	}),
+	defineMerchantRead({
+		tool: "get_customer_profile",
+		operation: "customers.profile",
+		title: "Customer profile",
+		description:
+			"Read a billing account's stable ID, name and current version. Email and metadata require explicit opt-in.",
+		paged: false,
+		schema: z.object({
+			billingAccountId,
+			includeEmail: includeEmailField,
+			includeMetadata: includeMetadataField,
+		}),
+		request: ({ billingAccountId, includeEmail, includeMetadata }) => ({
+			parameters: [billingAccountId],
+			query: {},
+			includeEmail,
+			includeMetadata,
+		}),
+	}),
+	defineMerchantRead({
 		tool: "get_customer_detail",
 		operation: "customers.detail",
 		title: "Customer detail",

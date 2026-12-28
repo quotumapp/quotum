@@ -8,6 +8,8 @@ export const postV1BillingAccountsByBillingAccountIdEntitiesResponse201Schema = 
 	data: z.object({
 		id: z.string(),
 		externalId: z.string(),
+		version: z.number(),
+		archivedAt: z.string().nullable(),
 		kind: z.string(),
 		metadata: z.record(z.string(), z.unknown()),
 		createdAt: z.string(),
@@ -21,6 +23,8 @@ export const getV1BillingAccountsByBillingAccountIdEntitiesResponse200Schema = z
 		z.object({
 			id: z.string(),
 			externalId: z.string(),
+			version: z.number(),
+			archivedAt: z.string().nullable(),
 			kind: z.string(),
 			metadata: z.record(z.string(), z.unknown()),
 			createdAt: z.string(),

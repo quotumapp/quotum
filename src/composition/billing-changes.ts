@@ -140,6 +140,7 @@ export function createBillingChangesPort(
 		projectInstanceId: context.projectInstanceId,
 		actor: context.actor,
 		operation: descriptor(input).action,
+		...(input.action === "entities.write" ? { reviewedEntityUpsert: true as const } : {}),
 		parameters: input.parameters,
 		body: input.body,
 		query: {},
@@ -153,6 +154,7 @@ export function createBillingChangesPort(
 	) => {
 		const a = descriptor(input);
 		const query: Record<string, string> = {};
+		if (a.action === "entities.edit") query.includeArchived = "true";
 		if (a.read === "topups" && isRecord(input.body) && typeof input.body.featureKey === "string")
 			query.featureKey = input.body.featureKey;
 		if (isRecord(input.body) && typeof input.body.entityId === "string")
@@ -171,6 +173,18 @@ export function createBillingChangesPort(
 				"BILLING_CHANGE_PREVIEW_FAILED",
 				result.status,
 			);
+		if (a.read === "customers.profile" && isRecord(result.body) && isRecord(result.body.data)) {
+			const { id, billingAccountId, version } = result.body.data;
+			return { id, billingAccountId, version };
+		}
+		if (a.action === "entities.edit" && isRecord(result.body) && Array.isArray(result.body.data)) {
+			const entity = result.body.data.find(
+				(item: unknown) => isRecord(item) && item.externalId === input.parameters[1],
+			);
+			if (!isRecord(entity)) return null;
+			const { externalId, kind, version, archivedAt } = entity;
+			return { externalId, kind, version, archivedAt };
+		}
 		// A hosted batch can have thousands of Stripe objects. Review the offer itself.
 		// Sync progress and other customers' redemptions do not change what a new code buys.
 		if (
