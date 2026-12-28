@@ -150,7 +150,7 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		invoices: {
 			retrieve: async (id: string) => structuredClone(invoices.get(id)),
 			removeLines: async () => calls.push("remove"),
-			createPreview: async () => ({
+			createPreview: async ({ subscription }: Stripe.InvoiceCreatePreviewParams) => ({
 				automatic_tax: { status: "complete" },
 				total: 1200,
 				lines: {
@@ -160,6 +160,15 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 							description: "Monthly plan",
 							parent: { subscription_item_details: { proration: true } },
 						},
+						...(subscription
+							? [
+									{
+										amount: 1200,
+										description: "Next renewal",
+										parent: { subscription_item_details: { proration: false } },
+									},
+								]
+							: []),
 					],
 				},
 			}),
@@ -244,6 +253,7 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		authenticationRequired = false;
 		taxMode = "disabled";
 		customer.balance = 0;
+		customer.email = "test@example.com";
 		const resolver = {
 			resolve: async () => ({
 				accountIdentity: "acct_ar",
@@ -281,11 +291,22 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		await sql`UPDATE plans p SET active_version_id=v.id FROM plan_versions v WHERE v.plan_id=p.id AND p.key='ar'`;
 		await sql`INSERT INTO price_components(project_id,plan_version_id,key,component_kind,charge_timing,currency,unit_amount_minor,billing_units,billing_interval,minimum_quantity,maximum_quantity) SELECT project_id,active_version_id,'base','base','in_advance','USD',1200,1,'month',1,1 FROM plans WHERE key='ar'`;
 		await sql`INSERT INTO provider_price_bindings(project_id,price_component_id,store_product_id,provider,channel,status) SELECT pc.project_id,pc.id,sp.id,'stripe','web','published' FROM price_components pc JOIN store_products sp ON sp.project_id=pc.project_id WHERE sp.external_price_id='price_premium_monthly'`;
+		await sql`
+			INSERT INTO provider_plan_bindings (
+				project_id, plan_version_id, store_product_id, provider, channel, status
+			)
+			SELECT price.project_id, price.plan_version_id, binding.store_product_id,
+				'stripe', 'web', 'published'
+			FROM price_components price
+			JOIN provider_price_bindings binding
+				ON binding.project_id = price.project_id AND binding.price_component_id = price.id
+			WHERE price.key = 'base'
+		`;
 	}
 	it("bills a no-card trial once after expiry, using the reviewed terms", async () => {
 		const sql = context.sql;
 		await seedPlan();
-		await perform(
+		const op = await perform(
 			{
 				kind: "start_trial",
 				planKey: "ar",
@@ -296,6 +317,10 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 			},
 			"trial",
 		);
+		expect(await recoverInvoice(service, project, op)).toMatchObject({
+			status: "succeeded",
+			result: { status: "trialing" },
+		});
 		await maintainInvoices(service, context.projectContextResolver);
 		expect(calls).toEqual([]);
 		await sql`UPDATE plan_grants SET starts_at=starts_at-interval '5 days',ends_at=ends_at-interval '5 days' WHERE origin='trial'`;
@@ -501,6 +526,49 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		await expect(
 			service.review(project, account, { ...change, issueMethod: "draft" }),
 		).rejects.toThrow("must be finalized");
+		await expect(
+			service.review(project, account, { kind: "subscribe", planKey: "ar", reason: "duplicate" }),
+		).rejects.toThrow("active base plan");
+		const subscription = await stripe.subscriptions.retrieve("sub_trial");
+		for (const [overrides, message] of [
+			[{ status: "canceled" }, "cannot be changed"],
+			[{ schedule: "sub_sched" }, "Resolve schedules"],
+		] as const) {
+			const blocked = new StripeInvoicing(
+				service.database,
+				service.connections,
+				[pid],
+				() =>
+					({
+						...stripe,
+						subscriptions: { retrieve: async () => ({ ...subscription, ...overrides }) },
+					}) as unknown as Stripe,
+			);
+			await expect(blocked.review(project, account, change)).rejects.toThrow(message);
+		}
+		const annual = new StripeInvoicing(
+			service.database,
+			service.connections,
+			[pid],
+			() =>
+				({
+					...stripe,
+					prices: {
+						retrieve: async () => ({
+							...price,
+							recurring: { interval: "year", interval_count: 1 },
+						}),
+					},
+				}) as unknown as Stripe,
+		);
+		await expect(annual.review(project, account, change)).rejects.toThrow(
+			"same currency and billing interval",
+		);
+		const prorated = await service.review(project, account, {
+			...change,
+			customLineItems: undefined,
+		});
+		expect(prorated.preview.subtotalMinor).toBe(1200);
 		await perform(change, "change");
 		expect(calls).toEqual([
 			"subscribe",
@@ -634,6 +702,212 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		});
 		expect(preview.preview.previousStatus).toBe("paid");
 		expect(calls).toEqual(["charge", "credit"]);
+	});
+	it("refuses missing connection evidence, invalid email delivery and cross-customer edits", async () => {
+		const disabled = new StripeInvoicing(
+			service.database,
+			{ resolve: async () => null } as unknown as RuntimeConnectionResolver,
+			[pid],
+		);
+		await expect(disabled.context(project)).rejects.toThrow("verified Stripe connection");
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		const send: InvoiceAction = { kind: "send", invoiceId, reason: "deliver" };
+		customer.email = "";
+		await expect(service.review(project, account, send)).rejects.toThrow("Billing email required");
+		customer.email = "test@example.com";
+		await expect(
+			service.review(project, account, {
+				kind: "update",
+				reason: "terms",
+				invoiceId,
+				excludedPaymentMethodTypes: ["card"],
+			}),
+		).rejects.toThrow("configured payment method");
+		invoices.set("in_a", { ...invoice("in_a"), customer: "cus_different" });
+		await expect(service.review(project, account, send)).rejects.toThrow("another customer");
+		expect(calls).toEqual([]);
+	});
+	it("rejects invalid subscription requests before creating a document", async () => {
+		await seedPlan();
+		await expect(
+			service.review(project, account, {
+				kind: "start_trial",
+				reason: "test",
+				onEnd: "bill",
+				planKey: "ar",
+			}),
+		).rejects.toThrow("Trial is unavailable");
+		await expect(
+			service.review(project, account, {
+				kind: "change",
+				reason: "test",
+				subscriptionId: "sub_mismatch",
+				planKey: "ar",
+			}),
+		).rejects.toThrow("Unknown subscription");
+		customer.email = "";
+		await expect(
+			service.review(project, account, {
+				kind: "start_trial",
+				durationDays: 7,
+				reason: "test",
+				onEnd: "bill",
+				planKey: "ar",
+			}),
+		).rejects.toThrow("Billing email required");
+		expect(calls).toEqual([]);
+	});
+	it("requires completed tax calculation for both subscriptions and standalone invoices", async () => {
+		await seedPlan();
+		taxMode = "registered";
+		const incomplete = {
+			...stripe,
+			invoices: {
+				...stripe.invoices,
+				createPreview: async () => ({
+					automatic_tax: { status: "requires_location_inputs" },
+					lines: { data: [] },
+				}),
+			},
+		};
+		const billing = new StripeInvoicing(
+			service.database,
+			service.connections,
+			[pid],
+			() => incomplete as unknown as Stripe,
+		);
+		await expect(
+			billing.review(project, account, { kind: "subscribe", reason: "quote", planKey: "ar" }),
+		).rejects.toThrow("subscription tax");
+		await expect(
+			billing.review(project, account, {
+				kind: "create",
+				reason: "quote",
+				currency: "usd",
+				addLines: [{ description: "Service", amountMinor: 1200 }],
+			}),
+		).rejects.toThrow("could not calculate tax");
+		expect(calls).toEqual([]);
+	});
+	it("tracks usage, top-up and failed automatic collection without charging again", async () => {
+		const owner = await service.repo.owner(pid, account, "acct_ar");
+		for (const [id, tag, kind] of [
+			["in_usage", "usageInvoicePeriodId", "usage"],
+			["in_topup", "autoTopupJobId", "auto_topup"],
+		] as const) {
+			invoices.set(id, {
+				...invoice(id),
+				metadata: { [tag]: "job" },
+				collection_method: "charge_automatically",
+				...{ attempted: true },
+			});
+			await service.sync(pid, owner, stripe as unknown as Stripe, id);
+			expect((await list()).items.find((i) => i.externalInvoiceId === id)?.details).toMatchObject({
+				kind,
+				failed: true,
+			});
+		}
+		expect(calls).toEqual([]);
+	});
+	it("binds the execution key to the exact terms and actor", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		const action: InvoiceAction = { kind: "update", reason: "extend", invoiceId, netTermsDays: 45 };
+		const { preview } = await service.review(project, account, action);
+		await perform(action, "extend");
+		await expect(
+			service.execute(project, account, action, preview.previewToken, "extend", "other"),
+		).rejects.toThrow("request changed");
+	});
+	it("requires a credit destination if Stripe detects a payment during preview", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		await expect(
+			service.review(project, account, {
+				kind: "issue_credit_note",
+				invoiceId,
+				reason: "discount",
+				amountMinor: 300,
+			}),
+		).rejects.toThrow("Credit requires a destination");
+		expect(calls).toEqual([]);
+	});
+	it("stops a paid correction when other customer credit is present", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		await perform(
+			{ kind: "pay", reason: "collect", invoiceId, payment: { mode: "charge" } },
+			"collect",
+		);
+		customer.balance = -500;
+		await expect(
+			service.review(project, account, { kind: "reissue", invoiceId, reason: "correction" }),
+		).rejects.toThrow("existing balance");
+		expect(calls).toEqual(["charge"]);
+	});
+	it("stops if the draft total or source changes during a reissue", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		const action: InvoiceAction = { kind: "reissue", reason: "address", invoiceId };
+		const mutated = new StripeInvoicing(
+			service.database,
+			service.connections,
+			[pid],
+			() =>
+				({
+					...stripe,
+					invoices: {
+						...stripe.invoices,
+						addLines: async () => {
+							invoices.set("in_a", { ...invoice("in_a"), amount_remaining: 0, status: "paid" });
+						},
+					},
+				}) as unknown as Stripe,
+		);
+		const { preview } = await mutated.review(project, account, action);
+		const result = await mutated.execute(
+			project,
+			account,
+			action,
+			preview.previewToken,
+			"changed",
+			"merchant",
+		);
+		expect(result.status).toBe("reconciling");
+		expect(calls).toEqual(["create"]);
+	});
+	it("stops before dispatch if a second read loses the reviewed customer", async () => {
+		const invoiceId = (await list()).items[0]?.id ?? "";
+		const action: InvoiceAction = {
+			kind: "pay",
+			invoiceId,
+			reason: "charge",
+			payment: { mode: "charge" },
+		};
+		const { preview } = await service.review(project, account, action);
+		let checked = false;
+		const changed = new StripeInvoicing(
+			service.database,
+			service.connections,
+			[pid],
+			() =>
+				({
+					...stripe,
+					customers: {
+						retrieve: async () => {
+							if (checked) return { deleted: true };
+							checked = true;
+							return customer;
+						},
+					},
+				}) as unknown as Stripe,
+		);
+		const result = await changed.execute(
+			project,
+			account,
+			action,
+			preview.previewToken,
+			"moved",
+			"merchant",
+		);
+		expect(result).toMatchObject({ status: "failed", errorCode: "INVOICE_PREVIEW_STALE" });
+		expect(calls).toEqual([]);
 	});
 	it("previews an isolated draft, finalizes, sends and replays without duplicate delivery", async () => {
 		await perform(

@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";
 import Stripe from "stripe";
 import { buildStripeConfig, StripeBillingClient } from "../../../src/providers/stripe/client";
+import { invoiceClient } from "../../../src/providers/stripe/invoicing";
 import type { DeepPartial } from "../../helpers/deep-partial";
 
 const stripeEnv = {
@@ -86,6 +87,32 @@ function stripeFixture(options: { asyncWebhook?: boolean } = {}) {
 }
 
 describe("StripeBillingClient", () => {
+	it("constructs a project invoice client and delivers with an explicit idempotency key", async () => {
+		const sdk = invoiceClient(stripeEnv);
+		expect(sdk.invoices.createPreview).toBeFunction();
+		const { stripe, client } = stripeFixture();
+		expect(() => client.sendInvoice("in_a", "deliver")).toThrow("Invoice delivery is unavailable");
+		const calls: unknown[] = [];
+		const unexpected = async (): Promise<never> => {
+			throw new Error("Unexpected provider write");
+		};
+		const mail = new StripeBillingClient(buildStripeConfig(stripeEnv), {
+			...stripe,
+			invoices: {
+				create: unexpected,
+				addLines: unexpected,
+				finalizeInvoice: unexpected,
+				pay: unexpected,
+				sendInvoice: async (id, params, options) => {
+					calls.push({ id, params, options });
+					return { id } as Stripe.Invoice;
+				},
+			},
+		});
+		await mail.sendInvoice("in_a", "deliver");
+		expect(calls).toEqual([{ id: "in_a", params: {}, options: { idempotencyKey: "deliver" } }]);
+	});
+
 	it("retrieves the PaymentIntent charge identity without expanding the charge", async () => {
 		const { client, calls } = stripeFixture();
 		expect(await client.retrievePaymentIntent("pi_123")).toMatchObject({
