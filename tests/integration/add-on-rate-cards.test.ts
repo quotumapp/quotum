@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { SQL } from "bun";
 import type { AuthoredCatalogIntent, AuthoredPlanIntent } from "../../src/catalog/types";
+import { testRequest } from "../helpers/openapi";
+import { createIntegrationApp } from "./helpers/app-fixture";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
 import {
 	createLocalPostgresContext,
@@ -86,6 +88,105 @@ localDescribe("rate cards across an account's pinned revisions", () => {
 			context.repository.consumeUsage(p, { ...input, dimensions: { gpu: "A100" } }),
 		).rejects.toThrow();
 	});
+
+	it("reconciles paged typed groups and entity drill-down against recorded usage", async () => {
+		const intent = catalog("2", [plan("pro", "base", 3), plan("boost", "addon")]);
+		const meter = intent.features.find((f) => f.key === "model_tokens");
+		if (!meter) throw new Error("Missing fixture");
+		meter.dimensions = [
+			{ key: "gpu", type: "string", values: ["A100", "H100"] },
+			{ key: "spot", type: "boolean", values: [true, false], fallback: false },
+		];
+		await publish(intent, 2);
+		await subscribe(context.sql, "analytics", "pro", 3);
+		await grantCredits("analytics");
+		const p = integrationProjectContext();
+		await context.sql`INSERT INTO entities (project_id,customer_id,external_id,kind)
+ SELECT project_id,id,'seat-a','seat' FROM customers WHERE billing_account_id='analytics'`;
+		const subject = { billingAccountId: "analytics", featureKey: "model_tokens" };
+		const first = await context.repository.consumeUsage(p, {
+			...subject,
+			quantity: "10",
+			dimensions: { gpu: "H100", spot: true },
+			idempotencyKey: "h",
+			entityId: "seat-a",
+		});
+		await context.repository.consumeUsage(p, {
+			...subject,
+			quantity: "4",
+			dimensions: { gpu: "A100" },
+			idempotencyKey: "a",
+		});
+		await context.repository.correctUsage(p, {
+			billingAccountId: "analytics",
+			originalUsageEventId: first.usageEventId ?? "",
+			originalRecordedAt: new Date(first.recordedAt ?? ""),
+			quantity: "2",
+			idempotencyKey: "correct",
+			actor: "test",
+			reason: "duplicate",
+		});
+		const { app, authHeaders } = createIntegrationApp({
+			env: context.env,
+			repository: context.repository,
+		});
+		const get = (path: string) =>
+			testRequest(app, `/v1/billing-accounts/analytics/usage/${path}`, { headers: authHeaders() });
+		const query = "series?interval=month&groupBy=dimension.gpu&featureKey=model_tokens&limit=1";
+		const page = await (await get(query)).json();
+		expect(page.data).toMatchObject([
+			{
+				groupValue: "A100",
+				quantity: "4",
+				walletQuantity: "8",
+				walletFeatureKey: "ai_credits",
+				eventCount: 1,
+			},
+		]);
+		const cursor = page.meta.nextCursor;
+		const second = await (await get(`${query}&cursor=${cursor}`)).json();
+		expect(second.data).toMatchObject([
+			{ groupValue: "H100", quantity: "8", walletQuantity: "16", eventCount: 2 },
+		]);
+		expect(second.meta.nextCursor).toBeNull();
+		const byEntity = await (await get("series?groupBy=entity&limit=1")).json();
+		expect(byEntity.data).toMatchObject([{ groupValue: null, quantity: "4" }]);
+		const nextEntity = await (
+			await get(`series?groupBy=entity&limit=1&cursor=${byEntity.meta.nextCursor}`)
+		).json();
+		expect(nextEntity.data).toMatchObject([{ groupValue: "seat-a", quantity: "8" }]);
+		const bySpot = await (
+			await get("series?groupBy=dimension.spot&featureKey=model_tokens")
+		).json();
+		expect(bySpot.data.map((point: { groupValue: boolean }) => point.groupValue)).toEqual([
+			false,
+			true,
+		]);
+		expect((await get("series?accountOnly=true&entityId=seat-a")).status).toBe(400);
+		expect((await get("series?groupBy=dimension.spot")).status).toBe(400);
+		expect(
+			(await get("series?featureKey=model_tokens&dimensions=%7B%7D&dimensions=%7B%7D")).status,
+		).toBe(400);
+		expect((await get(`${query.replace("month", "week")}&cursor=${cursor}`)).status).toBe(400);
+		const filter =
+			"featureKey=model_tokens&entityId=seat-a&dimensions=" +
+			encodeURIComponent(JSON.stringify({ spot: true, gpu: "H100" }));
+		const grouped = await (await get(`series?interval=week&groupBy=entity&${filter}`)).json();
+		expect(grouped.data).toMatchObject([{ groupValue: "seat-a", quantity: "8", eventCount: 2 }]);
+		const ledger = await (await get(`events?${filter}`)).json();
+		expect(ledger.data).toMatchObject([
+			{ dimensions: { gpu: "H100", spot: true }, quantity: "-2", walletQuantity: "-4" },
+			{ quantity: "10" },
+		]);
+		expect((await (await get("events?accountOnly=true")).json()).data).toMatchObject([
+			{ dimensions: { spot: false }, quantity: "4" },
+		]);
+		expect(
+			(await (await get(`series?${filter.replace("true", "%22true%22")}`)).json()).data,
+		).toEqual([]);
+		expect((await get(query.replace("gpu", "unknown"))).status).toBe(400);
+		expect((await get("events?dimensions=%7B%7D")).status).toBe(400);
+	});
 	it("honors a stored dimensional price after republishing and partially confirming", async () => {
 		const p = integrationProjectContext(),
 			api = context.repository.usageApi;
@@ -127,6 +228,18 @@ localDescribe("rate cards across an account's pinned revisions", () => {
 			receiptId: result.receiptId,
 		});
 		expect(receipt.pricing?.dimensions).toEqual(subject.dimensions);
+		const series = await context.repository.getUsageSeries(p, {
+			billingAccountId: "render",
+			featureKey: "model_tokens",
+			groupBy: "dimension.spot",
+			interval: "day",
+			from: new Date(Date.now() - 86400000),
+			to: new Date(Date.now() + 86400000),
+			limit: 25,
+		});
+		expect(series.items).toMatchObject([
+			{ groupValue: true, quantity: "4", walletQuantity: "2.4", eventCount: 1 },
+		]);
 	});
 	it("prices usage with the base plan's revision after an add-on from a later one", async () => {
 		await subscribe(context.sql, "grandfathered", "pro", 1);

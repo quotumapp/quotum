@@ -4,6 +4,7 @@ import { isStorableInstant, storableDateTimeSchema } from "../shared/input-bound
 import { billingChannels, billingProviders } from "../shared/provider-capabilities";
 import { type DiagnosticLog, runTool } from "./results";
 import { type McpTarget, mcpTargetSchema } from "./target";
+import { seriesDescription, seriesFields } from "./usage-analytics";
 
 export interface MerchantMcpReadCommand {
 	parameters: string[];
@@ -62,7 +63,7 @@ const projectionSyncReasons = [
 	"usage_changed",
 ] as const;
 const usageEventOperations = ["consume", "confirm", "correction"] as const;
-const usageIntervals = ["hour", "day"] as const;
+
 const referralRoles = ["referrer", "referee"] as const;
 const webhookDeliveryStatuses = ["pending", "processing", "succeeded", "failed"] as const;
 
@@ -491,20 +492,16 @@ const readDefinitions = [
 		tool: "get_usage_series",
 		operation: "usage.series",
 		title: "Usage series",
-		description:
-			"Hourly or daily usage points for an account and optional feature over a range of at most 90 days. Defaults to the last 30 days and daily intervals; quantities are exact decimal strings.",
+		description: seriesDescription,
 		paged: false,
-		resultMetaFields: ["from", "to", "interval"],
-		schema: z.object({
-			billingAccountId,
-			featureKey: optionalText("Only usage of this feature key"),
-			from: storableDateTime.optional(),
-			to: storableDateTime.optional(),
-			interval: z.enum(usageIntervals).default("day"),
-		}),
-		request: ({ billingAccountId: account, ...query }) => ({
+		resultMetaFields: ["from", "to", "interval", "nextCursor", "retainedFrom"],
+		schema: z.object({ billingAccountId, ...seriesFields }),
+		request: ({ billingAccountId: account, dimensions, ...query }) => ({
 			parameters: [account],
-			query: queryRecord(query),
+			query: queryRecord({
+				...query,
+				dimensions: dimensions ? JSON.stringify(dimensions) : undefined,
+			}),
 			includeEmail: false,
 			includeMetadata: false,
 		}),

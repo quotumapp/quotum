@@ -12,10 +12,16 @@ export interface UsageEventCursor {
 	id: string;
 }
 
-export interface UsageEventListInput {
+export type UsageDimensionValue = string | number | boolean | null;
+export interface AnalyticsFilters {
+	entityId?: string;
+	accountOnly?: boolean;
+	walletFeatureKey?: string;
+	dimensions?: Record<string, UsageDimensionValue>;
+}
+export interface UsageEventListInput extends AnalyticsFilters {
 	billingAccountId: string;
 	featureKey?: string;
-	entityId?: string;
 	operation?: "consume" | "confirm" | "correction";
 	from: Date;
 	to: Date;
@@ -35,6 +41,9 @@ export interface UsageEventItem {
 	quantity: string;
 	walletQuantity: string;
 	filterKey: string | null;
+	dimensions?: Record<string, string | number | boolean>;
+	walletFeatureKey?: string;
+	walletUnit?: string;
 	metadata: Record<string, unknown>;
 }
 
@@ -65,15 +74,26 @@ export interface ProjectUsageEventPage {
 	nextCursor: UsageEventCursor | null;
 }
 
-export interface UsageSeriesInput {
+export interface UsageSeriesInput extends AnalyticsFilters {
+	groupBy?: string;
+	limit?: number;
+	cursor?: string;
 	billingAccountId: string;
 	featureKey?: string;
 	from: Date;
 	to: Date;
-	interval: "hour" | "day";
+	interval: "hour" | "day" | "week" | "month";
 }
 
+export interface UsageSeriesPage {
+	items: UsageSeriesPoint[];
+	nextCursor?: string | null;
+	retainedFrom?: string;
+}
 export interface UsageSeriesPoint {
+	groupValue?: UsageDimensionValue;
+	walletFeatureKey?: string;
+	walletUnit?: string;
 	periodStart: string;
 	featureKey: string;
 	featureUnit: string;

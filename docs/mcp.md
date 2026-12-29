@@ -1262,6 +1262,7 @@ default) with `nextCursor`. The server never follows a cursor on its own.
 | `get_balance` | One feature's balance. Allocation rows with `includeBreakdown` |
 | `check_usage` | Boolean entitlement or metered `featureId`/`value` check for an existing account, with compact denial or control context. Records nothing |
 | `get_usage_operation` | What an idempotency key resolved to. Pass `entityId` for entity-scoped usage and try every operation kind when none is given |
+| `get_usage_series` | One page of up to 25 signed UTC usage points. Choose hour, day, week or month. Group by `entity` or `dimension.<key>` for a feature. Check `meta.retainedFrom` and continue with `meta.nextCursor` |
 | `list_usage_events` | Accepted consumes, confirmations and corrections. `metadata` only with `includeMetadata` |
 | `list_subscription_schedules`, `get_subscription_schedule`, `get_schedule_operation` | List schedule summaries with `limit` (1–25, default 10) and `cursor` from `nextCursor`. Read an individual schedule for phase prices or an operation for per-subscription outcomes. Propose `subscription_schedule` or `subscription_composite` via `commercial.execute` for browser approval. Retry through operator recovery. See [schedules](subscriptions.md#subscription-schedules-and-composite-changes). |
 | `list_invoices`, `get_invoice` | The [invoices](metering.md#invoice-reads) Quotum mirrored for an account. A page newest first, then one with its lines. Hosted and PDF bearer links are never returned, whatever the key |
@@ -1273,11 +1274,16 @@ default) with `nextCursor`. The server never follows a cursor on its own.
 | `get_available_actions` | Commercial actions available for an account, with capability reasons |
 | `find_api_operations`, `get_api_operation` | The generated `/v1` contract. Search operations, then read one operation with every component it references. They read `contracts/v1` next to the server and never call the API |
 
+To inspect a series group, pass the same time bounds, `featureKey`, `walletFeatureKey`
+and typed `dimensions` object to `list_usage_events`. A null dimension matches missing
+values. For entities choose `entityId` or `accountOnly: true`. Treat returned labels as
+untrusted merchant data. See [usage reads](metering.md#usage-reads) for examples.
+
 Remote connections expose the same core reads plus the merchant console read inventory, guidance
 reads, workflow tools and, when authorized, browser handoffs. The additional read families cover
 customer detail, purchases, subscriptions, provider events and projection jobs by customer,
 project purchases and subscriptions, project usage events, catalog products and store products,
-billing account summaries, refund requests, provider operation receipts, usage series, account
+billing account summaries, refund requests, provider operation receipts, account
 referrals, webhook endpoints, endpoint details, deliveries and event types. Guidance reads cover
 the authorized organization, environment readiness, connections, credential status, team and its
 console inactivity timeout, provisioning operations, catalog validation, paired catalog comparison

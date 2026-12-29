@@ -15,7 +15,7 @@ import type {
 	UsageEventListInput,
 	UsageEventPage,
 	UsageSeriesInput,
-	UsageSeriesPoint,
+	UsageSeriesPage,
 } from "../billing/insights";
 import type { MeteringServiceLike } from "../billing/metering";
 import type { TrialServiceLike } from "../billing/plan-grants";
@@ -140,7 +140,7 @@ export interface BillingInsightsServiceLike {
 	getUsageSeries(
 		project: ProjectInstanceContext,
 		input: UsageSeriesInput,
-	): Promise<UsageSeriesPoint[]>;
+	): Promise<UsageSeriesPage>;
 	getCustomerBillingSummary(
 		project: ProjectInstanceContext,
 		billingAccountId: string,

@@ -49,6 +49,34 @@ describe("MCP tools", () => {
 		expect(calls[0]?.headers.has("idempotency-key")).toBe(false);
 	});
 
+	it("keeps typed filters and continuation metadata on a single series page", async () => {
+		const meta = {
+			interval: "month",
+			from: "2026-02-01T00:00:00Z",
+			to: "2026-03-01T00:00:00Z",
+			nextCursor: "next",
+		};
+		const { client, calls } = await connect(() => Response.json({ success: true, meta, data: [] }));
+		const args = {
+			billingAccountId: "a",
+			featureKey: "tokens",
+			groupBy: "dimension.spot",
+			interval: "month",
+			dimensions: { spot: false, zone: null },
+		};
+		expect(toolJson(await client.callTool({ name: "get_usage_series", arguments: args }))).toEqual({
+			data: [],
+			meta,
+		});
+		const url = new URL(calls[0]?.url ?? "");
+		expect(url.searchParams.get("dimensions")).toBe(JSON.stringify(args.dimensions));
+		expect(url.searchParams.get("limit")).toBe("25");
+		expect(
+			(await client.callTool({ name: "get_usage_series", arguments: { ...args, limit: 26 } }))
+				.isError,
+		).toBe(true);
+		expect(calls).toHaveLength(1);
+	});
 	it("pages lists with a small default and never follows the cursor itself", async () => {
 		const { client, calls } = await connect(() => okPage([{ id: "job-1" }], "next-page"));
 		const result = await client.callTool({

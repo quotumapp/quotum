@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BillingError } from "../billing/errors";
+import type { UsageSeriesInput } from "../billing/insights";
 import {
 	decodeInvoiceCursor,
 	decodeUsageCursor,
@@ -8,11 +9,13 @@ import {
 	invoiceStatusValues,
 	withoutInvoiceLinks,
 } from "../billing/insights";
+import { decodeSeriesCursor } from "../billing/series-cursor";
 import { operationDetail } from "../shared/http";
 import { decimalDigitsQuery, storableDateTimeSchema } from "../shared/input-bounds";
 import * as responses from "./contracts/insights-responses";
 import { privateProject } from "./request-context";
 import type { BillingElysia, BillingInsightsServiceLike } from "./types";
+import { analyticsFields, analyticsFilters, seriesResponse } from "./usage-analytics";
 
 const accountParamsSchema = z.object({ billingAccountId: z.string().trim().min(1) });
 const usageEventsFilterFields = {
@@ -24,7 +27,9 @@ const usageEventsFilterFields = {
 	limit: decimalDigitsQuery(z.coerce.number().int().min(1).max(200).default(50)),
 	cursor: z.string().trim().min(1).optional(),
 };
-export const usageEventsQuerySchema = z.object(usageEventsFilterFields).strict();
+export const usageEventsQuerySchema = z
+	.object({ ...usageEventsFilterFields, ...analyticsFields })
+	.strict();
 export const projectUsageEventsQuerySchema = z
 	.object({
 		billingAccountId: z.string().trim().min(1).optional(),
@@ -36,7 +41,15 @@ export const usageSeriesQuerySchema = z
 		featureKey: z.string().trim().min(1).optional(),
 		from: storableDateTimeSchema().optional(),
 		to: storableDateTimeSchema().optional(),
-		interval: z.enum(["hour", "day"]).default("day"),
+		...analyticsFields,
+		entityId: usageEventsFilterFields.entityId,
+		groupBy: z
+			.string()
+			.regex(/^(entity|dimension\.[a-zA-Z][a-zA-Z0-9_.-]{0,63})$/)
+			.optional(),
+		limit: decimalDigitsQuery(z.coerce.number().int().min(1).max(200)).optional(),
+		cursor: z.string().min(1).max(4096).optional(),
+		interval: z.enum(["hour", "day", "week", "month"]).default("day"),
 	})
 	.strict();
 
@@ -87,7 +100,7 @@ export function registerInsightsRoutes(input: {
 			const page = await service.listUsageEvents(privateProject(project), {
 				billingAccountId,
 				featureKey: query.featureKey,
-				entityId: query.entityId,
+				...analyticsFilters(query),
 				operation: query.operation,
 				from,
 				to,
@@ -104,6 +117,9 @@ export function registerInsightsRoutes(input: {
 		},
 		{
 			params: accountParamsSchema,
+			transform: ({ request, query }) => {
+				preserveDimensionsQuery({ request, query });
+			},
 			query: usageEventsQuerySchema,
 			detail: operationDetail({
 				operationId: "getV1BillingAccountsByBillingAccountIdUsageEvents",
@@ -156,27 +172,14 @@ export function registerInsightsRoutes(input: {
 	app.get(
 		"/v1/billing-accounts/:billingAccountId/usage/series",
 		async ({ params, query, project }) => {
-			const billingAccountId = params.billingAccountId;
-			const range = dateRange(query.from, query.to, 90);
-			const points = await service.getUsageSeries(privateProject(project), {
-				billingAccountId,
-				featureKey: query.featureKey,
-				from: range.from,
-				to: range.to,
-				interval: query.interval,
-			});
-			return {
-				success: true,
-				data: points,
-				meta: {
-					from: range.from.toISOString(),
-					to: range.to.toISOString(),
-					interval: query.interval,
-				},
-			};
+			const input = seriesInput(params.billingAccountId, query);
+			return seriesResponse(input, await service.getUsageSeries(privateProject(project), input));
 		},
 		{
 			params: accountParamsSchema,
+			transform: ({ request, query }) => {
+				preserveDimensionsQuery({ request, query });
+			},
 			query: usageSeriesQuerySchema,
 			detail: operationDetail({
 				operationId: "getV1BillingAccountsByBillingAccountIdUsageSeries",
@@ -288,4 +291,48 @@ export function parseInvoiceCursor(value: string | undefined) {
 
 function invalidInsightsRequest(message: string): BillingError {
 	return new BillingError(message, "INVALID_REQUEST", 400);
+}
+
+export function seriesInput(
+	billingAccountId: string,
+	q: z.output<typeof usageSeriesQuerySchema>,
+): UsageSeriesInput {
+	const filters = analyticsFilters(q);
+	const cursor = q.cursor ? decodeSeriesCursor(q.cursor) : null;
+	const paged =
+		q.groupBy ||
+		q.dimensions ||
+		q.entityId ||
+		q.accountOnly ||
+		q.walletFeatureKey ||
+		q.cursor ||
+		q.interval === "week" ||
+		q.interval === "month";
+	return {
+		billingAccountId,
+		featureKey: q.featureKey,
+		interval: q.interval,
+		...filters,
+		...dateRange(q.from ?? cursor?.from, q.to ?? cursor?.to, 90),
+		groupBy: q.groupBy,
+		limit: q.limit ?? (paged ? 100 : undefined),
+		cursor: q.cursor,
+	};
+}
+
+// The HTTP parser can turn a JSON-looking query string into an object before
+// validation. Use exactly the same bounded text contract as the merchant port.
+function preserveDimensionsQuery({
+	request,
+	query,
+}: {
+	request: Request;
+	query: Record<string, unknown>;
+}) {
+	if (query.dimensions !== undefined) {
+		const values = new URL(request.url).searchParams.getAll("dimensions");
+		if (values.length !== 1)
+			throw invalidInsightsRequest("Expected one dimensions query parameter");
+		query.dimensions = values[0];
+	}
 }

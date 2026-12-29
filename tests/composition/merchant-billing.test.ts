@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { AdminBillingReader } from "../../src/admin/types";
 import type { StripeBillingServiceLike } from "../../src/app/types";
 import { BillingError, CapabilityError } from "../../src/billing/errors";
+import { encodeUsageCursor } from "../../src/billing/insights";
 import { createMerchantBillingPort } from "../../src/composition/merchant-billing";
 import type { BillingRepository } from "../../src/db/repository";
 import type { MerchantBillingCommand } from "../../src/platform/application/billing-port";
@@ -100,6 +101,58 @@ function command(
 }
 
 describe("merchant billing port", () => {
+	it("keeps account and typed pricing filters when paging through usage events", async () => {
+		const calls: unknown[] = [];
+		const nextCursor = {
+			recordedAt: "2026-09-18T12:00:00.000Z",
+			id: "a5597357-f07e-41c3-86ed-48d6c5089177",
+		};
+		const billing = port({
+			repository: {
+				async listUsageEvents(context, input) {
+					calls.push([context.projectInstanceId, input]);
+					return { items: [], nextCursor: input.cursor ? null : nextCursor };
+				},
+			},
+		});
+		const query = {
+			featureKey: "tokens",
+			entityId: "workspace/1",
+			walletFeatureKey: "credits",
+			operation: "consume",
+			dimensions: '{"spot":false,"gpu":"H100"}',
+			from: "2026-09-18T00:00:00.000Z",
+			to: "2026-09-19T00:00:00.000Z",
+			limit: "10",
+		};
+		const cursor = encodeUsageCursor(nextCursor);
+		for (const [page, expected] of [
+			[query, cursor],
+			[{ ...query, cursor }, null],
+		] as const) {
+			expect(await billing.dispatch(command("usage.events", { query: page }))).toEqual({
+				status: 200,
+				body: { success: true, data: [], pagination: { nextCursor: expected } },
+			});
+		}
+		expect(
+			await billing.dispatch(command("usage.events", { query: { ...query, dimensions: "{" } })),
+		).toMatchObject({ status: 400, body: { error: { code: "INVALID_REQUEST" } } });
+		const filters = {
+			...query,
+			dimensions: { spot: false, gpu: "H100" },
+			from: new Date(query.from),
+			to: new Date(query.to),
+			limit: 10,
+			billingAccountId: "user_1",
+			accountOnly: false,
+		};
+		expect(calls).toEqual([
+			[project.projectInstanceId, { ...filters, cursor: null }],
+			[project.projectInstanceId, { ...filters, cursor: nextCursor }],
+		]);
+	});
+
 	it("replays a completed Paddle receipt without a provider and rejects a different key", async () => {
 		const stored = storedCommercialPreview("paddle");
 		stored.status = "executed";

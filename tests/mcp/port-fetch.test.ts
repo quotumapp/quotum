@@ -74,6 +74,7 @@ const reads: Array<["GET" | "POST", string, MerchantBillingOperation, string[]]>
 		["account/one"],
 	],
 	["GET", "/v1/billing-accounts/account%2Fone/usage/events", "usage.events", ["account/one"]],
+	["GET", "/v1/billing-accounts/account%2Fone/usage/series", "usage.series", ["account/one"]],
 	[
 		"GET",
 		"/v1/billing-accounts/account%2Fone/usage/operations/reserve/key%2Fone",
