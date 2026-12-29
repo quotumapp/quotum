@@ -123,3 +123,10 @@ change, so correct a bad release with a new patch release. Release notes can sti
    and `latest` move as subsequent builds are published. A release is published only after the
    GitHub Release and the versioned image are verified. Follow [Upgrade](operations.md#upgrade) separately to
    deploy it.
+6. After verifying a stable release, refresh any maintained Quotum agent skill. Compare the
+   last covered tag with the new tag, including contracts, settings, migrations, MCP permissions
+   and recovery procedures. Check affected examples against the tagged source and tests. Record
+   the tag, full commit and review date in `SKILL.md`, even when the guidance is unchanged.
+   Review local differences before syncing the skill and verify that installed copies match.
+   This manual follow-up runs outside the publishing workflow and requires no private checkout
+   for standalone releases.
