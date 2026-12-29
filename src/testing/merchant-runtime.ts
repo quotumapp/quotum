@@ -138,11 +138,13 @@ export async function createMerchantTestRuntime(
 								projectKey: z.string(),
 								environment: z.enum(["sandbox", "production"]),
 								managed: z.boolean().optional(),
+								schedulePrices: z.boolean().optional(),
 							})
 							.parse(await request.json());
 						return Response.json(
 							await seedMerchantBilling(database, env, projectServices, scope, {
 								configureFixtures: scope.managed !== true,
+								schedulePrices: scope.schedulePrices === true,
 							}),
 						);
 					}
