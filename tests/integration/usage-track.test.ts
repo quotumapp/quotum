@@ -139,6 +139,9 @@ localDescribe("post-fact usage", () => {
 		);
 		const original = await usageApi.track(project, input);
 		expect(results.some((r) => r.status === "fulfilled")).toBe(true);
+		expect(
+			await context.sql`SELECT id FROM projection_sync_jobs WHERE reason = 'usage_changed'`,
+		).toHaveLength(1);
 		for (const r of results) {
 			if (r.status === "fulfilled") expect(r.value).toEqual(original);
 			else expect(r.reason).toMatchObject({ code: "OPERATION_IN_PROGRESS" });
@@ -196,7 +199,19 @@ localDescribe("post-fact usage", () => {
 		await expect(usageApi.track(integrationProjectContext("globex"), input)).rejects.toMatchObject({
 			code: "BILLING_ACCOUNT_NOT_FOUND",
 		});
+		const missing = await submit({ ...valid, featureId: "missing_meter" });
+		expect(missing.status).toBe(404);
+		expect((await missing.json()).error.code).toBe("FEATURE_NOT_FOUND");
+		// Even a legacy postpaid plan item must not make a gauge eligible.
+		await context.sql`UPDATE features SET meter_kind='non_consumable' WHERE key=${featureId}`;
+		const gauge = await submit(valid);
+		expect(gauge.status).toBe(400);
+		expect((await gauge.json()).error.code).toBe("FEATURE_OPERATION_UNSUPPORTED");
 		expect(await context.sql`SELECT id FROM usage_events`).toHaveLength(0);
+		expect(
+			await context.sql`SELECT id FROM client_idempotency_claims WHERE operation='track'`,
+		).toHaveLength(0);
+		await context.sql`UPDATE features SET meter_kind='consumable' WHERE key=${featureId}`;
 		await usageApi.track(project, input);
 		await context.sql`UPDATE client_idempotency_claims SET created_at=now()-interval '3 days',completed_at=now()-interval '2 days',result_expires_at=now()-interval '1 day' WHERE operation='track'`;
 		await expect(usageApi.track(project, input)).rejects.toMatchObject({

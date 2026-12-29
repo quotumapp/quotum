@@ -1102,7 +1102,7 @@ inactivity timeout through `organizations.session-timeout.update`, a typed propo
 verification links or recovery codes, complete OAuth consent, create step-up challenges or
 approve changes on a person's behalf. It cannot assign the Owner role or transfer ownership.
 
-Billing ingestion and live consumption stay outside MCP. There are no consume, reserve, confirm,
+Billing ingestion and live consumption stay outside MCP. There are no consume, track, reserve, confirm,
 release or raw metering calls. Reads can explain usage and check whether an operation would be
 allowed, and `usage.correct` requires verification for approval or Auto. Merchant
 commercial proposals exclude refunds, embedded Checkout and caller-chosen return URLs. Provider

@@ -376,6 +376,9 @@ localDescribe("public usage SDK contract", () => {
 			await send("POST", "/usage/consume", { featureId: "premium_access", value: "1" }, "c1"),
 		).toEqual(unsupported);
 		expect(
+			await send("POST", "/usage/track", { featureId: "premium_access", value: "1" }, "t1"),
+		).toEqual(unsupported);
+		expect(
 			await send("POST", "/usage/reservations", { featureId: "premium_access", value: "1" }, "r1"),
 		).toEqual(unsupported);
 		expect(await send("GET", "/balances/premium_access")).toEqual(unsupported);
