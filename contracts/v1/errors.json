@@ -370,10 +370,8 @@
     {
       "code": "COMMERCIAL_PREVIEW_NOT_FOUND",
       "sources": [
-        "src/billing/schedules.ts",
         "src/db/repository/commercial-actions.ts",
-        "src/db/repository/payment-setup.ts",
-        "src/db/repository/schedules.ts"
+        "src/db/repository/payment-setup.ts"
       ]
     },
     {
@@ -2085,6 +2083,12 @@
       ]
     },
     {
+      "code": "SCHEDULE_OPERATION_NOT_FOUND",
+      "sources": [
+        "src/billing/schedules.ts"
+      ]
+    },
+    {
       "code": "SEAT_LIMIT",
       "sources": [
         "src/platform/mcp/management.ts",
@@ -2338,6 +2342,12 @@
       "sources": [
         "src/db/repository/recurring-pricing.ts",
         "src/providers/stripe/service.ts"
+      ]
+    },
+    {
+      "code": "SUBSCRIPTION_SCHEDULE_NOT_FOUND",
+      "sources": [
+        "src/db/repository/schedules.ts"
       ]
     },
     {

@@ -10,14 +10,29 @@ import type { BillingElysia } from "./types";
 export function registerScheduleRoutes(app: BillingElysia, schedules: ScheduleRepository) {
 	app.get(
 		"/v1/billing-accounts/:billingAccountId/subscription-schedules",
-		async ({ project, params }) => {
+		async ({ project, params, query }) => {
 			return {
 				success: true,
-				data: await schedules.scope(privateProject(project)).list(params.billingAccountId),
+				data: await schedules
+					.scope(privateProject(project))
+					.list(
+						params.billingAccountId,
+						query.limit ? Number(query.limit) : undefined,
+						query.cursor,
+					),
 			};
 		},
 		{
 			params: accountParamsSchema,
+			query: z
+				.object({
+					limit: z
+						.string()
+						.regex(/^(?:[1-9]|1[0-9]|2[0-5])$/)
+						.optional(),
+					cursor: z.uuid().optional(),
+				})
+				.strict(),
 			detail: operationDetail({
 				operationId: "listSubscriptionSchedules",
 				credentialAccess: "read_only",

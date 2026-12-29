@@ -25,6 +25,10 @@ const hints: Readonly<Record<string, string>> = {
 	OPERATION_RESULT_EXPIRED:
 		"The operation ran, but its outcome is past the retention window and can no longer be read.",
 	BILLING_ACCOUNT_NOT_FOUND: "Use find_customer to look the account up by another identifier.",
+	SUBSCRIPTION_SCHEDULE_NOT_FOUND:
+		"Use list_subscription_schedules to find a schedule on this account.",
+	SCHEDULE_OPERATION_NOT_FOUND:
+		"Use list_subscription_schedules to find a schedule operation on this account.",
 	INVOICE_NOT_FOUND: "Use list_invoices to find an invoice id that belongs to this account.",
 };
 
@@ -249,6 +253,16 @@ const safeRemoteErrors: Readonly<Record<string, SafeRemoteErrorDefinition>> = Ob
 		message: "Billing account was not found.",
 		status: 404,
 		hint: "Use find_customer to look the account up by another identifier.",
+	},
+	SUBSCRIPTION_SCHEDULE_NOT_FOUND: {
+		message: "Schedule was not found.",
+		status: 404,
+		hint: hints.SUBSCRIPTION_SCHEDULE_NOT_FOUND,
+	},
+	SCHEDULE_OPERATION_NOT_FOUND: {
+		message: "Schedule operation was not found.",
+		status: 404,
+		hint: hints.SCHEDULE_OPERATION_NOT_FOUND,
 	},
 	INVOICE_NOT_FOUND: {
 		message: "Invoice was not found.",

@@ -59,10 +59,10 @@ function record(row: Step): ScheduleRecord {
 }
 
 const current = sql`NOT EXISTS (SELECT 1 FROM subscription_schedule_steps n WHERE n.project_id=s.project_id AND n.schedule_id=s.schedule_id AND n.id>s.id)`;
-async function latest(tx: QueryExecutor, p: string, a: string) {
+async function latest(tx: QueryExecutor, p: string, a: string, limit?: number, cursor?: string) {
 	return executeRows<Step>(
 		tx,
-		sql`SELECT s.* FROM subscription_schedule_steps s WHERE s.project_id=${p} AND s.billing_account_id=${a} AND ${current} ORDER BY s.id DESC`,
+		sql`SELECT s.* FROM subscription_schedule_steps s WHERE s.project_id=${p} AND s.billing_account_id=${a} AND ${current} ${cursor ? sql`AND s.id < ${cursor}::uuid` : sql``} ORDER BY s.id DESC ${limit ? sql`LIMIT ${limit + 1}` : sql``}`,
 	);
 }
 async function facts(tx: QueryExecutor, p: string, a: string) {
@@ -117,13 +117,22 @@ export class ScheduleRepository extends RepositoryModule {
 		};
 		return {
 			facts: (a: string) => facts(db, p, a),
-			list: async (a: string) => ({ schedules: (await latest(db, p, a)).map(record) }),
+			list: async (a: string, limit?: number, cursor?: string) => {
+				const size = limit ?? (cursor ? 10 : undefined);
+				const rows = await latest(db, p, a, size, cursor);
+				if (!size) return { schedules: rows.map(record) };
+				return {
+					schedules: rows.slice(0, size).map(record),
+					nextCursor: rows.length > size ? (rows[size - 1]?.id ?? null) : null,
+				};
+			},
 			detail: async (a: string, id: string) => {
 				const row = await executeOne<Step>(
 					db,
 					sql`SELECT * FROM subscription_schedule_steps WHERE project_id=${p} AND billing_account_id=${a} AND schedule_id=${id} ORDER BY id DESC LIMIT 1`,
 				);
-				if (!row) throw new BillingError("Schedule not found", "COMMERCIAL_PREVIEW_NOT_FOUND", 404);
+				if (!row)
+					throw new BillingError("Schedule not found", "SUBSCRIPTION_SCHEDULE_NOT_FOUND", 404);
 				return record(row);
 			},
 			operation,
@@ -191,6 +200,11 @@ export async function queueSchedules(
 	const currency = first.quote.currency;
 	const selected = await selectWebCurrency(tx, p, a, currency, true);
 	if (selected && selected !== currency) scheduleConflict("Currency selection changed");
+	// Serialize a first schedule with subscription creation, even when there is no subscription to lock.
+	await executeRows(
+		tx,
+		sql`SELECT id FROM customers WHERE project_id=${p} AND billing_account_id=${a} FOR UPDATE`,
+	);
 	await executeRows(
 		tx,
 		sql`SELECT s.id FROM subscriptions s JOIN customers c ON s.project_id=c.project_id AND s.customer_id=c.id WHERE c.project_id=${p} AND c.billing_account_id=${a} ORDER BY s.id FOR UPDATE OF s`,

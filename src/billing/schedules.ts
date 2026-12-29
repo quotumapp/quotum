@@ -104,7 +104,10 @@ export const scheduleRecord = changeQuote.extend({
 	issue: z.string().nullable(),
 });
 export type ScheduleRecord = z.infer<typeof scheduleRecord>;
-export const scheduleList = z.object({ schedules: z.array(scheduleRecord) });
+export const scheduleList = z.object({
+	schedules: z.array(scheduleRecord),
+	nextCursor: z.uuid().nullable().optional(),
+});
 export const scheduleOperation = scheduleReceipt.extend({ steps: z.array(scheduleRecord) });
 export interface ScheduleReader {
 	list(account: string): Promise<z.infer<typeof scheduleList>>;
@@ -114,7 +117,7 @@ export interface ScheduleReader {
 export function receipt(steps: ScheduleRecord[]): ScheduleReceipt {
 	const first = steps[0];
 	if (!first)
-		throw new BillingError("Schedule operation not found", "COMMERCIAL_PREVIEW_NOT_FOUND", 404);
+		throw new BillingError("Schedule operation not found", "SCHEDULE_OPERATION_NOT_FOUND", 404);
 	const done = steps.filter(
 		(s) => !["pending", "processing", "failed", "requires_review"].includes(s.status),
 	).length;

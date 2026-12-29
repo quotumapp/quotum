@@ -431,6 +431,16 @@ export async function applySchedule(d: Dependencies, job: ScheduleJob) {
 		)
 			return await observe(schedule);
 		if (observing) return void (await save("requires_review", "Schedule identifier missing"));
+		const cancellation =
+			q.action === "end" && external
+				? ((await d.client.retrieveSubscription(external)) as Stripe.Subscription)
+				: undefined;
+		if (
+			cancellation?.status === "canceled" &&
+			cancellation.id === external &&
+			idOf(cancellation.customer) === req.customer
+		)
+			return void (await save("cancelled"));
 		if (job.started_at && Date.now() - new Date(job.started_at).getTime() >= 23 * 3600_000) {
 			if (!providerId && !external && q.action === "set") {
 				const found = await api.list({ customer: req.customer, limit: 100 });
@@ -459,13 +469,7 @@ export async function applySchedule(d: Dependencies, job: ScheduleJob) {
 		}
 		let live: Stripe.Subscription | undefined;
 		if (external) {
-			const raw = await d.client.retrieveSubscription(external);
-			if (
-				q.action === "end" &&
-				(raw as Stripe.Subscription)?.status === "canceled" &&
-				idOf((raw as Stripe.Subscription).customer) === req.customer
-			)
-				return void (await save("cancelled"));
+			const raw = cancellation ?? (await d.client.retrieveSubscription(external));
 			live = stripeSubscription(raw, req.customer, external);
 			if (subscriptionState(live) !== req.snapshot)
 				return void (await save("requires_review", "Subscription changed since review"));

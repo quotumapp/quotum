@@ -50,6 +50,8 @@ const safeReadErrors: Readonly<Record<string, SafeReadError>> = Object.freeze({
 	CONTEXT_UNAVAILABLE: { status: 404, message: "The selected environment is unavailable." },
 	NOT_FOUND: { status: 404, message: "The requested resource was not found." },
 	BILLING_ACCOUNT_NOT_FOUND: { status: 404, message: "Billing account was not found." },
+	SUBSCRIPTION_SCHEDULE_NOT_FOUND: { status: 404, message: "Schedule was not found." },
+	SCHEDULE_OPERATION_NOT_FOUND: { status: 404, message: "Schedule operation was not found." },
 	INVOICE_NOT_FOUND: { status: 404, message: "Invoice was not found." },
 	PURCHASE_NOT_FOUND: { status: 404, message: "Purchase was not found." },
 	USAGE_EVENT_NOT_FOUND: { status: 404, message: "Usage event was not found." },

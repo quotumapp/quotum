@@ -3223,6 +3223,7 @@ export function toStripeSubscriptionRepositoryInput(
 		billingAccountId: command.billingAccountId,
 		stripeCustomerId: command.stripeCustomerId,
 		stripeSubscriptionId: command.stripeSubscriptionId,
+		providerScheduleId: command.providerScheduleId,
 		invoiceId: command.invoiceId,
 		providerObjectIds: command.providerObjectIds,
 		externalProductId: command.externalProductId,

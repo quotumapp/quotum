@@ -445,12 +445,24 @@ export function registerQuotumTools(
 		{
 			title: "List subscription schedules",
 			description:
-				"List subscription schedules for this billing account, including reviewed prices and processing state.",
-			inputSchema: z.object({ billingAccountId }),
+				"List up to 25 schedule summaries, newest first. Pass nextCursor for the next page. Use get_subscription_schedule for reviewed phases and prices.",
+			inputSchema: z.object({ billingAccountId, limit: page.limit, cursor: z.uuid().optional() }),
 			annotations: readOnly,
 		},
-		(v, client) =>
-			runTool(() => client.commercial.listSubscriptionSchedules(v.billingAccountId), log),
+		({ billingAccountId, limit, cursor }, client) =>
+			runTool(async () => {
+				const data = await client.commercial.listSubscriptionSchedules(billingAccountId, {
+					limit,
+					cursor,
+				});
+				return {
+					schedules: data.schedules.map(({ phases, ...summary }) => ({
+						...summary,
+						phaseCount: phases.length,
+					})),
+					nextCursor: data.nextCursor ?? null,
+				};
+			}, log),
 	);
 	register(
 		"get_subscription_schedule",

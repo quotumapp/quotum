@@ -434,6 +434,8 @@ describe("subscription schedules", () => {
 		const g = setup(true);
 		const stop = await g.job(single(end));
 		expect((await g.apply(stop))?.[0]).toBe("cancelled");
+		stop.started_at = new Date(0);
+		expect((await g.apply(stop))?.[0]).toBe("requires_review");
 		g.sub.status = "canceled";
 		expect((await g.apply(stop))?.[0]).toBe("cancelled");
 		expect(g.writes).toEqual(["cancel"]);
@@ -476,6 +478,7 @@ describe("subscription schedules", () => {
 		const j = await g.job(single(existing));
 		first(g.sub.items.data).quantity = 4;
 		expect((await g.apply(j))?.[0]).toBe("requires_review");
+		first(g.sub.items.data).quantity = 3;
 		first(j.request.phases).start = 1;
 		expect((await g.apply(j))?.[0]).toBe("requires_review");
 		j.request.identity = "rotated";

@@ -1084,6 +1084,7 @@ describe("Stripe normalizer", () => {
 			eventId: "evt_items_active",
 			eventType: "customer.subscription.updated",
 			subscription: subscriptionFixture({
+				schedule: "sub_sched_1",
 				items: {
 					data: [
 						{
@@ -1112,6 +1113,7 @@ describe("Stripe normalizer", () => {
 			now,
 		});
 
+		expect(active.providerScheduleId).toBe("sub_sched_1");
 		expect(active.expiresAt?.toISOString()).toBe("2026-06-30T00:00:00.000Z");
 		expect(active.subscriptionStatus).toBe("active");
 		expect(expired.expiresAt?.toISOString()).toBe("2026-05-31T00:00:00.000Z");

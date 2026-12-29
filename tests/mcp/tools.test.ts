@@ -153,6 +153,44 @@ describe("MCP tools", () => {
 		);
 	});
 
+	it("paginates schedule summaries without embedding large phase details", async () => {
+		const cursor = crypto.randomUUID();
+		const scheduleId = crypto.randomUUID();
+		const { client, calls } = await connect(() =>
+			ok({
+				schedules: [{ scheduleId, phases: [{ price: "x".repeat(120000) }] }],
+				nextCursor: null,
+			}),
+		);
+		const response = await client.callTool({
+			name: "list_subscription_schedules",
+			arguments: { billingAccountId: "account-1", limit: 1, cursor },
+		});
+		expect(toolJson(response)).toEqual({
+			schedules: [{ scheduleId, phaseCount: 1 }],
+			nextCursor: null,
+		});
+		expect(calls[0]?.url).toContain(`subscription-schedules?limit=1&cursor=${cursor}`);
+	});
+	for (const [name, field, code] of [
+		["get_schedule_operation", "operationId", "SCHEDULE_OPERATION_NOT_FOUND"],
+		["get_subscription_schedule", "scheduleId", "SUBSCRIPTION_SCHEDULE_NOT_FOUND"],
+	] as const) {
+		it(`returns a scoped missing result for ${name}`, async () => {
+			const { client } = await connect(() => failure(404, code, "Missing"));
+			const missing = await client.callTool({
+				name,
+				arguments: {
+					billingAccountId: "account-1",
+					[field]: "2f6a1c52-6b52-4f0e-8d5a-0c1c9a7d1e11",
+				},
+			});
+			expect(missing.isError).toBe(true);
+			expect(toolJson(missing)).toMatchObject({
+				error: { code, status: 404, hint: expect.stringContaining("list_subscription_schedules") },
+			});
+		});
+	}
 	it("rejects an invoice id that is not a UUID before any request, and points a miss to the list", async () => {
 		const { client, calls } = await connect(() =>
 			failure(404, "INVOICE_NOT_FOUND", "Invoice was not found"),

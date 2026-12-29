@@ -328,6 +328,7 @@ export interface RecordStripeSubscriptionProjectionInput {
 	billingAccountId: string | null;
 	stripeCustomerId: string | null;
 	stripeSubscriptionId: string;
+	providerScheduleId?: string | null;
 	invoiceId: string | null;
 	providerObjectIds?: string[];
 	externalProductId: string;

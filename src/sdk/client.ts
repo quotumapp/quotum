@@ -220,9 +220,12 @@ export class BillingClient {
 				),
 		};
 		this.commercial = {
-			listSubscriptionSchedules: (account: string) =>
-				this.request<{ schedules: ScheduleRecord[] }>(
-					`/v1/billing-accounts/${segment(account)}/subscription-schedules`,
+			listSubscriptionSchedules: (account: string, page?: { limit: number; cursor?: string }) =>
+				this.request<{ schedules: ScheduleRecord[]; nextCursor?: string | null }>(
+					pathWithQuery(`/v1/billing-accounts/${segment(account)}/subscription-schedules`, {
+						limit: page?.limit,
+						cursor: page?.cursor,
+					}),
 				),
 			getSubscriptionSchedule: (account: string, id: string) =>
 				this.request<ScheduleRecord>(

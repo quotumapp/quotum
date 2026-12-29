@@ -404,6 +404,13 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 		runOnce: async () => {
 			const result = await recurringBillingWorker.runOnce();
 			await maintainInvoices(invoicing, projectContextResolver);
+			return result;
+		},
+		pollIntervalMs: tuning.recurringBillingPollIntervalMs,
+	});
+	jobs.push({
+		name: "subscription_schedules",
+		runOnce: async () => {
 			for (const job of await billingRepository.schedules.claim(tuning.recurringBillingBatchSize)) {
 				try {
 					const lookup = await projectContextResolver.resolveInstanceId(job.project_id);
@@ -427,7 +434,6 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 					});
 				}
 			}
-			return result;
 		},
 		pollIntervalMs: tuning.recurringBillingPollIntervalMs,
 	});

@@ -714,6 +714,15 @@
           "type": "integer"
         }
       },
+      "QueryLimit5": {
+        "in": "query",
+        "name": "limit",
+        "required": false,
+        "schema": {
+          "pattern": "^(?:[1-9]|1[0-9]|2[0-5])$",
+          "type": "string"
+        }
+      },
       "QueryNeedsAttention": {
         "in": "query",
         "name": "needsAttention",
@@ -51743,6 +51752,12 @@
             "$ref": "#/components/parameters/PathBillingAccountId"
           },
           {
+            "$ref": "#/components/parameters/QueryLimit5"
+          },
+          {
+            "$ref": "#/components/parameters/QueryCursor3"
+          },
+          {
             "$ref": "#/components/parameters/HeaderXQuotumOrganization"
           },
           {
@@ -51763,6 +51778,13 @@
                   "properties": {
                     "data": {
                       "properties": {
+                        "nextCursor": {
+                          "format": "uuid",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "schedules": {
                           "items": {
                             "properties": {
@@ -92019,6 +92041,12 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/QueryLimit5"
+          },
+          {
+            "$ref": "#/components/parameters/QueryCursor3"
           }
         ],
         "responses": {
@@ -92029,6 +92057,13 @@
                   "properties": {
                     "data": {
                       "properties": {
+                        "nextCursor": {
+                          "format": "uuid",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "schedules": {
                           "items": {
                             "properties": {

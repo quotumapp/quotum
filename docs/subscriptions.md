@@ -75,7 +75,10 @@ GET /v1/billing-accounts/:billingAccountId/schedule-operations/:operationId
 POST /v1/admin/billing-accounts/:billingAccountId/schedule-operations/:operationId/retry
 ```
 
-The recurring billing worker applies steps in dependency order. Each has its own
+For long histories, pass `limit` (1–25) to the list route. Supply the returned
+`nextCursor` as `cursor` until it is null. Omitting both returns the full list.
+
+The schedule worker applies steps in dependency order. Each has its own
 provider key and outcome. `applied` means all instructions have reached Stripe.
 Individual schedules can still be `scheduled` or `active`. A `partial` operation
 retains its successful steps. Inspect `steps[].issue` and Stripe history for
@@ -86,7 +89,7 @@ write requires positive provider evidence before automatic recovery. Investigate
 unresolved cases against the original Stripe account before further changes.
 
 Subscribe to Stripe's `subscription_schedule.*` lifecycle events to wake the status
-reader early. The recurring worker also refreshes active and upcoming schedules
+reader early. The schedule worker also refreshes active and upcoming schedules
 every 15 minutes. A notification triggers a retrieval so old deliveries cannot
 apply outdated state. Monitor `billing_worker_jobs_total` with
 `operation="subscription_schedule"`. The CLI exposes the same actions through

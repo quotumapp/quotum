@@ -6945,10 +6945,7 @@ export const subscriptionScheduleSteps = pgTable(
 		updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 	},
 	(t) => [
-		check(
-			"subscription_schedule_steps_position_check",
-			sql`((("position" >= 0) AND ("position" <= 9)))`,
-		),
+		check("subscription_schedule_steps_position_check", sql`"position" BETWEEN 0 AND 9`),
 		check(
 			"subscription_schedule_steps_status_check",
 			sql`((status = ANY (ARRAY['pending'::text, 'processing'::text, 'scheduled'::text, 'active'::text, 'completed'::text, 'released'::text, 'cancelled'::text, 'failed'::text, 'requires_review'::text])))`,

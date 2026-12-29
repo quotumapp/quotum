@@ -7,8 +7,14 @@ import {
 	storedExecutionAnswer,
 } from "../billing/commercial";
 import { BillingError, capabilityErrorCodes, NotConfiguredError } from "../billing/errors";
+import { isSchedule } from "../billing/schedules";
 import type { WebBillingService } from "../billing/web-provider";
 import type { ProjectInstanceContext } from "../projects/context";
+import {
+	commercialActionOperationsFor,
+	implementsOperation,
+	providerCapabilityDeclaration,
+} from "../providers/capabilities";
 import { parsePaddleCommercialContext } from "../providers/paddle/plan";
 import type { PreviewOptions } from "../shared/preview-lifetime";
 import type { ProjectProviderServiceResolver } from "./types";
@@ -57,12 +63,13 @@ export async function previewCommercial(
 	},
 ) {
 	if (
-		input.provider === "paddle" &&
-		(input.intent.kind === "subscription_schedule" ||
-			input.intent.kind === "subscription_composite")
+		isSchedule(input.intent) &&
+		!commercialActionOperationsFor(input.intent).every((op) =>
+			implementsOperation(providerCapabilityDeclaration(input.provider), op),
+		)
 	)
 		throw new BillingError(
-			"Paddle does not support schedules",
+			"Provider does not support schedules",
 			capabilityErrorCodes.operation.code,
 			409,
 		);

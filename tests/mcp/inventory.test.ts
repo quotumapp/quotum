@@ -65,7 +65,12 @@ describe("MCP tool inventory", () => {
 					new URL(request.url).pathname,
 				)
 					? { success: true, data: [], pagination: { nextCursor: null } }
-					: { success: true, data: {} },
+					: {
+							success: true,
+							data: new URL(request.url).pathname.endsWith("/subscription-schedules")
+								? { schedules: [] }
+								: {},
+						},
 			),
 		);
 		for (const [name, args] of Object.entries(toolCalls)) {

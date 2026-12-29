@@ -124,7 +124,7 @@ export function merchantBillingRoute(
 		).test(suffix)
 	)
 		return {
-			path,
+			path: `/v1/${suffix}`,
 			readOnly: false,
 			capability: "operations.recover",
 			action: "operations.recover",

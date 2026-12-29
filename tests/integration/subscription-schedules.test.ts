@@ -6,6 +6,7 @@ import { stripeEvent } from "./helpers/fake-provider-clients";
 import {
 	createLocalPostgresContext,
 	describeLocalPostgres,
+	integrationProjectContext,
 	type LocalPostgresContext,
 } from "./helpers/local-postgres";
 import {
@@ -89,12 +90,12 @@ describeLocalPostgres(describe, describe.skip)("reviewed subscription schedules"
 	};
 	function client() {
 		const app = fixture();
-		let current: Record<string, unknown> = {
-			customer: "cus_future-account",
-			id: "sub_sched_1",
-			status: "not_started",
-			subscription: null,
-		};
+		const created = new Map<string, Record<string, unknown>>();
+		function selected(id: string) {
+			const state = created.get(id);
+			if (!state) throw Error("Unknown schedule");
+			return state;
+		}
 		const writes: string[] = [];
 		const stripe = Object.assign(app.stripe.client, {
 			prices: {
@@ -116,21 +117,21 @@ describeLocalPostgres(describe, describe.skip)("reviewed subscription schedules"
 			schedules: {
 				async create(params: Record<string, unknown>) {
 					writes.push("create");
-					current = { ...current, ...params };
-					return current;
+					const id = `sub_sched_${created.size + 1}`;
+					const schedule = { ...params, id, status: "not_started", subscription: null };
+					created.set(id, schedule);
+					return schedule;
 				},
-				async update(_id: string, params: Record<string, unknown>) {
+				async update(id: string, params: Record<string, unknown>) {
 					writes.push("update");
-					current = { ...current, ...params };
-					return current;
+					return Object.assign(selected(id), params);
 				},
-				async retrieve() {
-					return current;
+				async retrieve(id: string) {
+					return selected(id);
 				},
-				async release() {
+				async release(id: string) {
 					writes.push("release");
-					current.status = "released";
-					return current;
+					return Object.assign(selected(id), { status: "released" });
 				},
 			},
 		});
@@ -251,7 +252,40 @@ describeLocalPostgres(describe, describe.skip)("reviewed subscription schedules"
 		await run();
 		expect((await read()).status).toBe("applied");
 		expect(writes).toHaveLength(2);
+		const page = (await (await get("subscription-schedules?limit=1")).json()).data;
+		expect(page.schedules.map((s: { scheduleId: string }) => s.scheduleId)).toEqual([
+			pending.scheduleIds[1],
+		]);
+		const second = (
+			await (await get(`subscription-schedules?limit=1&cursor=${page.nextCursor}`)).json()
+		).data;
+		expect(second.schedules.map((s: { scheduleId: string }) => s.scheduleId)).toEqual([
+			pending.scheduleIds[0],
+		]);
+		expect(second.nextCursor).toBeNull();
+		for (const [i, id] of pending.scheduleIds.entries()) {
+			const remoteId = `sub_sched_${i + 1}`;
+			expect((await read()).steps[i].providerScheduleId).toBe(remoteId);
+			expect(await schedules.retrieve(remoteId)).toMatchObject({
+				metadata: { quotum_schedule: id },
+			});
+		}
 		expect(await context.repository.schedules.claim(2)).toHaveLength(0);
+	});
+	it("blocks ordinary cancellation when the Stripe subscription arrives before the schedule refresh", async () => {
+		await linkStripeCustomer(context.sql, account);
+		const { preview, execute, run } = client();
+		await execute((await preview()).previewToken);
+		await run();
+		await context.sql`UPDATE subscriptions s SET customer_id=c.id,provider_schedule_id='sub_sched_1' FROM customers c WHERE s.external_subscription_id='sub_migrate_stripe' AND c.project_id=s.project_id AND c.billing_account_id=${account}`;
+		const cancel = () =>
+			context.repository.previewSubscriptionCancellation(integrationProjectContext(), {
+				billingAccountId: account,
+				externalSubscriptionId: "sub_migrate_stripe",
+			});
+		await expect(cancel()).rejects.toMatchObject({ code: "COMMERCIAL_EXECUTION_CONFLICT" });
+		await context.sql`UPDATE subscription_schedule_steps SET status='released'`;
+		expect(await cancel()).toBeDefined();
 	});
 	it("treats duplicate schedule events as refresh hints and trusts only the provider read", async () => {
 		await linkStripeCustomer(context.sql, account);
@@ -273,7 +307,7 @@ describeLocalPostgres(describe, describe.skip)("reviewed subscription schedules"
 			});
 		expect((await hook()).status).toBe(200);
 		expect((await hook()).status).toBe(200);
-		const current = await schedules.retrieve();
+		const current = await schedules.retrieve("sub_sched_1");
 		current.status = "active";
 		current.subscription = "sub_later";
 		await run();
