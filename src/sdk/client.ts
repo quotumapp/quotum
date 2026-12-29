@@ -396,7 +396,7 @@ export class BillingClient {
 				this.requestEnvelope<UsageSeriesPoint[], SeriesResponse["meta"]>(
 					pathWithQuery(
 						`/v1/billing-accounts/${segment(billingAccountId)}/usage/series`,
-						analyticsQuery({ limit: 100, ...query }),
+						analyticsQuery({ ...query, limit: query.limit ?? 100 }),
 					),
 				),
 			summary: (billingAccountId: string) =>

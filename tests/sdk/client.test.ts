@@ -434,6 +434,10 @@ describe("BillingClient", () => {
 			interval: "hour",
 		});
 		await client.usage.summary("account/one");
+		await client.usage.seriesPage("account/one", { limit: undefined });
+		await client.usage.seriesPage("account/one", { limit: 7 });
+		expect(new URL(calls[4]?.url ?? "").searchParams.get("limit")).toBe("100");
+		expect(new URL(calls[5]?.url ?? "").searchParams.get("limit")).toBe("7");
 
 		expect(calls[0]?.headers.get("idempotency-key")).toBe("commercial:change:1");
 		expect(await calls[0]?.json()).toEqual({
