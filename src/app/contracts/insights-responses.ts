@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dimensionValues } from "../../billing/dimensions";
 import { billingProviderValues } from "./provider-enum";
 
 /** Authored HTTP wire schemas. Update these with the handlers; OpenAPI is generated from them. */
@@ -75,7 +76,13 @@ const usageEventItemSchema = z.object({
 
 export const getV1BillingAccountsByBillingAccountIdUsageEventsResponse200Schema = z.object({
 	success: z.literal(true),
-	data: z.array(usageEventItemSchema),
+	data: z.array(
+		usageEventItemSchema.extend({
+			dimensions: dimensionValues.optional(),
+			walletFeatureKey: z.string().optional(),
+			walletUnit: z.string().optional(),
+		}),
+	),
 	pagination: z.object({ nextCursor: z.union([z.null(), z.string()]) }),
 });
 
@@ -96,6 +103,9 @@ export const getV1BillingAccountsByBillingAccountIdUsageSeriesResponse200Schema 
 	data: z.array(
 		z.object({
 			periodStart: z.string(),
+			walletFeatureKey: z.string().optional(),
+			walletUnit: z.string().optional(),
+			groupValue: z.union([z.string(), z.number().int(), z.boolean(), z.null()]).optional(),
 			featureKey: z.string(),
 			featureUnit: z.string(),
 			quantity: z.string(),
@@ -103,7 +113,13 @@ export const getV1BillingAccountsByBillingAccountIdUsageSeriesResponse200Schema 
 			eventCount: z.number(),
 		}),
 	),
-	meta: z.object({ from: z.string(), to: z.string(), interval: z.enum(["hour", "day"]) }),
+	meta: z.object({
+		from: z.string(),
+		to: z.string(),
+		interval: z.enum(["hour", "day", "week", "month"]),
+		nextCursor: z.string().nullable().optional(),
+		retainedFrom: z.string().optional(),
+	}),
 });
 
 const nullableString = z.union([z.null(), z.string()]);

@@ -11,12 +11,12 @@ import {
 	commercialActionPreviewBodySchema,
 } from "../app/customer-routes";
 import {
-	dateRange,
 	invoiceIdSchema,
 	invoicesQuerySchema,
 	parseInvoiceCursor,
 	parseUsageEventsRangeAndCursor,
 	projectUsageEventsQuerySchema,
+	seriesInput,
 	usageEventsQuerySchema,
 	usageSeriesQuerySchema,
 } from "../app/insights-routes";
@@ -57,6 +57,7 @@ import {
 } from "../app/provider-services";
 import { listAccountReferralsQuerySchema } from "../app/referral-routes";
 import type { ProjectProviderServiceResolver } from "../app/types";
+import { analyticsFilters, seriesResponse } from "../app/usage-analytics";
 import { refuseEmbeddedCheckout, refuseRefund } from "../billing/commercial";
 import { currencyReview, merchantPricingExecution } from "../billing/currency";
 import {
@@ -480,7 +481,10 @@ export function createMerchantBillingPort(
 				const body = parse(usageEventsQuerySchema, command.query);
 				const { from, to, cursor } = parseUsageEventsRangeAndCursor(body);
 				const page = await repo.listUsageEvents(project, {
-					...body,
+					featureKey: body.featureKey,
+					limit: body.limit,
+					operation: body.operation,
+					...analyticsFilters(body),
 					from,
 					to,
 					billingAccountId: account(),
@@ -519,23 +523,10 @@ export function createMerchantBillingPort(
 			}
 			case "usage.series": {
 				const body = parse(usageSeriesQuerySchema, command.query);
-				const range = dateRange(body.from, body.to, 90);
-				const points = await repo.getUsageSeries(project, {
-					...body,
-					...range,
-					billingAccountId: account(),
-				});
+				const input = seriesInput(account(), body);
 				return {
 					status: 200,
-					body: {
-						success: true,
-						data: points,
-						meta: {
-							from: range.from.toISOString(),
-							to: range.to.toISOString(),
-							interval: body.interval,
-						},
-					},
+					body: seriesResponse(input, await repo.getUsageSeries(project, input)),
 				};
 			}
 			case "usage.correct": {

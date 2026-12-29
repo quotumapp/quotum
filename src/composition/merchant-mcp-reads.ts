@@ -171,18 +171,27 @@ function validateTargetAccess(value: unknown): MerchantMcpReadTargetAccess {
 	return { projectInstanceId: value.projectInstanceId, actor: value.actor };
 }
 
-function seriesMeta(meta: unknown, fields: readonly string[]): Record<string, string> | undefined {
+function seriesMeta(
+	meta: unknown,
+	fields: readonly string[],
+): Record<string, string | null> | undefined {
 	if (!isRecord(meta)) return undefined;
 	const dateTime = storableDateTimeSchema();
-	const safe: Record<string, string> = {};
+	const safe: Record<string, string | null> = {};
 	for (const field of fields) {
 		const value = meta[field];
+		if (
+			field === "nextCursor" &&
+			(value === null || (typeof value === "string" && /^[a-zA-Z0-9_-]{1,4096}$/.test(value)))
+		)
+			safe[field] = value;
 		if (typeof value !== "string") continue;
-		if (field === "from" || field === "to") {
+		if (field === "from" || field === "to" || field === "retainedFrom") {
 			const parsed = dateTime.safeParse(value);
 			if (parsed.success) safe[field] = parsed.data;
 		} else if (field === "interval") {
-			if (value === "hour" || value === "day") safe[field] = value;
+			if (value === "hour" || value === "day" || value === "week" || value === "month")
+				safe[field] = value;
 		}
 	}
 	return Object.keys(safe).length === 0 ? undefined : safe;

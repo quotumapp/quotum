@@ -4,10 +4,12 @@ import { sqlstateOf } from "../../src/db/postgres-errors";
 import { executeRows } from "../../src/db/repository/query";
 import { expiredRawUsageSql } from "../../src/db/repository/raw-usage-retention";
 import type { TransactionalQueryExecutor } from "../../src/db/repository/types";
+import { seriesQuery } from "../../src/db/repository/usage-analytics";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
 import {
 	createLocalPostgresContext,
 	describeLocalPostgres,
+	integrationProjectContext,
 	type LocalPostgresContext,
 } from "./helpers/local-postgres";
 import { seedUsageInvoicePeriods } from "./helpers/queue-fixtures";
@@ -181,6 +183,79 @@ localDescribe("Raw usage retention", () => {
 		expect(rollup?.status).toBe("closed");
 		expect(await remainingByTag()).toEqual({ expired: 2 });
 	});
+
+	it("isolates retained usage and respects half-open UTC weeks and months", async () => {
+		await seedEvents("acme", 3, 1, "acme");
+		await seedEvents("globex", 1, 1, "globex");
+		await context.sql`UPDATE usage_events SET recorded_at=CASE
+   WHEN metadata->>'tag'='globex' THEN '2024-04-01T00:00:00Z'::timestamptz
+   ELSE '2024-03-31T23:59:59Z'::timestamptz END`;
+		await context.sql`INSERT INTO usage_events (recorded_at,project_id,customer_id,meter_feature_id,wallet_feature_id,operation,quantity,wallet_quantity,effective_at,rate_card_path)
+   SELECT '2024-04-01T00:00:00Z',project_id,customer_id,meter_feature_id,wallet_feature_id,'consume',2,2,now(),'direct'
+   FROM usage_events WHERE metadata->>'tag'='acme' LIMIT 1`;
+		const input = {
+			billingAccountId: "retention-account",
+			from: new Date("2024-03-31T23:59:59Z"),
+			to: new Date("2024-04-01T00:00:01Z"),
+			limit: 10,
+			interval: "week" as const,
+			groupBy: "entity",
+		};
+		const read = (query: Parameters<typeof context.repository.getUsageSeries>[1]) =>
+			context.repository.getUsageSeries(integrationProjectContext(), query);
+		const series = await read(input);
+		expect(series.retainedFrom).toBeDefined();
+		expect(series.items).toMatchObject([
+			{ periodStart: "2024-03-25T00:00:00.000Z", quantity: "3", groupValue: null },
+			{ periodStart: "2024-04-01T00:00:00.000Z", quantity: "2" },
+		]);
+		expect(
+			(await read({ ...input, interval: "month", to: new Date("2024-04-01T00:00Z") })).items,
+		).toMatchObject([{ periodStart: "2024-03-01T00:00:00.000Z", quantity: "3" }]);
+		expect(
+			(await read({ ...input, interval: "hour", from: new Date("2024-04-01T00:00Z") })).items,
+		).toMatchObject([{ periodStart: "2024-04-01T00:00:00.000Z", quantity: "2" }]);
+	});
+
+	it("prunes unrelated monthly partitions while aggregating 50,000 events", async () => {
+		await ensureSubject("acme");
+		const project = integrationProjectContext();
+		const [customer] = await context.sql<
+			Array<{ id: string }>
+		>`SELECT id FROM customers WHERE project_id=${project.projectInstanceId} AND billing_account_id='retention-account'`;
+		if (!customer) throw new Error("Missing customer");
+		const now = new Date();
+		const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+		const to = new Date(from.getTime() + 86400000);
+		await context.sql`INSERT INTO usage_events (recorded_at,project_id,customer_id,meter_feature_id,wallet_feature_id,operation,quantity,wallet_quantity,effective_at,rate_card_path,rate_inputs)
+  SELECT ${from.toISOString()}::timestamptz + n*interval '1 second',project_id,${customer.id},id,id,'consume',1,1,now(),'direct',
+  jsonb_build_object('pricing',jsonb_build_object('dimensions',jsonb_build_object('shard',n%10)))
+  FROM features CROSS JOIN generate_series(1,50000) n
+  WHERE project_id=${project.projectInstanceId} AND key='retention_meter'`;
+		await context.sql`ANALYZE usage_events`;
+		const input = {
+			billingAccountId: "retention-account",
+			featureKey: "retention_meter",
+			from,
+			to,
+			interval: "day" as const,
+			groupBy: "dimension.shard",
+			limit: 25,
+		};
+		const query = seriesQuery(project.projectInstanceId, customer.id, input, "");
+		const db = context.db as unknown as TransactionalQueryExecutor;
+		const groups = await executeRows<{ quantity: string }>(db, query);
+		expect(groups.map((g) => Number(g.quantity))).toEqual(Array(10).fill(5000));
+		const [row] = await executeRows(
+			db,
+			drizzleSql`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query}`,
+		);
+		const plan = JSON.stringify(row?.["QUERY PLAN"]);
+		const partitions = new Set(plan.match(/usage_events_(?:\d{4}_\d{2}|default)/g));
+		expect([...partitions]).toEqual([
+			`usage_events_${from.toISOString().slice(0, 7).replace("-", "_")}`,
+		]);
+	}, 60_000);
 
 	it("finds nothing to delete without reading the retained events", async () => {
 		// Real partitions: events from the last three weeks, none past retention.

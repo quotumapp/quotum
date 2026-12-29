@@ -20,10 +20,12 @@ import type {
 } from "../billing/commercial";
 import type { EffectiveControl } from "../billing/controls";
 import type {
+	AnalyticsFilters,
 	CustomerBillingSummary,
 	InvoiceDetail,
 	InvoiceItem,
 	UsageEventItem,
+	UsageSeriesInput,
 	UsageSeriesPoint,
 } from "../billing/insights";
 import type { MeteringBalance } from "../billing/metering";
@@ -106,6 +108,33 @@ export type PurchaseVerificationInput = (
 	| ({ provider: "apple" } & AppleVerifyPurchaseInput)
 	| ({ provider: "google" } & GoogleVerifyPurchaseInput)
 ) & { affiliateKey?: string };
+
+type SeriesQuery = AnalyticsFilters & {
+	featureKey?: string;
+	from?: string;
+	to?: string;
+	interval?: UsageSeriesInput["interval"];
+	groupBy?: string;
+	limit?: number;
+	cursor?: string;
+};
+export interface SeriesResponse {
+	data: UsageSeriesPoint[];
+	meta: {
+		from: string;
+		to: string;
+		interval: UsageSeriesInput["interval"];
+		nextCursor?: string | null;
+		retainedFrom?: string;
+	};
+}
+function analyticsQuery<T extends AnalyticsFilters>(query: T) {
+	return {
+		...query,
+		accountOnly: query.accountOnly || undefined,
+		dimensions: query.dimensions ? JSON.stringify(query.dimensions) : undefined,
+	};
+}
 
 export interface CursorPage<T> {
 	data: T[];
@@ -341,7 +370,7 @@ export class BillingClient {
 				),
 			events: (
 				billingAccountId: string,
-				query: {
+				query: AnalyticsFilters & {
 					featureKey?: string;
 					entityId?: string;
 					operation?: "consume" | "confirm" | "correction";
@@ -352,19 +381,23 @@ export class BillingClient {
 				} = {},
 			) =>
 				this.requestPage<UsageEventItem>(
-					pathWithQuery(`/v1/billing-accounts/${segment(billingAccountId)}/usage/events`, query),
+					pathWithQuery(`/v1/billing-accounts/${segment(billingAccountId)}/usage/events`, {
+						...analyticsQuery(query),
+					}),
 				),
 			series: (
 				billingAccountId: string,
-				query: {
-					featureKey?: string;
-					from?: string;
-					to?: string;
-					interval?: "hour" | "day";
-				} = {},
+				query: Pick<SeriesQuery, "featureKey" | "from" | "to"> & { interval?: "hour" | "day" } = {},
 			) =>
 				this.request<UsageSeriesPoint[]>(
 					pathWithQuery(`/v1/billing-accounts/${segment(billingAccountId)}/usage/series`, query),
+				),
+			seriesPage: (billingAccountId: string, query: SeriesQuery = {}) =>
+				this.requestEnvelope<UsageSeriesPoint[], SeriesResponse["meta"]>(
+					pathWithQuery(
+						`/v1/billing-accounts/${segment(billingAccountId)}/usage/series`,
+						analyticsQuery({ limit: 100, ...query }),
+					),
 				),
 			summary: (billingAccountId: string) =>
 				this.request<CustomerBillingSummary>(
@@ -695,6 +728,17 @@ export class BillingClient {
 			idempotencyKey?: string;
 		} = {},
 	): Promise<T> {
+		return (await this.requestEnvelope<T, unknown>(path, options)).data;
+	}
+	private async requestEnvelope<T, M>(
+		path: string,
+		options: {
+			method?: "GET" | "POST" | "PUT" | "DELETE";
+			body?: unknown;
+			operator?: boolean;
+			idempotencyKey?: string;
+		} = {},
+	): Promise<{ data: T; meta: M }> {
 		const method = options.method ?? "GET";
 		const response = await this.requestFetch(`${this.baseUrl}${path}`, {
 			method,
@@ -705,7 +749,7 @@ export class BillingClient {
 			}),
 			body: options.body === undefined ? undefined : JSON.stringify(options.body),
 		});
-		const payload = await readEnvelope<ApiEnvelope<T>>(response);
+		const payload = await readEnvelope<ApiEnvelope<T> & { meta: M }>(response);
 		if (!response.ok || payload === null || payload.success === false) {
 			const error = payload?.success === false ? payload.error : null;
 			throw new BillingApiError(
@@ -717,7 +761,7 @@ export class BillingClient {
 				retryAfter(response),
 			);
 		}
-		return payload.data;
+		return { data: payload.data, meta: payload.meta };
 	}
 
 	private async requestPage<T>(

@@ -24,7 +24,7 @@ import type {
 	UsageEventListInput,
 	UsageEventPage,
 	UsageSeriesInput,
-	UsageSeriesPoint,
+	UsageSeriesPage,
 } from "../billing/insights";
 import type {
 	ConfirmReservationInput,
@@ -863,7 +863,7 @@ export class BillingRepository {
 	async getUsageSeries(
 		project: ProjectInstanceContext,
 		input: UsageSeriesInput,
-	): Promise<UsageSeriesPoint[]> {
+	): Promise<UsageSeriesPage> {
 		return await this.insights.getUsageSeries(project, input);
 	}
 

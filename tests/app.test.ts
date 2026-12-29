@@ -2074,7 +2074,7 @@ describe("billing app", () => {
 					throw new Error("Unexpected project usage events read");
 				},
 				getUsageSeries() {
-					return Promise.resolve([]);
+					return Promise.resolve({ items: [] });
 				},
 				listInvoices() {
 					throw new Error("Unexpected invoice list read");
@@ -2212,7 +2212,7 @@ describe("billing app", () => {
 				},
 				getUsageSeries() {
 					calls += 1;
-					return Promise.resolve([]);
+					return Promise.resolve({ items: [] });
 				},
 				listInvoices() {
 					throw new Error("Unexpected invoice list read");
@@ -2248,7 +2248,7 @@ describe("billing app", () => {
 			"/v1/admin/usage-events?from=2026-01-01T00:00:00.000Z&to=2026-08-30T00:00:00.000Z",
 			"/v1/admin/usage-events?unknown=true",
 			"/v1/admin/usage-events?billingAccountId=",
-			"/v1/billing-accounts/user_1/usage/series?interval=month",
+			"/v1/billing-accounts/user_1/usage/series?interval=year",
 			"/v1/billing-accounts/user_1/usage/series?from=2026-01-01T00:00:00.000Z&to=2026-08-30T00:00:00.000Z",
 		];
 

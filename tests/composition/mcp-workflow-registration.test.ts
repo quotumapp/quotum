@@ -1019,11 +1019,13 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 		}
 	});
 
-	it("keeps workflow, guidance and merchant read tools out of stdio registration", async () => {
+	it("keeps workflow, guidance and merchant-only reads out of stdio registration", async () => {
 		const names = new Set(await listStdioToolNames());
 		for (const tool of [
 			...MCP_WORKFLOW_TOOL_NAMES,
-			...merchantMcpReadDescriptors.map((descriptor) => descriptor.tool),
+			...merchantMcpReadDescriptors
+				.map((descriptor) => descriptor.tool)
+				.filter((name) => name !== "get_usage_series"),
 			"get_quotum_browser_link",
 			"get_organization",
 			"validate_catalog",
@@ -1031,6 +1033,7 @@ describe("MCP workflow registration and phase 1 inventory", () => {
 		]) {
 			expect(names.has(tool), tool).toBe(false);
 		}
+		expect(names.has("get_usage_series")).toBe(true);
 		expect(names.has("check_usage")).toBe(true);
 	});
 });

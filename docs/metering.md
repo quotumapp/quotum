@@ -449,11 +449,55 @@ re-priced later does not leave a remainder behind.
 
 ## Usage reads
 
-Usage reads default to the last 30 days, reject ranges over 90 days, and page with an opaque cursor
-(default 50, maximum 200). The cursor names the last event's exact `recorded_at` and ID, so events
-that share a millisecond are neither skipped nor repeated between pages. Series support `hour` or
-`day` buckets. These reads and `billing-summary` never authorize work; product projections are
-display caches and cannot replace the metering calls.
+Both account reads use the event's recording time. Pass ISO timestamps for the inclusive
+`from` and exclusive `to`. The default is the last 30 days and the maximum is 90 days.
+A read-only project credential can call both routes. Use a check, consume or reservation
+to authorize work.
+
+- `usage/events` lists accepted consumes, confirmations and corrections, newest first. Filter
+  by `operation` to inspect a single kind. Follow `pagination.nextCursor` until null. The
+  default is 50 events per page and the maximum is 200. The cursor preserves the exact
+  timestamp and ID even when events share a millisecond.
+- `usage/series` groups by UTC `hour`, `day` (default), `week` beginning Monday or calendar
+  `month`. Each nonempty bucket reports `periodStart`, meter, unit, signed `quantity`,
+  signed `walletQuantity` and `eventCount`. Corrections count as events in the period when
+  recorded. A partially confirmed hold contributes only its confirmed amount at the saved
+  price. Counts exclude denied requests, open holds and releases.
+
+Select `featureKey`, then set `groupBy=dimension.gpu` to split a series by a declared pricing
+dimension. Use `groupBy=entity` for an entity breakdown. One grouping is allowed. The same
+filters apply to both reads. Pass `entityId` or `accountOnly=true`, an optional
+`walletFeatureKey` and a URL-encoded `dimensions` JSON object with up to eight keys for the
+selected meter. All filters must match. The API checks names against current and historical
+pricing declarations. It reads values saved at rating time, including defaults. A JSON
+boolean, integer and string stay distinct. A null value selects missing dimensions. Arbitrary
+event metadata is outside this query.
+
+```ts
+const filters = new URLSearchParams({
+  featureKey: "tokens",
+  dimensions: JSON.stringify({ spot: false }),
+  groupBy: "dimension.gpu",
+  interval: "week",
+  limit: "100",
+});
+const path = `/v1/billing-accounts/acme/usage/series?${filters}`;
+```
+
+Pass `limit` to opt into paging even without a grouping. New filters, groupings and week or
+month intervals enable paging automatically. The default is 100 points, with a maximum of 200.
+Use `meta.nextCursor` with the same query until null. The cursor keeps the original time
+bounds. Read `meta.retainedFrom` as a warning that the requested history may be incomplete.
+There is no snapshot across requests. Paged series separate wallets and include
+`walletFeatureKey` and `walletUnit`. A direct meter uses its own feature as the wallet.
+Keep units separate and use decimal arithmetic. Existing unfiltered hourly and daily
+requests without paging keep their original meter-level aggregation.
+
+For drill-down, copy `meta.from` and `meta.to`, feature, wallet and filters to the events
+request. Intersect the range with the selected UTC bucket. Pass the typed `groupValue` as
+the dimension filter, or use `entityId` for an entity group and `accountOnly=true` for its
+null group. The bundled client exposes `usage.seriesPage` and `usage.events`. The original
+`usage.series` still returns the array for hourly and daily reads.
 
 ## Invoice reads
 

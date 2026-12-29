@@ -148,11 +148,14 @@ alert: a read-only key used for writes is either a misconfigured tool or a leake
 
 ## Backend SDK
 
-The separate public [`@quotum/sdk`](https://github.com/quotumapp/quotum-js) is developed in the
-`quotum-js` repository. Its first preview covers explicit account/entity handles, feature-aware
-checks, known-cost consumption, AI reservations, operation recovery and receipts. See [metering](metering.md) for
-the matching server contract; a public SDK release must pin the API revision and pass packed
-conformance. A local development artifact is not an npm publication or a frozen `/v1` contract.
+The separate public [`@quotumapp/sdk`](https://github.com/quotumapp/quotum-js) supports
+account and entity handles, metering, reservations and recovery. The local analytics preview
+adds `account.usage.series` and `account.usage.listEvents`. Public SDK releases pin a merged
+API revision and pass packed conformance.
+
+The bundled `usage.seriesPage` returns series data and metadata together. Use `usage.events`
+to inspect the events behind a bucket. See [usage reads](metering.md#usage-reads) for UTC
+boundaries, typed filters, paging and retention.
 
 The backend SDK (`quotum-api/sdk`) wraps catalog, commercial, usage, provider capability, and
 selected admin calls and keeps credentials server-side. Its admin reads (`admin.customer`,

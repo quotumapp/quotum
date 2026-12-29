@@ -202,16 +202,21 @@ const repository = {
 		return emptyPage;
 	},
 	async getUsageSeries() {
-		return [
-			{
-				periodStart: "2026-01-01T00:00:00.000Z",
-				featureKey: "tokens",
-				featureUnit: "credits",
-				quantity: "2",
-				walletQuantity: "2",
-				eventCount: 1,
-			},
-		];
+		return {
+			nextCursor: "series-next",
+			retainedFrom: "2026-01-01T03:00:00.000Z",
+			items: [
+				{
+					periodStart: "2026-01-01T00:00:00.000Z",
+					featureKey: "tokens",
+					featureUnit: "credits",
+					groupValue: false,
+					quantity: "2",
+					walletQuantity: "2",
+					eventCount: 1,
+				},
+			],
+		};
 	},
 	refundRequests: {
 		async listRefundRequests() {
@@ -400,7 +405,9 @@ describe("merchant MCP reads through the real merchant billing port", () => {
 				featureKey: "tokens",
 				from: "2026-01-01T00:00:00.000Z",
 				to: "2026-01-02T00:00:00.000Z",
-				interval: "day",
+				interval: "month",
+				groupBy: "dimension.spot",
+				dimensions: { zone: null },
 			}),
 		).toEqual({
 			data: [
@@ -408,6 +415,7 @@ describe("merchant MCP reads through the real merchant billing port", () => {
 					periodStart: "2026-01-01T00:00:00.000Z",
 					featureKey: "tokens",
 					featureUnit: "credits",
+					groupValue: false,
 					quantity: "2",
 					walletQuantity: "2",
 					eventCount: 1,
@@ -416,7 +424,9 @@ describe("merchant MCP reads through the real merchant billing port", () => {
 			meta: {
 				from: "2026-01-01T00:00:00.000Z",
 				to: "2026-01-02T00:00:00.000Z",
-				interval: "day",
+				interval: "month",
+				nextCursor: "series-next",
+				retainedFrom: "2026-01-01T03:00:00.000Z",
 			},
 		});
 		expect(

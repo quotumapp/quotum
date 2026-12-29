@@ -40,6 +40,7 @@ const toolCalls: Readonly<Record<string, Record<string, unknown>>> = {
 	list_invoices: { billingAccountId: "account-1" },
 	list_projection_jobs: {},
 	list_store_events: {},
+	get_usage_series: { billingAccountId: "account-1" },
 	list_usage_events: { billingAccountId: "account-1" },
 };
 

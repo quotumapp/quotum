@@ -20,7 +20,7 @@ import type {
 	UsageEventListInput,
 	UsageEventPage,
 	UsageSeriesInput,
-	UsageSeriesPoint,
+	UsageSeriesPage,
 } from "../../billing/insights";
 import type { BillingChannel, BillingProvider, SubscriptionStatus } from "../../billing/types";
 import type { ProjectInstanceContext } from "../../projects/context";
@@ -31,6 +31,7 @@ import { type MeterLimitWindowBalance, readMeterLimitWindowBalances } from "./en
 import { type PendingAllowance, readPendingAllowances } from "./plan-grant-windows";
 import { executeOne, executeRows, readAccountingClock } from "./query";
 import type { QueryExecutor } from "./types";
+import { analyticsWhere, readSeries, validateAnalyticsDimensions } from "./usage-analytics";
 
 interface CustomerRow {
 	id: string;
@@ -43,6 +44,7 @@ export class BillingInsightsRepository extends RepositoryModule {
 	): Promise<UsageEventPage> {
 		const projectId = project.projectInstanceId;
 		const customer = await requireCustomer(this.database, projectId, input.billingAccountId);
+		await validateAnalyticsDimensions(this.database, projectId, input);
 		const rows = await queryUsageEventRows(this.database, projectId, input, customer.id);
 		const hasMore = rows.length > input.limit;
 		const pageRows = hasMore ? rows.slice(0, input.limit) : rows;
@@ -59,6 +61,9 @@ export class BillingInsightsRepository extends RepositoryModule {
 			walletQuantity: signedDecimal(row.wallet_quantity, "usage event wallet quantity"),
 			filterKey: row.filter_key,
 			metadata: row.metadata,
+			walletFeatureKey: row.wallet_key,
+			walletUnit: row.wallet_unit,
+			...(row.dimensions ? { dimensions: row.dimensions } : {}),
 		}));
 		const lastRow = pageRows.at(-1);
 		return {
@@ -190,44 +195,10 @@ export class BillingInsightsRepository extends RepositoryModule {
 	async getUsageSeries(
 		project: ProjectInstanceContext,
 		input: UsageSeriesInput,
-	): Promise<UsageSeriesPoint[]> {
+	): Promise<UsageSeriesPage> {
 		const projectId = project.projectInstanceId;
 		const customer = await requireCustomer(this.database, projectId, input.billingAccountId);
-		const rows = await executeRows<{
-			period_start: Date | string;
-			feature_key: string;
-			feature_unit: string;
-			quantity: unknown;
-			wallet_quantity: unknown;
-			event_count: string | number;
-		}>(
-			this.database,
-			drizzleSql`
-				SELECT
-					date_trunc(${input.interval}, event.recorded_at) AS period_start,
-					feature.key AS feature_key, feature.unit AS feature_unit,
-					sum(event.quantity)::text AS quantity,
-					sum(event.wallet_quantity)::text AS wallet_quantity,
-					count(*)::text AS event_count
-				FROM usage_events event
-				JOIN features feature
-					ON feature.project_id = event.project_id AND feature.id = event.meter_feature_id
-				WHERE event.project_id = ${projectId} AND event.customer_id = ${customer.id}
-					AND event.recorded_at >= ${input.from.toISOString()}
-					AND event.recorded_at < ${input.to.toISOString()}
-					${input.featureKey === undefined ? drizzleSql`` : drizzleSql`AND feature.key = ${input.featureKey}`}
-				GROUP BY period_start, feature.key, feature.unit
-				ORDER BY period_start, feature.key
-			`,
-		);
-		return rows.map((row) => ({
-			periodStart: iso(row.period_start),
-			featureKey: row.feature_key,
-			featureUnit: row.feature_unit,
-			quantity: signedDecimal(row.quantity, "usage series quantity"),
-			walletQuantity: signedDecimal(row.wallet_quantity, "usage series wallet quantity"),
-			eventCount: Number(row.event_count),
-		}));
+		return readSeries(this.database, projectId, customer.id, input, new Date(customer.cutoff));
 	}
 
 	async getCustomerBillingSummary(
@@ -510,6 +481,9 @@ function invoiceItem(row: InvoiceRow, view: StripeInvoiceView): InvoiceItem {
 }
 
 interface UsageEventRow {
+	wallet_key: string;
+	wallet_unit: string;
+	dimensions: Record<string, string | number | boolean> | null;
 	id: string;
 	recorded_at: Date | string;
 	cursor_recorded_at: string;
@@ -556,12 +530,16 @@ async function queryUsageEventRows(
 				event.operation, feature.key AS feature_key, feature.unit AS feature_unit,
 				entity.external_id AS entity_external_id, event.quantity::text AS quantity,
 				event.wallet_quantity::text AS wallet_quantity, event.filter_key, event.metadata,
+				wallet.key AS wallet_key, wallet.unit AS wallet_unit,
+				event.rate_inputs->'pricing'->'dimensions' AS dimensions,
 				customer.id AS customer_id, customer.billing_account_id, customer.email AS customer_email
 			FROM usage_events event
 			JOIN features feature
 				ON feature.project_id = event.project_id AND feature.id = event.meter_feature_id
+			JOIN features wallet ON wallet.project_id = event.project_id AND wallet.id = event.wallet_feature_id
 			LEFT JOIN entities entity
 				ON entity.project_id = event.project_id AND entity.id = event.entity_id
+				AND entity.customer_id = event.customer_id
 			JOIN customers customer
 				ON customer.project_id = event.project_id AND customer.id = event.customer_id
 			WHERE event.project_id = ${projectId}
@@ -569,7 +547,7 @@ async function queryUsageEventRows(
 				AND event.recorded_at >= ${input.from.toISOString()}
 				AND event.recorded_at < ${input.to.toISOString()}
 				${input.featureKey === undefined ? drizzleSql`` : drizzleSql`AND feature.key = ${input.featureKey}`}
-				${input.entityId === undefined ? drizzleSql`` : drizzleSql`AND entity.external_id = ${input.entityId}`}
+				${analyticsWhere(input)}
 				${input.operation === undefined ? drizzleSql`` : drizzleSql`AND event.operation = ${input.operation}`}
 				${
 					input.cursor === null
@@ -586,12 +564,13 @@ async function requireCustomer(
 	executor: QueryExecutor,
 	projectId: string,
 	billingAccountId: string,
-): Promise<CustomerRow> {
-	const customer = await executeOne<CustomerRow>(
+): Promise<CustomerRow & { cutoff: Date | string }> {
+	const customer = await executeOne<CustomerRow & { cutoff: Date | string }>(
 		executor,
 		drizzleSql`
-			SELECT id FROM customers
-			WHERE project_id = ${projectId} AND billing_account_id = ${billingAccountId}
+			SELECT c.id, now() - make_interval(days => coalesce(m.raw_usage_retention_days, 400)) AS cutoff
+			FROM customers c LEFT JOIN metering_settings m ON m.project_id = c.project_id
+			WHERE c.project_id = ${projectId} AND c.billing_account_id = ${billingAccountId}
 		`,
 	);
 	if (customer === null) {

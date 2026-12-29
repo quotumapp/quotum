@@ -174,7 +174,7 @@ const toolCalls: Readonly<
 		operation: "usage.series",
 		arguments: { billingAccountId: accountId, interval: "hour", featureKey: "tokens" },
 		parameters: [accountId],
-		query: { interval: "hour", featureKey: "tokens" },
+		query: { interval: "hour", featureKey: "tokens", limit: "25" },
 	},
 	list_account_referrals: {
 		operation: "account.referrals",
@@ -296,7 +296,9 @@ describe("remote merchant MCP reads", () => {
 			merchantReads: reads,
 		});
 		const stdioNames = (await connection.client.listTools()).tools.map((tool) => tool.name);
-		for (const name of names) expect(stdioNames).not.toContain(name);
+		expect(stdioNames).toContain("get_usage_series");
+		for (const name of names)
+			if (name !== "get_usage_series") expect(stdioNames).not.toContain(name);
 	});
 
 	it("maps every tool to its fixed allowlisted GET operation and command", async () => {

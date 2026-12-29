@@ -408,6 +408,17 @@
           "type": "string"
         }
       },
+      "QueryAccountOnly": {
+        "in": "query",
+        "name": "accountOnly",
+        "required": false,
+        "schema": {
+          "enum": [
+            "true"
+          ],
+          "type": "string"
+        }
+      },
       "QueryActive": {
         "in": "query",
         "name": "active",
@@ -508,6 +519,16 @@
         "name": "cursor",
         "required": false,
         "schema": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "QueryCursor5": {
+        "in": "query",
+        "name": "cursor",
+        "required": false,
+        "schema": {
           "maxLength": 512,
           "type": "string"
         }
@@ -518,6 +539,16 @@
         "required": false,
         "schema": {
           "format": "uuid",
+          "type": "string"
+        }
+      },
+      "QueryDimensions": {
+        "in": "query",
+        "name": "dimensions",
+        "required": false,
+        "schema": {
+          "maxLength": 4096,
+          "minLength": 2,
           "type": "string"
         }
       },
@@ -544,9 +575,7 @@
         "name": "entityId",
         "required": false,
         "schema": {
-          "maxLength": 200,
           "minLength": 1,
-          "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
           "type": "string"
         }
       },
@@ -555,7 +584,9 @@
         "name": "entityId",
         "required": false,
         "schema": {
+          "maxLength": 200,
           "minLength": 1,
+          "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
           "type": "string"
         }
       },
@@ -634,6 +665,15 @@
           "type": "string"
         }
       },
+      "QueryGroupBy": {
+        "in": "query",
+        "name": "groupBy",
+        "required": false,
+        "schema": {
+          "pattern": "^(entity|dimension\\.[a-zA-Z][a-zA-Z0-9_.-]{0,63})$",
+          "type": "string"
+        }
+      },
       "QueryIncludeArchived": {
         "in": "query",
         "name": "includeArchived",
@@ -666,7 +706,9 @@
           "default": "day",
           "enum": [
             "hour",
-            "day"
+            "day",
+            "week",
+            "month"
           ],
           "type": "string"
         }
@@ -715,6 +757,16 @@
         }
       },
       "QueryLimit5": {
+        "in": "query",
+        "name": "limit",
+        "required": false,
+        "schema": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "QueryLimit6": {
         "in": "query",
         "name": "limit",
         "required": false,
@@ -1049,6 +1101,16 @@
         "name": "transactionId",
         "required": false,
         "schema": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "QueryWalletFeatureKey": {
+        "in": "query",
+        "name": "walletFeatureKey",
+        "required": false,
+        "schema": {
+          "maxLength": 120,
           "minLength": 1,
           "type": "string"
         }
@@ -24617,6 +24679,24 @@
           "data": {
             "items": {
               "properties": {
+                "dimensions": {
+                  "additionalProperties": {
+                    "anyOf": [
+                      {
+                        "maxLength": 120,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
+                  },
+                  "type": "object"
+                },
                 "effectiveAt": {
                   "type": "string"
                 },
@@ -24665,7 +24745,13 @@
                 "recordedAt": {
                   "type": "string"
                 },
+                "walletFeatureKey": {
+                  "type": "string"
+                },
                 "walletQuantity": {
+                  "type": "string"
+                },
+                "walletUnit": {
                   "type": "string"
                 }
               },
@@ -26694,13 +26780,35 @@
                 "featureUnit": {
                   "type": "string"
                 },
+                "groupValue": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "periodStart": {
                   "type": "string"
                 },
                 "quantity": {
                   "type": "string"
                 },
+                "walletFeatureKey": {
+                  "type": "string"
+                },
                 "walletQuantity": {
+                  "type": "string"
+                },
+                "walletUnit": {
                   "type": "string"
                 }
               },
@@ -26724,8 +26832,19 @@
               "interval": {
                 "enum": [
                   "hour",
-                  "day"
+                  "day",
+                  "week",
+                  "month"
                 ],
+                "type": "string"
+              },
+              "nextCursor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "retainedFrom": {
                 "type": "string"
               },
               "to": {
@@ -51752,7 +51871,7 @@
             "$ref": "#/components/parameters/PathBillingAccountId"
           },
           {
-            "$ref": "#/components/parameters/QueryLimit5"
+            "$ref": "#/components/parameters/QueryLimit6"
           },
           {
             "$ref": "#/components/parameters/QueryCursor3"
@@ -52488,7 +52607,7 @@
             "$ref": "#/components/parameters/QueryFeatureKey"
           },
           {
-            "$ref": "#/components/parameters/QueryEntityId2"
+            "$ref": "#/components/parameters/QueryEntityId"
           },
           {
             "$ref": "#/components/parameters/QueryOperation"
@@ -52504,6 +52623,15 @@
           },
           {
             "$ref": "#/components/parameters/QueryCursor"
+          },
+          {
+            "$ref": "#/components/parameters/QueryAccountOnly"
+          },
+          {
+            "$ref": "#/components/parameters/QueryWalletFeatureKey"
+          },
+          {
+            "$ref": "#/components/parameters/QueryDimensions"
           },
           {
             "$ref": "#/components/parameters/HeaderXQuotumOrganization"
@@ -52758,7 +52886,7 @@
             "$ref": "#/components/parameters/PathOperationId2"
           },
           {
-            "$ref": "#/components/parameters/QueryEntityId"
+            "$ref": "#/components/parameters/QueryEntityId2"
           },
           {
             "$ref": "#/components/parameters/HeaderXQuotumOrganization"
@@ -52863,6 +52991,27 @@
           },
           {
             "$ref": "#/components/parameters/QueryTo2"
+          },
+          {
+            "$ref": "#/components/parameters/QueryAccountOnly"
+          },
+          {
+            "$ref": "#/components/parameters/QueryWalletFeatureKey"
+          },
+          {
+            "$ref": "#/components/parameters/QueryDimensions"
+          },
+          {
+            "$ref": "#/components/parameters/QueryEntityId"
+          },
+          {
+            "$ref": "#/components/parameters/QueryGroupBy"
+          },
+          {
+            "$ref": "#/components/parameters/QueryLimit5"
+          },
+          {
+            "$ref": "#/components/parameters/QueryCursor4"
           },
           {
             "$ref": "#/components/parameters/QueryInterval"
@@ -54423,7 +54572,7 @@
             "$ref": "#/components/parameters/QuerySort"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor4"
+            "$ref": "#/components/parameters/QueryCursor5"
           },
           {
             "$ref": "#/components/parameters/QueryLimit"
@@ -58606,7 +58755,7 @@
             "$ref": "#/components/parameters/QueryFeatureKey"
           },
           {
-            "$ref": "#/components/parameters/QueryEntityId2"
+            "$ref": "#/components/parameters/QueryEntityId"
           },
           {
             "$ref": "#/components/parameters/QueryOperation"
@@ -75609,7 +75758,7 @@
             "$ref": "#/components/parameters/QuerySort"
           },
           {
-            "$ref": "#/components/parameters/QueryCursor4"
+            "$ref": "#/components/parameters/QueryCursor5"
           },
           {
             "$ref": "#/components/parameters/QueryLimit"
@@ -83207,7 +83356,7 @@
             "$ref": "#/components/parameters/QueryFeatureKey"
           },
           {
-            "$ref": "#/components/parameters/QueryEntityId2"
+            "$ref": "#/components/parameters/QueryEntityId"
           },
           {
             "$ref": "#/components/parameters/QueryOperation"
@@ -92043,7 +92192,7 @@
             "$ref": "#/components/parameters/PathBillingAccountId"
           },
           {
-            "$ref": "#/components/parameters/QueryLimit5"
+            "$ref": "#/components/parameters/QueryLimit6"
           },
           {
             "$ref": "#/components/parameters/QueryCursor3"
@@ -94593,7 +94742,7 @@
             "$ref": "#/components/parameters/QueryFeatureKey"
           },
           {
-            "$ref": "#/components/parameters/QueryEntityId2"
+            "$ref": "#/components/parameters/QueryEntityId"
           },
           {
             "$ref": "#/components/parameters/QueryOperation"
@@ -94609,6 +94758,15 @@
           },
           {
             "$ref": "#/components/parameters/QueryCursor"
+          },
+          {
+            "$ref": "#/components/parameters/QueryAccountOnly"
+          },
+          {
+            "$ref": "#/components/parameters/QueryWalletFeatureKey"
+          },
+          {
+            "$ref": "#/components/parameters/QueryDimensions"
           }
         ],
         "responses": {
@@ -94867,7 +95025,7 @@
             "$ref": "#/components/parameters/PathOperationId2"
           },
           {
-            "$ref": "#/components/parameters/QueryEntityId"
+            "$ref": "#/components/parameters/QueryEntityId2"
           }
         ],
         "responses": {
@@ -94972,7 +95130,7 @@
             "$ref": "#/components/parameters/PathReceiptId"
           },
           {
-            "$ref": "#/components/parameters/QueryEntityId"
+            "$ref": "#/components/parameters/QueryEntityId2"
           }
         ],
         "responses": {
@@ -95345,7 +95503,7 @@
             "$ref": "#/components/parameters/PathReceiptId"
           },
           {
-            "$ref": "#/components/parameters/QueryEntityId"
+            "$ref": "#/components/parameters/QueryEntityId2"
           },
           {
             "in": "query",
@@ -96204,6 +96362,27 @@
           },
           {
             "$ref": "#/components/parameters/QueryTo2"
+          },
+          {
+            "$ref": "#/components/parameters/QueryAccountOnly"
+          },
+          {
+            "$ref": "#/components/parameters/QueryWalletFeatureKey"
+          },
+          {
+            "$ref": "#/components/parameters/QueryDimensions"
+          },
+          {
+            "$ref": "#/components/parameters/QueryEntityId"
+          },
+          {
+            "$ref": "#/components/parameters/QueryGroupBy"
+          },
+          {
+            "$ref": "#/components/parameters/QueryLimit5"
+          },
+          {
+            "$ref": "#/components/parameters/QueryCursor4"
           },
           {
             "$ref": "#/components/parameters/QueryInterval"
