@@ -8,6 +8,7 @@ import type {
 	StoredCommercialActionPreview,
 } from "../../billing/commercial";
 import { InvalidRequestError, PersistenceConflictError } from "../../billing/errors";
+import { isSchedule } from "../../billing/schedules";
 import type { ProjectInstanceContext } from "../../projects/context";
 import { parsePaddleCommercialContext } from "../../providers/paddle/plan";
 import { type PreviewOptions, previewExpiry } from "../../shared/preview-lifetime";
@@ -15,6 +16,7 @@ import { RepositoryModule } from "./base";
 import { reservePaddleCheckoutInTx } from "./paddle-checkouts";
 import { executeOne, jsonb } from "./query";
 import { supersedePendingSubscriptionChangeInTx } from "./recurring-pricing";
+import { queueSchedules, type ScheduleContext } from "./schedules";
 import type { QueryExecutor } from "./types";
 
 type SubscriptionCancellationResult = Extract<
@@ -144,6 +146,16 @@ export class CommercialActionRepository extends RepositoryModule {
 				`,
 			);
 			if (updated === null) throw new Error("Commercial action preview could not be claimed");
+			if (isSchedule(updated.intent)) {
+				const result = await queueSchedules(
+					tx,
+					projectId,
+					input.billingAccountId,
+					updated.provider_context as unknown as ScheduleContext,
+				);
+				await completeExecutionInTx(tx, projectId, { ...input, result });
+				return storedPreview({ ...updated, status: "executed", execution_result: result });
+			}
 			return storedPreview(updated);
 		});
 	}

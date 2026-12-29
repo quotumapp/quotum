@@ -29,6 +29,7 @@ describe("integration catalog fixtures", () => {
 			"promotion_targets",
 			"promotion_discount_amounts",
 			"promotions",
+			"subscription_schedule_steps",
 			"commercial_action_previews",
 			"billing_administration_receipts",
 			"license_assignments",

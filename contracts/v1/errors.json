@@ -349,7 +349,9 @@
     {
       "code": "COMMERCIAL_EXECUTION_CONFLICT",
       "sources": [
-        "src/db/repository/commercial-actions.ts"
+        "src/billing/schedules.ts",
+        "src/db/repository/commercial-actions.ts",
+        "src/db/repository/recurring-pricing.ts"
       ]
     },
     {
@@ -377,6 +379,7 @@
       "sources": [
         "src/db/repository/commercial-actions.ts",
         "src/db/repository/recurring-pricing.ts",
+        "src/db/repository/schedules.ts",
         "src/providers/paddle/commercial.ts",
         "src/providers/paddle/plan.ts",
         "src/providers/stripe/service.ts"
@@ -2080,6 +2083,12 @@
       ]
     },
     {
+      "code": "SCHEDULE_OPERATION_NOT_FOUND",
+      "sources": [
+        "src/billing/schedules.ts"
+      ]
+    },
+    {
       "code": "SEAT_LIMIT",
       "sources": [
         "src/platform/mcp/management.ts",
@@ -2333,6 +2342,12 @@
       "sources": [
         "src/db/repository/recurring-pricing.ts",
         "src/providers/stripe/service.ts"
+      ]
+    },
+    {
+      "code": "SUBSCRIPTION_SCHEDULE_NOT_FOUND",
+      "sources": [
+        "src/db/repository/schedules.ts"
       ]
     },
     {

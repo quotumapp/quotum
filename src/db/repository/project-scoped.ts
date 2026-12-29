@@ -63,6 +63,9 @@ export class ProjectScopedBillingRepository {
 		private readonly project: ProjectInstanceContext,
 	) {}
 
+	get schedules() {
+		return this.repository.schedules.scope(this.project);
+	}
 	findPaddleOperation(billingAccountId: string, idempotencyKey: string, accountIdentity: string) {
 		return this.repository.paddle.operationId(
 			this.project,

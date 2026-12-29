@@ -14,6 +14,19 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Subscription schedules
+
+From v0.46.0, `migrations/003_metering_and_pricing.sql` changes the commercial intent check
+and adds `subscription_schedule_steps`. Stop writers and workers, take a backup and use
+steps 1, 2, 4 and 6 of the [fresh baseline restore](#stored-job-provider-identity).
+Compare subscriptions, customer links, plan versions, price bindings and invoice data.
+The new table starts empty. Re-run the migration status check and start matching workers
+before exposing the console. No new environment variables are required. Give the Stripe
+connection permission to read prices and manage subscription schedules, and enable schedule
+events for faster status refreshes. To roll back, restore the old backup and binaries
+and reconcile all Stripe writes since the backup. Schedules already on Stripe continue
+even while Quotum is stopped. See [schedule recovery](subscriptions.md#subscription-schedules-and-composite-changes).
+
 ## Dimensional pricing and web price books
 
 From v0.45.0 both `002_billing_core.sql` and `003_metering_and_pricing.sql` change. Pause writers

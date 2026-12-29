@@ -380,6 +380,7 @@ export function normalizeStripeSubscription(
 		billingAccountId: optionalString(metadata.billingAccountId),
 		stripeCustomerId: requiredId(input.subscription.customer, "Stripe subscription customer"),
 		stripeSubscriptionId: subscriptionId,
+		providerScheduleId: optionalId(input.subscription.schedule),
 		invoiceId: optionalId(input.subscription.latest_invoice),
 		providerObjectIds: invoiceProviderObjectIds(
 			optionalRecord(input.subscription.latest_invoice) ?? {},

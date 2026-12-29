@@ -110,7 +110,10 @@ const stripeSubscriptionChangeBodySchema = z
 	})
 	.strict();
 
+import { compositeIntent, scheduleIntent } from "../billing/schedules";
 export const commercialActionIntentSchemas = {
+	scheduleIntent,
+	compositeIntent,
 	checkoutPlan: z
 		.object({
 			kind: z.literal("checkout_plan"),
@@ -251,6 +254,8 @@ export const commercialActionIntentSchemas = {
 const commercialActionIntentSchema = z.discriminatedUnion("kind", [
 	commercialActionIntentSchemas.checkoutPlan,
 	commercialActionIntentSchemas.checkoutProduct,
+	scheduleIntent,
+	compositeIntent,
 	commercialActionIntentSchemas.subscriptionChange,
 	commercialActionIntentSchemas.cancel,
 	commercialActionIntentSchemas.uncancel,

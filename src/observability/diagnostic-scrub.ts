@@ -61,6 +61,8 @@ const COLLECTIONS = new Set([
 	"referral-codes",
 	"referral-programs",
 	"provider-customer-unlinks",
+	"subscription-schedules",
+	"schedule-operations",
 	"provider-operations",
 	"projection-jobs",
 	"projects",

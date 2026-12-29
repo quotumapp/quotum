@@ -40,6 +40,32 @@ describe("catalog CLI", () => {
 		expect(fixture.calls[0]?.headers.has("x-billing-actor")).toBe(false);
 	});
 
+	it("sends schedule reads, reviews and keyed recovery with distinct credentials", async () => {
+		const f = catalogServer();
+		const dir = await mkdtemp(join(tmpdir(), "schedules-"));
+		temporaryDirectories.push(dir);
+		const file = join(dir, "intent.json");
+		const id = crypto.randomUUID();
+		const intent = { kind: "subscription_schedule", change: { action: "release", scheduleId: id } };
+		await writeFile(file, JSON.stringify(intent));
+		for (const [action, ...args] of [
+			["list"],
+			["get", id],
+			["operation", id],
+			["preview", file],
+			["execute", "token", "use"],
+			["retry", id, "resume"],
+		] as const) {
+			const result = await runCli(["schedules", action, "acct", ...args], f.baseUrl);
+			expect(result.exitCode, result.stderr).toBe(0);
+			const c = f.calls.at(-1);
+			expect(c?.headers.has("x-billing-operator-key")).toBe(action === "retry");
+			expect(c?.headers.has("idempotency-key")).toBe(["execute", "retry"].includes(action));
+			if (action === "preview") expect(c?.body).toMatchObject({ intent });
+			if (action === "execute") expect(c?.body).toEqual({ previewToken: "token" });
+			if (action === "retry") expect(c?.headers.get("x-billing-actor")).toBe("catalog-test");
+		}
+	}, 20000);
 	it("simulates prices and executes only a keyed pricing review", async () => {
 		const fixture = catalogServer();
 		const dir = await mkdtemp(join(tmpdir(), "pricing-"));
@@ -250,14 +276,16 @@ function catalogServer(options: { previewConflict?: boolean; unchanged?: boolean
 		port: 0,
 		async fetch(request) {
 			const url = new URL(request.url);
-			const body = request.method === "GET" ? null : await request.json();
+			const body =
+				request.method === "GET" || url.pathname.endsWith("/retry") ? null : await request.json();
 			calls.push({
 				method: request.method,
 				pathname: url.pathname,
 				headers: request.headers,
 				body,
 			});
-			if (url.pathname.includes("/pricing/")) return Response.json({ success: true, data: {} });
+			if (url.pathname.includes("/billing-accounts/acct/") || url.pathname.includes("/pricing/"))
+				return Response.json({ success: true, data: {} });
 			if (url.pathname === "/v1/admin/catalog/bindings/adopt")
 				return Response.json({
 					success: true,

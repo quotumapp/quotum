@@ -23,6 +23,8 @@ const merchantCommercialActionIntentSchema = z.discriminatedUnion("kind", [
 	commercialActionIntentSchemas.checkoutProduct
 		.omit(configuredReturnUrlFields)
 		.extend({ uiMode: hostedCheckoutUiModeSchema }),
+	commercialActionIntentSchemas.scheduleIntent,
+	commercialActionIntentSchemas.compositeIntent,
 	commercialActionIntentSchemas.subscriptionChange,
 	commercialActionIntentSchemas.cancel,
 	commercialActionIntentSchemas.uncancel,
@@ -58,6 +60,7 @@ export interface SanitizedCommercialChange extends CommercialChangeResponse {
 }
 
 const commercialResultFields = {
+	subscription_schedule: ["operationId", "status", "scheduleIds"],
 	checkout: ["duplicate"],
 	payment_setup: ["setupId", "status", "expiresAt", "reused"],
 	subscription_change: ["changeId", "status", "effectiveMode", "effectiveAt"],
@@ -268,7 +271,10 @@ function sanitizeCommercialData(
 	for (const field of commercialResultFields[kind]) {
 		if (!Object.hasOwn(input, field)) continue;
 		const value = input[field];
-		if (isSafeScalar(value)) data[field] = value;
+		if (field === "scheduleIds") {
+			const ids = z.array(z.uuid()).max(10).safeParse(value);
+			if (ids.success) data[field] = ids.data;
+		} else if (isSafeScalar(value)) data[field] = value;
 	}
 	if (kind === "checkout" || kind === "subscription_change") {
 		if (Object.hasOwn(input, "promotionRedemption")) {

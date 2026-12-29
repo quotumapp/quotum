@@ -54,6 +54,7 @@ import {
 	type UsageInvoiceCheckpoint,
 	type UsageInvoiceJob,
 } from "../../billing/recurring";
+import { isSchedule, type ScheduleIntent, scheduleConflict } from "../../billing/schedules";
 import type { ProjectionContract, PurchaseKind, SubscriptionStatus } from "../../billing/types";
 import type {
 	CompleteStripeCheckoutRequestInput,
@@ -79,6 +80,7 @@ import {
 	isStripeIdentityConflictReason,
 	stripeIdentityConflictReason,
 } from "../../db/repository/identity-conflicts";
+import type { ScheduleJob, ScheduleStore } from "../../db/repository/schedules";
 import { paymentSetupReconcileEventType } from "../../db/repository/store-events";
 import { type BillingLogger, safelyLogWarn } from "../../observability/logger";
 import type { BillingCadenceUnit } from "../../shared/cadence";
@@ -134,6 +136,7 @@ import {
 	setupPlanCurrency,
 	startPlanOnSavedCard,
 } from "./saved-card-plan";
+import { applySchedule, quoteSchedule } from "./schedules";
 import { isStripeResourceMissing } from "./stripe-errors";
 import type {
 	NormalizedStripeCheckoutPromotion,
@@ -143,7 +146,6 @@ import type {
 	NormalizedStripeSubscriptionCommand,
 	StripeCatalog,
 } from "./types";
-
 export interface StripeBillingServiceConfig {
 	/** Non-secret connection identity stored on provider rows; never used for event matching. */
 	accountIdentity?: string | null;
@@ -162,6 +164,10 @@ export interface StripeBillingServiceConfig {
 export interface StripeBillingClientDependency
 	extends PaymentSetupClientDependency,
 		RefundClientDependency {
+	prices?: Pick<Stripe["prices"], "retrieve"> | undefined;
+	schedules?:
+		| Pick<Stripe["subscriptionSchedules"], "create" | "update" | "retrieve" | "release" | "list">
+		| undefined;
 	createCustomer(input: {
 		billingAccountId: string;
 		email: string | null;
@@ -238,6 +244,7 @@ export interface StripeBillingClientDependency
 interface StripeBillingRepositoryDependency
 	extends PaymentSetupRepositoryDependency,
 		RefundRepositoryDependency {
+	readonly schedules?: ScheduleStore;
 	listStripeCatalog(): Promise<StripeCatalog>;
 
 	getStripeBillingAccountSummary(billingAccountId: string): Promise<StripeBillingAccountSummary>;
@@ -863,6 +870,9 @@ export class StripeBillingService
 		return { id: redemption.id, status: redemption.status };
 	}
 
+	async processSchedule(job: ScheduleJob) {
+		await applySchedule(this.dependencies, job);
+	}
 	async previewCommercialAction(input: {
 		billingAccountId: string;
 		intent: CommercialActionIntent;
@@ -910,7 +920,16 @@ export class StripeBillingService
 				preview: stored.preview,
 			});
 		}
-		const current = await this.commercialPreviewDraft(billingAccountId, stored.intent, false);
+		const current = isSchedule(stored.intent)
+			? await quoteSchedule(
+					this.dependencies,
+					billingAccountId,
+					stored.intent,
+					commercialPlanLines,
+					recurringCheckoutLines,
+					Number(stored.providerContext?.reference),
+				)
+			: await this.commercialPreviewDraft(billingAccountId, stored.intent, false);
 		const claimed = await repository.beginCommercialActionExecution({
 			billingAccountId,
 			previewToken,
@@ -922,6 +941,7 @@ export class StripeBillingService
 			return await this.executionAnswer(claimed.executionResult);
 		}
 
+		if (isSchedule(current.intent)) return scheduleConflict("Schedule operation was not queued");
 		if (current.intent.kind === "refund") {
 			return await this.executeRefund({
 				billingAccountId,
@@ -1127,6 +1147,14 @@ export class StripeBillingService
 		intent: CommercialActionIntent,
 		checkSetupConflict = true,
 	): Promise<CommercialPreviewDraft> {
+		if (isSchedule(intent))
+			return quoteSchedule(
+				this.dependencies,
+				billingAccountId,
+				intent,
+				commercialPlanLines,
+				recurringCheckoutLines,
+			);
 		const normalized = normalizeCommercialIntent(intent);
 		const intentHash = sha256Hex(stableJson(normalized));
 		if (normalized.kind === "cancel" || normalized.kind === "uncancel") {
@@ -2816,6 +2844,12 @@ export class StripeBillingService
 	): Promise<StripeEventOutcome> {
 		const parsedEvent = parseStripeEvent(event);
 		if (
+			parsedEvent.type.startsWith("subscription_schedule.") &&
+			typeof parsedEvent.object.id === "string"
+		) {
+			await this.dependencies.repository.schedules?.notify(parsedEvent.object.id);
+		}
+		if (
 			parsedEvent.type === "customer.subscription.created" ||
 			parsedEvent.type === "customer.subscription.updated"
 		) {
@@ -3189,6 +3223,7 @@ export function toStripeSubscriptionRepositoryInput(
 		billingAccountId: command.billingAccountId,
 		stripeCustomerId: command.stripeCustomerId,
 		stripeSubscriptionId: command.stripeSubscriptionId,
+		providerScheduleId: command.providerScheduleId,
 		invoiceId: command.invoiceId,
 		providerObjectIds: command.providerObjectIds,
 		externalProductId: command.externalProductId,
@@ -3542,7 +3577,10 @@ function carryOverField(carryOver: CommercialCarryOver | undefined): {
 		: { carryOver: canonical };
 }
 
-function normalizeCommercialIntent(intent: CommercialActionIntent): CommercialActionIntent {
+function normalizeCommercialIntent(
+	intent: CommercialActionIntent,
+): Exclude<CommercialActionIntent, ScheduleIntent> {
+	if (isSchedule(intent)) return scheduleConflict("Schedule requires a reviewed quote");
 	if (intent.kind === "refund") {
 		if (intent.cancelImmediately === true && intent.target.type !== "subscription_payment") {
 			throw new BillingError(

@@ -59,6 +59,7 @@ export interface NormalizedStripeSubscriptionCommand {
 	billingAccountId: string | null;
 	stripeCustomerId: string;
 	stripeSubscriptionId: string;
+	providerScheduleId?: string | null;
 	invoiceId: string | null;
 	providerObjectIds: string[];
 	externalProductId: string;

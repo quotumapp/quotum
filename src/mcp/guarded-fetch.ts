@@ -36,6 +36,9 @@ export const allowedRequests: ReadonlyArray<readonly ["GET" | "POST", RegExp]> =
 	["GET", /^\/v1\/billing-accounts\/[^/]+\/available-actions$/u],
 	["GET", /^\/v1\/billing-accounts\/[^/]+\/usage\/events$/u],
 	["GET", /^\/v1\/billing-accounts\/[^/]+\/usage\/operations\/[^/]+\/[^/]+$/u],
+	["GET", /^\/v1\/billing-accounts\/[^/]+\/subscription-schedules$/u],
+	["GET", /^\/v1\/billing-accounts\/[^/]+\/subscription-schedules\/[^/]+$/u],
+	["GET", /^\/v1\/billing-accounts\/[^/]+\/schedule-operations\/[^/]+$/u],
 	["GET", /^\/v1\/pricing$/u],
 	["POST", /^\/v1\/pricing\/simulate$/u],
 	// Check and pricing simulation are non-mutating POST requests.

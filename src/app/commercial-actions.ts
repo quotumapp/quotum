@@ -6,9 +6,15 @@ import {
 	type StoredCommercialActionPreview,
 	storedExecutionAnswer,
 } from "../billing/commercial";
-import { BillingError, NotConfiguredError } from "../billing/errors";
+import { BillingError, capabilityErrorCodes, NotConfiguredError } from "../billing/errors";
+import { isSchedule } from "../billing/schedules";
 import type { WebBillingService } from "../billing/web-provider";
 import type { ProjectInstanceContext } from "../projects/context";
+import {
+	commercialActionOperationsFor,
+	implementsOperation,
+	providerCapabilityDeclaration,
+} from "../providers/capabilities";
 import { parsePaddleCommercialContext } from "../providers/paddle/plan";
 import type { PreviewOptions } from "../shared/preview-lifetime";
 import type { ProjectProviderServiceResolver } from "./types";
@@ -56,6 +62,17 @@ export async function previewCommercial(
 		previewOptions?: PreviewOptions;
 	},
 ) {
+	if (
+		isSchedule(input.intent) &&
+		!commercialActionOperationsFor(input.intent).every((op) =>
+			implementsOperation(providerCapabilityDeclaration(input.provider), op),
+		)
+	)
+		throw new BillingError(
+			"Provider does not support schedules",
+			capabilityErrorCodes.operation.code,
+			409,
+		);
 	const selected = await service(input, input.provider);
 	if (!selected.previewCommercialAction)
 		throw new NotConfiguredError("Commercial previews are not available", undefined, 503, {

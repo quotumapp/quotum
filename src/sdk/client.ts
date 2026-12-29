@@ -50,6 +50,7 @@ import type {
 	ReferralCodeRecord,
 	ReferralRedemptionResult,
 } from "../billing/referrals";
+import type { ScheduleReader, ScheduleRecord } from "../billing/schedules";
 import type {
 	BillingChannel,
 	BillingProvider,
@@ -219,6 +220,26 @@ export class BillingClient {
 				),
 		};
 		this.commercial = {
+			listSubscriptionSchedules: (account: string, page?: { limit: number; cursor?: string }) =>
+				this.request<{ schedules: ScheduleRecord[]; nextCursor?: string | null }>(
+					pathWithQuery(`/v1/billing-accounts/${segment(account)}/subscription-schedules`, {
+						limit: page?.limit,
+						cursor: page?.cursor,
+					}),
+				),
+			getSubscriptionSchedule: (account: string, id: string) =>
+				this.request<ScheduleRecord>(
+					`/v1/billing-accounts/${segment(account)}/subscription-schedules/${segment(id)}`,
+				),
+			getScheduleOperation: (account: string, id: string) =>
+				this.request<Awaited<ReturnType<ScheduleReader["operation"]>>>(
+					`/v1/billing-accounts/${segment(account)}/schedule-operations/${segment(id)}`,
+				),
+			retryScheduleOperation: (account: string, id: string, key: string) =>
+				this.request<Awaited<ReturnType<ScheduleReader["operation"]>>>(
+					`/v1/admin/billing-accounts/${segment(account)}/schedule-operations/${segment(id)}/retry`,
+					{ method: "POST", operator: true, idempotencyKey: key },
+				),
 			createPaddleCheckout: (
 				billingAccountId: string,
 				input: { productKey: string; email?: string; affiliateKey?: string },

@@ -8,13 +8,93 @@ POST /v1/billing-accounts/:billingAccountId/commercial-actions
 ```
 
 Commercial preview accepts an optional `provider` (`stripe` by default, or `paddle`) and one complete intent. Stripe accepts (`checkout_plan`, `checkout_product`,
-`subscription_change`, `cancel`, `uncancel`, or `setup_payment`) and returns exact or
+`subscription_change`, `subscription_schedule`, `subscription_composite`, `cancel`, `uncancel`, `refund`, or `setup_payment`) and returns exact or
 provider-calculated amounts
 valid for 15 minutes for direct API and ordinary console previews. Fresh previews prepared for MCP
 proposals use `QUOTUM_MCP_PROPOSAL_TTL_SECONDS` (one hour by default; see [MCP proposals](mcp.md)).
 Execution accepts only the `previewToken` with an `Idempotency-Key` and
 rejects expired previews, catalog or customer drift, or a changed target. A durable
 subscription-change result is HTTP 202; every other result, including a cancellation, is HTTP 200.
+
+## Subscription schedules and composite changes
+
+Use `subscription_schedule` for one subscription. To review several separately billed
+subscriptions together, use `subscription_composite` and replace `change` with an array
+named `changes`. The following preview sets up a new base subscription for an account
+that already has a Stripe customer and a payment method.
+
+```json
+{
+  "intent": {
+    "kind": "subscription_schedule",
+    "change": {
+      "action": "set",
+      "phases": [
+        {"startsAt": "2030-01-31T09:00:00Z", "planKey": "team", "quantities": {"seats": 5}},
+        {"startsAt": {"afterPeriods": 1}, "planKey": "team", "quantities": {"seats": 10}, "prorationBehavior": "none"}
+      ]
+    }
+  }
+}
+```
+
+* Use a whole-second timestamp with an offset. Only the first phase may start `"now"`.
+  A relative start counts the preceding plan's billing periods in UTC and clamps the day
+  at month end. Here the second phase starts on February 28. Set `endsAt` on the change
+  for a fixed term. Omitting it lets Stripe release the schedule and continue the last plan.
+* Supply `externalSubscriptionId` to change an existing subscription. It keeps its current
+  plan until the first transition. For a new subscription, complete payment setup first.
+  No scheduled phase grants early access. The subscription and payment event handlers
+  and provider reconciliation remain responsible for entitlements.
+* Each phase resolves a published plan version, its licensed quantities, cadence and
+  active flat recurring Stripe prices. The optional intent-level `currency` follows the
+  account's web price book. Use `planVariant` to author a separate plan, then publish
+  and verify its prices before scheduling it. Inline amounts and unverified prices are
+  rejected. Paddle and mobile-store subscriptions require provider-specific action.
+* Each phase accepts `always_invoice`, `create_prorations` (default) or `none`.
+  Review `schedules[].phases`, including `recurringMinor`, item prices and dates.
+  Taxes and prorations are calculated by Stripe. The preview makes no combined charge
+  estimate. An operation can contain two to ten changes. A subscription can appear once.
+  Each schedule has at most ten phases including a preserved current phase. An add-on
+  requires a base plan for its whole term.
+* To replace future phases, use `action: "set"` with the returned `scheduleId` and
+  the complete replacement list. To remove future changes, use `action: "release"`
+  with `scheduleId`. This leaves an active subscription running. For an immediate
+  subscription cancellation use `action: "end"` with `externalSubscriptionId` after
+  releasing any schedule. This has no automatic refund.
+
+Execute with `{"previewToken":"<reviewed token>"}` and one stable `Idempotency-Key`.
+The HTTP 200 response contains `data.kind` equal to `subscription_schedule`,
+`operationId`, `scheduleIds` and the initial `pending` status. Replaying the request
+returns the original receipt. Poll the operation for progress.
+
+```http
+GET /v1/billing-accounts/:billingAccountId/subscription-schedules
+GET /v1/billing-accounts/:billingAccountId/subscription-schedules/:scheduleId
+GET /v1/billing-accounts/:billingAccountId/schedule-operations/:operationId
+POST /v1/admin/billing-accounts/:billingAccountId/schedule-operations/:operationId/retry
+```
+
+For long histories, pass `limit` (1–25) to the list route. Supply the returned
+`nextCursor` as `cursor` until it is null. Omitting both returns the full list.
+
+The schedule worker applies steps in dependency order. Each has its own
+provider key and outcome. `applied` means all instructions have reached Stripe.
+Individual schedules can still be `scheduled` or `active`. A `partial` operation
+retains its successful steps. Inspect `steps[].issue` and Stripe history for
+`failed` or `requires_review` steps. Retry with operator key, actor and a fresh
+idempotency key for each recovery decision. The worker reuses the original provider
+keys and stops on owner, connection, date or snapshot drift. After 23 hours an uncertain
+write requires positive provider evidence before automatic recovery. Investigate
+unresolved cases against the original Stripe account before further changes.
+
+Subscribe to Stripe's `subscription_schedule.*` lifecycle events to wake the status
+reader early. The schedule worker also refreshes active and upcoming schedules
+every 15 minutes. A notification triggers a retrieval so old deliveries cannot
+apply outdated state. Monitor `billing_worker_jobs_total` with
+`operation="subscription_schedule"`. The CLI exposes the same actions through
+`quotum catalog schedules list|get|operation|preview|execute|retry`. Give `preview`
+an account and an intent JSON file, and `execute` an account, token and key.
 
 ## Embedded Checkout
 
@@ -326,8 +406,8 @@ Local subscription state still arrives only through the provider webhook, or thr
 when a webhook is lost, so `cancelAtPeriodEnd` and the subscription's status change when Stripe
 reports them, not when execution returns.
 
-Limitation: a Stripe subscription schedule attached outside Quotum is invisible here. Quotum
-cancels the subscription; it does not release or amend a schedule that may recreate it.
+Release a Quotum schedule before using ordinary cancellation or changing the subscription
+directly. For a schedule created outside Quotum, check its status and release it in Stripe first.
 
 ## Refunding a payment
 

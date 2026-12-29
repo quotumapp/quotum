@@ -288,6 +288,8 @@ describe("commercial change schemas", () => {
 		expect(bodyJson.properties.intent.oneOf.map((branch) => branch.properties.kind.const)).toEqual([
 			"checkout_plan",
 			"checkout_product",
+			"subscription_schedule",
+			"subscription_composite",
 			"subscription_change",
 			"cancel",
 			"uncancel",

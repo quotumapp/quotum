@@ -138,6 +138,36 @@ async function catalogCommand(
 	dependencies: CatalogCommandDependencies,
 ): Promise<unknown> {
 	const [command, ...allArguments] = argv;
+	if (command === "schedules") {
+		const [action, account, arg, key] = allArguments;
+		const client = new BillingClient({
+			baseUrl: requiredEnv(env, "BILLING_BASE_URL"),
+			apiKey: env.BILLING_PROJECT_API_KEY,
+			projectKey: env.BILLING_PROJECT_KEY,
+			operatorKey: env.BILLING_OPERATOR_API_KEY,
+			actor: env.BILLING_ACTOR ?? "catalog-cli",
+		}).commercial;
+		if (account) {
+			if (action === "list") return client.listSubscriptionSchedules(account);
+			if (arg && action === "get") return client.getSubscriptionSchedule(account, arg);
+			if (arg && action === "operation") return client.getScheduleOperation(account, arg);
+			if (arg && action === "preview") {
+				const data = await Bun.file(arg).json();
+				const { scheduleIntent, compositeIntent } = await import("../../billing/schedules");
+				return client.preview(
+					account,
+					data.kind === "subscription_composite"
+						? compositeIntent.parse(data)
+						: scheduleIntent.parse(data),
+				);
+			}
+			if (arg && key && action === "execute") return client.execute(account, arg, key);
+			if (arg && key && action === "retry") return client.retryScheduleOperation(account, arg, key);
+		}
+		throw new CliUsageError(
+			"Use catalog schedules list|get|operation|preview|execute|retry account [file-or-id] [key]",
+		);
+	}
 	if (command === "pricing") {
 		const [action, file, key] = allArguments;
 		if (

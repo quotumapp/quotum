@@ -18,6 +18,26 @@ import {
 import { actionCapability, canonicalJson, mutationTarget } from "../../src/platform/step-up";
 
 describe("customer permissions", () => {
+	it("keeps the admin route and recovery approval for schedule retries", () => {
+		const id = crypto.randomUUID();
+		for (const env of ["sandbox", "production"] as const) {
+			const route = merchantBillingRoute(
+				"POST",
+				`/api/billing/admin/billing-accounts/acct/schedule-operations/${id}/retry`,
+				env,
+			);
+			expect(route).toMatchObject({
+				capability: "operations.recover",
+				action: "operations.recover",
+				sensitive: true,
+				readOnly: false,
+			});
+			expect(billingOperation("POST", route?.path ?? "")).toEqual({
+				operation: "schedules.retry",
+				parameters: ["acct", id],
+			});
+		}
+	});
 	it("requires operator access to billing details and step-up for production edits", () => {
 		const root = "/api/billing/admin/billing-accounts/customer";
 		for (const [method, suffix] of [

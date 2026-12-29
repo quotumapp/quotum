@@ -1,6 +1,9 @@
 import type { SQL } from "bun";
 import { seedIntegrationProjectsAndCatalog } from "../../tests/integration/helpers/catalog-fixtures";
-import { publishAiCreditsCatalog } from "../../tests/integration/helpers/metering-catalog";
+import {
+	aiCreditsCatalog,
+	publishAiCreditsCatalog,
+} from "../../tests/integration/helpers/metering-catalog";
 import { seedPhase3CatalogMigration } from "../../tests/integration/helpers/phase3-fixtures";
 import type { AppDependencies } from "../app/types";
 import { PostgresProjectInstanceContextResolver } from "../composition/project-instance-persistence";
@@ -16,7 +19,7 @@ export async function seedMerchantBilling(
 	env: BillingEnv,
 	services: NonNullable<AppDependencies["projectProviderServices"]>,
 	scope: { organizationSlug: string; projectKey: string; environment: "sandbox" | "production" },
-	options: { configureFixtures?: boolean } = {},
+	options: { configureFixtures?: boolean; schedulePrices?: boolean } = {},
 ) {
 	const [instance] = await database<
 		{ id: string; key: string; name: string }[]
@@ -42,8 +45,32 @@ export async function seedMerchantBilling(
 				projectionSecret: template.projectionSecret,
 			},
 		]);
-		await publishAiCreditsCatalog(repository, context);
+		if (options.schedulePrices) {
+			const catalog = structuredClone(aiCreditsCatalog);
+			const premium = catalog.plans.find((p) => p.key === "premium");
+			if (!premium) throw Error("Missing premium plan");
+			premium.providerPriced = null;
+			premium.basePrice = {
+				key: "premium_monthly",
+				currency: "USD",
+				unitAmountMinor: 999,
+				billingUnits: "1",
+				billingInterval: "month",
+				minimumQuantity: 1,
+				maximumQuantity: 1,
+				taxBehavior: "exclusive",
+				providerBindings: [{ productKey: "premium_monthly", provider: "stripe", channel: "web" }],
+			};
+			const input = { expectedRevision: null, actor: "merchant-synthetic-seed", catalog };
+			const preview = await repository.previewCatalog(context, input);
+			await repository.publishCatalog(context, { ...input, previewToken: preview.previewToken });
+		} else await publishAiCreditsCatalog(repository, context);
 		await seedPhase3CatalogMigration(database, instance.key);
+		if (options.schedulePrices)
+			await database`
+WITH account AS (INSERT INTO customers(project_id,billing_account_id) VALUES(${instance.id},'schedule-e2e') RETURNING id,project_id)
+INSERT INTO provider_customers(project_id,customer_id,provider,external_customer_id)
+SELECT project_id,id,'stripe','cus_schedule_e2e' FROM account`;
 		await repository.balanceAdjustments.grantOperatorBalance(context, {
 			billingAccountId,
 			featureKey: "ai_credits",
@@ -85,7 +112,9 @@ export async function seedMerchantBilling(
 					projectKey: instance.key,
 					projectionContract: "billing_state_v1",
 				},
-				client: new FakeStripeBillingClient(stripeConfig),
+				client: options.schedulePrices
+					? scheduleFixture(new FakeStripeBillingClient(stripeConfig))
+					: new FakeStripeBillingClient(stripeConfig),
 				repository: repository.forProject(context),
 			}),
 		};
@@ -114,4 +143,48 @@ export async function seedMerchantBilling(
 		commercialAccountId: "migration-stripe",
 		planKey: "migration-plan",
 	};
+}
+
+// Only the synthetic premium plan and the disposable customer's future starts are modeled.
+function scheduleFixture(client: FakeStripeBillingClient): FakeStripeBillingClient {
+	const byId = new Map<string, Record<string, unknown>>();
+	const get = async (id: string) => {
+		const found = byId.get(id);
+		if (!found) throw Error("Unseeded synthetic schedule");
+		return found;
+	};
+	const write = async (id: string, params: Record<string, unknown>) => {
+		const saved = { ...(await get(id)), ...params };
+		byId.set(id, saved);
+		return saved;
+	};
+	return Object.assign(client, {
+		prices: {
+			async retrieve(id: string) {
+				if (id !== "price_premium_monthly") throw Error("Unseeded synthetic price");
+				return {
+					id,
+					product: "prod_stripe_premium",
+					active: true,
+					currency: "usd",
+					unit_amount: 999,
+					recurring: { interval: "month", interval_count: 1, usage_type: "licensed" },
+				};
+			},
+		},
+		schedules: {
+			retrieve: get,
+			async create(input: Record<string, unknown>, options: { idempotencyKey: string }) {
+				if (input.customer !== "cus_schedule_e2e" || typeof input.start_date !== "number")
+					throw Error("Unseeded synthetic subscription");
+				const id = `sub_sched_${options.idempotencyKey.split(":")[2]}`;
+				if (!byId.has(id))
+					byId.set(id, { ...input, id, subscription: null, status: "not_started" });
+				return get(id);
+			},
+			update: write,
+			release: (id: string) => write(id, { status: "released" }),
+			list: async () => ({ data: [...byId.values()], has_more: false }),
+		},
+	});
 }

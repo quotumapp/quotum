@@ -38,6 +38,7 @@ export async function upsertSubscription(
 		currentPeriodStart?: Date | null;
 		currentPeriodEnd?: Date | null;
 		cancelAtPeriodEnd?: boolean;
+		providerScheduleId?: string | null;
 		latestProviderObjectId?: string | null;
 		lastProviderEventCreated?: number;
 		enforceProviderEventOrder?: boolean;
@@ -94,6 +95,7 @@ export async function upsertSubscription(
 			expires_at,
 			current_period_start,
 			current_period_end,
+			provider_schedule_id,
 			cancel_at_period_end,
 			auto_renew,
 			latest_transaction_id,
@@ -118,6 +120,7 @@ export async function upsertSubscription(
 			${input.expiresAt?.toISOString() ?? null},
 			${input.currentPeriodStart?.toISOString() ?? null},
 			${input.currentPeriodEnd?.toISOString() ?? null},
+			${input.providerScheduleId ?? null},
 			${input.cancelAtPeriodEnd ?? false},
 			${input.autoRenew},
 			${input.latestTransactionId},
@@ -169,6 +172,10 @@ export async function upsertSubscription(
 			current_period_end = CASE
 				WHEN ${updateIsMonotonic} THEN EXCLUDED.current_period_end
 				ELSE subscriptions.current_period_end
+			END,
+			provider_schedule_id = CASE
+				WHEN ${updateIsMonotonic} AND ${input.providerScheduleId !== undefined} THEN EXCLUDED.provider_schedule_id
+				ELSE subscriptions.provider_schedule_id
 			END,
 			cancel_at_period_end = CASE
 				WHEN ${updateIsMonotonic} THEN EXCLUDED.cancel_at_period_end

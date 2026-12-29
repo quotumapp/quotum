@@ -99,6 +99,7 @@ export const getV1BillingAccountsByBillingAccountIdBillingAccountResponse200Sche
 	data: StripeBillingAccountSummarySchema,
 });
 
+import { changeQuote, scheduleReceipt } from "../../billing/schedules";
 export const postV1BillingAccountsByBillingAccountIdCommercialActionsPreviewResponse200Schema =
 	z.object({
 		success: z.literal(true),
@@ -109,7 +110,10 @@ export const postV1BillingAccountsByBillingAccountIdCommercialActionsPreviewResp
 			stateFingerprint: z.string(),
 			expiresAt: z.string(),
 			billingAccountId: z.string(),
+			schedules: z.array(changeQuote).optional(),
 			action: z.enum([
+				"subscription_schedule",
+				"subscription_composite",
 				"checkout_plan",
 				"checkout_product",
 				"subscription_change",
@@ -298,6 +302,7 @@ export const postV1BillingAccountsByBillingAccountIdCommercialActionsResponse200
 	success: z.literal(true),
 	data: z.union([
 		...checkoutExecutionResponseSchemas,
+		scheduleReceipt,
 		z.object({
 			kind: z.literal("subscription_change"),
 			changeId: z.string(),
@@ -341,6 +346,7 @@ export const postV1BillingAccountsByBillingAccountIdCommercialActionsResponse202
 	success: z.literal(true),
 	data: z.union([
 		...checkoutExecutionResponseSchemas,
+		scheduleReceipt,
 		z.object({
 			kind: z.literal("subscription_change"),
 			changeId: z.string(),

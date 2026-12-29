@@ -441,6 +441,57 @@ export function registerQuotumTools(
 	);
 
 	register(
+		"list_subscription_schedules",
+		{
+			title: "List subscription schedules",
+			description:
+				"List up to 25 schedule summaries, newest first. Pass nextCursor for the next page. Use get_subscription_schedule for reviewed phases and prices.",
+			inputSchema: z.object({ billingAccountId, limit: page.limit, cursor: z.uuid().optional() }),
+			annotations: readOnly,
+		},
+		({ billingAccountId, limit, cursor }, client) =>
+			runTool(async () => {
+				const data = await client.commercial.listSubscriptionSchedules(billingAccountId, {
+					limit,
+					cursor,
+				});
+				return {
+					schedules: data.schedules.map(({ phases, ...summary }) => ({
+						...summary,
+						phaseCount: phases.length,
+					})),
+					nextCursor: data.nextCursor ?? null,
+				};
+			}, log),
+	);
+	register(
+		"get_subscription_schedule",
+		{
+			title: "Get a subscription schedule",
+			description:
+				"Get a subscription schedule for this billing account, including reviewed prices and processing state.",
+			inputSchema: z.object({ billingAccountId, scheduleId: z.uuid() }),
+			annotations: readOnly,
+		},
+		(v, client) =>
+			runTool(
+				() => client.commercial.getSubscriptionSchedule(v.billingAccountId, v.scheduleId),
+				log,
+			),
+	);
+	register(
+		"get_schedule_operation",
+		{
+			title: "Get the status and steps of a schedule operation",
+			description:
+				"Get the status and steps of a schedule operation for this billing account, including reviewed prices and processing state.",
+			inputSchema: z.object({ billingAccountId, operationId: z.uuid() }),
+			annotations: readOnly,
+		},
+		(v, client) =>
+			runTool(() => client.commercial.getScheduleOperation(v.billingAccountId, v.operationId), log),
+	);
+	register(
 		"get_pricing",
 		{
 			title: "Web billing currency",

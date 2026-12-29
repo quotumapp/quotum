@@ -50,7 +50,10 @@ import type { BillingEnv } from "./env";
 import { createWebhookPost, type WebhookPost } from "./events/delivery";
 import { WebhookEndpointService } from "./events/service";
 import { createPinoBillingLogger, safelyLogError, safelyLogInfo } from "./observability/logger";
-import { createInMemoryBillingMetrics } from "./observability/metrics";
+import {
+	createInMemoryBillingMetrics,
+	safelyIncrementBillingMetric,
+} from "./observability/metrics";
 import {
 	createSentryBillingLogger,
 	createSentryRequestScope,
@@ -402,6 +405,35 @@ function composeBillingRuntime(env: BillingEnv, dependencies: BillingRuntimeDepe
 			const result = await recurringBillingWorker.runOnce();
 			await maintainInvoices(invoicing, projectContextResolver);
 			return result;
+		},
+		pollIntervalMs: tuning.recurringBillingPollIntervalMs,
+	});
+	jobs.push({
+		name: "subscription_schedules",
+		runOnce: async () => {
+			for (const job of await billingRepository.schedules.claim(tuning.recurringBillingBatchSize)) {
+				try {
+					const lookup = await projectContextResolver.resolveInstanceId(job.project_id);
+					if (lookup.kind !== "resolved") throw new Error("Schedule project unavailable");
+					const stripe = await providerRegistry.service(lookup.context, "stripe", "recovery");
+					if (!stripe?.processSchedule) throw new Error("Schedule provider unavailable");
+					await stripe.processSchedule(job);
+					safelyIncrementBillingMetric(metrics, "billing_worker_jobs_total", {
+						worker: "recurring_billing",
+						operation: "subscription_schedule",
+						result: job.status,
+					});
+				} catch (error) {
+					safelyIncrementBillingMetric(metrics, "billing_worker_jobs_total", {
+						worker: "recurring_billing",
+						operation: "subscription_schedule",
+						result: "failed",
+					});
+					safelyLogError(logger, "Schedule processing failed", error, {
+						operationId: job.operation_id,
+					});
+				}
+			}
 		},
 		pollIntervalMs: tuning.recurringBillingPollIntervalMs,
 	});
