@@ -54,7 +54,7 @@ import {
 	type UsageInvoiceCheckpoint,
 	type UsageInvoiceJob,
 } from "../../billing/recurring";
-import { isSchedule, scheduleConflict } from "../../billing/schedules";
+import { isSchedule, type ScheduleIntent, scheduleConflict } from "../../billing/schedules";
 import type { ProjectionContract, PurchaseKind, SubscriptionStatus } from "../../billing/types";
 import type {
 	CompleteStripeCheckoutRequestInput,
@@ -80,6 +80,7 @@ import {
 	isStripeIdentityConflictReason,
 	stripeIdentityConflictReason,
 } from "../../db/repository/identity-conflicts";
+import type { ScheduleJob, ScheduleStore } from "../../db/repository/schedules";
 import { paymentSetupReconcileEventType } from "../../db/repository/store-events";
 import { type BillingLogger, safelyLogWarn } from "../../observability/logger";
 import type { BillingCadenceUnit } from "../../shared/cadence";
@@ -243,7 +244,7 @@ export interface StripeBillingClientDependency
 interface StripeBillingRepositoryDependency
 	extends PaymentSetupRepositoryDependency,
 		RefundRepositoryDependency {
-	readonly schedules?: import("../../db/repository/schedules").ScheduleStore;
+	readonly schedules?: ScheduleStore;
 	listStripeCatalog(): Promise<StripeCatalog>;
 
 	getStripeBillingAccountSummary(billingAccountId: string): Promise<StripeBillingAccountSummary>;
@@ -869,7 +870,7 @@ export class StripeBillingService
 		return { id: redemption.id, status: redemption.status };
 	}
 
-	async processSchedule(job: import("../../db/repository/schedules").ScheduleJob) {
+	async processSchedule(job: ScheduleJob) {
 		await applySchedule(this.dependencies, job);
 	}
 	async previewCommercialAction(input: {
@@ -3577,7 +3578,7 @@ function carryOverField(carryOver: CommercialCarryOver | undefined): {
 
 function normalizeCommercialIntent(
 	intent: CommercialActionIntent,
-): Exclude<CommercialActionIntent, import("../../billing/schedules").ScheduleIntent> {
+): Exclude<CommercialActionIntent, ScheduleIntent> {
 	if (isSchedule(intent)) return scheduleConflict("Schedule requires a reviewed quote");
 	if (intent.kind === "refund") {
 		if (intent.cancelImmediately === true && intent.target.type !== "subscription_payment") {
