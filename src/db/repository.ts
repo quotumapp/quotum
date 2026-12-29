@@ -118,6 +118,7 @@ import {
 } from "./repository/recurring-pricing";
 import { ReferralRepository } from "./repository/referrals";
 import { RefundRequestRepository } from "./repository/refund-requests";
+import { ScheduleRepository } from "./repository/schedules";
 import { StoreEventReplayBillingRepository } from "./repository/store-event-replay";
 import {
 	enqueueStoreEventForReplay,
@@ -282,6 +283,7 @@ export class BillingRepository {
 	readonly webhookEndpoints: WebhookEndpointRepository;
 	readonly domainEventDeliveries: DomainEventDeliveryRepository;
 	readonly providerOperations: ProviderOperationRepository;
+	readonly schedules: ScheduleRepository;
 	readonly paddle: PaddleBillingRepository;
 	readonly paddleCheckouts: PaddleCheckoutRepository;
 
@@ -297,6 +299,7 @@ export class BillingRepository {
 		this.subscriptionReconciliation = new SubscriptionReconciliationBillingRepository(database);
 		this.apple = new AppleBillingRepository(database);
 		this.autoTopupJobs = new AutoTopupJobRepository(database);
+		this.schedules = new ScheduleRepository(database);
 		this.commercialActions = new CommercialActionRepository(database);
 		this.paymentSetups = new PaymentSetupRepository(database);
 		this.google = new GoogleBillingRepository(database);

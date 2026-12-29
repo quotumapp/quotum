@@ -18,6 +18,7 @@ interface BillingRoute {
 const id = "[0-9a-fA-F-]{36}";
 const account = "[^/]+";
 const readPatterns = [
+	`admin/billing-accounts/${account}/(?:subscription-schedules(?:/${id})?|schedule-operations/${id})`,
 	"catalog",
 	`admin/billing-accounts/${account}/balances/[^/]+`,
 	`admin/billing-accounts/${account}/usage/operations/[^/]+/[^/]+`,
@@ -118,7 +119,9 @@ export function merchantBillingRoute(
 		};
 	if (
 		method === "POST" &&
-		new RegExp(`^admin/(?:store-events/${id}/replay|projection-jobs/${id}/retry)$`).test(suffix)
+		new RegExp(
+			`^admin/(?:store-events/${id}/replay|projection-jobs/${id}/retry|billing-accounts/${account}/schedule-operations/${id}/retry)$`,
+		).test(suffix)
 	)
 		return {
 			path,

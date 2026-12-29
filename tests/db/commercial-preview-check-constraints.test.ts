@@ -14,6 +14,8 @@ const intentKinds = [
 	"checkout_plan",
 	"checkout_product",
 	"subscription_change",
+	"subscription_schedule",
+	"subscription_composite",
 	"cancel",
 	"uncancel",
 	"setup_payment",

@@ -9,7 +9,7 @@
 // placeholders (the contract), so each one accepts both spellings.
 
 const ADMIN_OPERATOR_PATH_PATTERN =
-	/^\/v1\/admin\/(billing-accounts\/[^/]+\/provider-operations\/[^/]+\/reconcile|store-events\/[^/]+\/replay|projection-jobs\/[^/]+\/retry|subscription-changes\/[^/]+\/retry|usage-invoice-periods\/[^/]+\/retry|usage-invoice-adjustments\/[^/]+\/retry|reconciliation\/subscriptions\/run|metrics)$/;
+	/^\/v1\/admin\/(billing-accounts\/[^/]+\/schedule-operations\/[^/]+\/retry|billing-accounts\/[^/]+\/provider-operations\/[^/]+\/reconcile|store-events\/[^/]+\/replay|projection-jobs\/[^/]+\/retry|subscription-changes\/[^/]+\/retry|usage-invoice-periods\/[^/]+\/retry|usage-invoice-adjustments\/[^/]+\/retry|reconciliation\/subscriptions\/run|metrics)$/;
 
 const CONTROLS_OPERATOR_PATH_PATTERN = /^\/v1\/admin\/(contracts|catalog-migrations|auto-topups)\//;
 

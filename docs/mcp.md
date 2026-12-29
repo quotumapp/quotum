@@ -1263,6 +1263,7 @@ default) with `nextCursor`. The server never follows a cursor on its own.
 | `check_usage` | Boolean entitlement or metered `featureId`/`value` check for an existing account, with compact denial or control context. Records nothing |
 | `get_usage_operation` | What an idempotency key resolved to. Pass `entityId` for entity-scoped usage and try every operation kind when none is given |
 | `list_usage_events` | Accepted consumes, confirmations and corrections. `metadata` only with `includeMetadata` |
+| `list_subscription_schedules`, `get_subscription_schedule`, `get_schedule_operation` | Read an account's scheduled phases, individual status and per-subscription operation outcomes. Propose `subscription_schedule` or `subscription_composite` via `commercial.execute` for browser approval. Retry through operator recovery. See [schedules](subscriptions.md#subscription-schedules-and-composite-changes). |
 | `list_invoices`, `get_invoice` | The [invoices](metering.md#invoice-reads) Quotum mirrored for an account. A page newest first, then one with its lines. Hosted and PDF bearer links are never returned, whatever the key |
 | `list_projection_jobs` | Projection delivery state with `lastError` and `nextAttemptAt`. Never the snapshot payload |
 | `list_store_events`, `get_store_event` | Provider events and their processing state. Never the raw payload |

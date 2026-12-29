@@ -1848,7 +1848,7 @@ CREATE TABLE IF NOT EXISTS commercial_action_previews (
 	billing_account_id TEXT COLLATE "C" NOT NULL CHECK (char_length(billing_account_id) BETWEEN 1 AND 200),
 	preview_token UUID NOT NULL,
 	intent_kind TEXT NOT NULL CHECK (
-		intent_kind IN ('checkout_plan', 'checkout_product', 'subscription_change', 'cancel', 'uncancel', 'setup_payment', 'refund')
+		intent_kind IN ('checkout_plan', 'checkout_product', 'subscription_change', 'subscription_schedule','subscription_composite','cancel', 'uncancel', 'setup_payment', 'refund')
 	),
 	intent_hash TEXT NOT NULL CHECK (char_length(intent_hash) = 64),
 	state_fingerprint TEXT NOT NULL CHECK (char_length(state_fingerprint) = 64),
@@ -3188,3 +3188,26 @@ CREATE INDEX IF NOT EXISTS idx_billing_referral_rewards_customer
 CREATE INDEX IF NOT EXISTS idx_billing_referral_rewards_code
 	ON referral_rewards (project_id, promotion_code_id)
 	WHERE promotion_code_id IS NOT NULL;
+
+-- An edit creates another reviewed step. History remains available by operation ID.
+CREATE TABLE IF NOT EXISTS subscription_schedule_steps (
+ id UUID PRIMARY KEY DEFAULT uuidv7(),
+ project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ billing_account_id TEXT NOT NULL,
+ operation_id UUID NOT NULL,
+ schedule_id UUID NOT NULL,
+ position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 9),
+ status TEXT NOT NULL CHECK (status IN ('pending','processing','scheduled','active','completed','released','cancelled','failed','requires_review')),
+ external_subscription_id TEXT,
+ provider_schedule_id TEXT,
+ request JSONB NOT NULL,
+ issue TEXT,
+ recovery_log JSONB NOT NULL DEFAULT '{}'::jsonb,
+ lease UUID,
+ next_sync TIMESTAMPTZ NOT NULL DEFAULT now(),
+ started_at TIMESTAMPTZ,
+ updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ UNIQUE(project_id,operation_id,position)
+);
+CREATE INDEX IF NOT EXISTS idx_schedule_account ON subscription_schedule_steps(project_id,billing_account_id,schedule_id,id DESC);
+CREATE INDEX IF NOT EXISTS idx_schedule_provider ON subscription_schedule_steps(project_id,provider_schedule_id);

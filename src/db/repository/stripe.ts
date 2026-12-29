@@ -749,6 +749,7 @@ p.key AS plan_key,
 		}
 		return {
 			planVersionId: String(plan.plan_version_id),
+			...(rows.length === plan.expected ? {} : { incompleteBindings: true }),
 			planKey: plan.plan_key,
 			name: plan.name,
 			kind: plan.plan_kind,

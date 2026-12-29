@@ -594,7 +594,7 @@ async function erasureBlockers(
 				WHERE a.project_id = ${projectId} AND a.billing_account_id = ${customer.billing_account_id}
 					AND a.status = 'executing'
 				UNION ALL
-				SELECT 6, 'subscription_change', count(*)
+				SELECT 6, 'subscription_change', count(*) + (SELECT count(*) FROM subscription_schedule_steps st WHERE st.project_id=${projectId} AND st.billing_account_id=${customer.billing_account_id} AND status NOT IN ('completed','released','cancelled') AND NOT EXISTS(SELECT 1 FROM subscription_schedule_steps newer WHERE newer.project_id=st.project_id AND newer.schedule_id=st.schedule_id AND newer.id>st.id))
 				FROM subscription_changes sc
 				WHERE sc.project_id = ${projectId} AND sc.customer_id = ${customer.id}
 					AND sc.status IN ('pending', 'processing')

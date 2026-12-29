@@ -298,6 +298,18 @@ export function createMerchantBillingPort(
 						queries.parseCatalogStoreProductListQuery(query),
 					),
 				);
+			case "schedules.list":
+				return ok(await repo.schedules.scope(project).list(account()));
+			case "schedules.detail":
+				return ok(await repo.schedules.scope(project).detail(account(), parse(z.uuid(), event)));
+			case "schedules.operation":
+				return ok(await repo.schedules.scope(project).operation(account(), parse(z.uuid(), event)));
+			case "schedules.retry":
+				return ok(
+					await repo.schedules
+						.scope(project)
+						.retry(account(), parse(z.uuid(), event), actor, requireKey(command)),
+				);
 			case "commercial.operation": {
 				const params = parse(providerOperationParamsSchema, {
 					billingAccountId: id,

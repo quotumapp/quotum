@@ -1124,6 +1124,21 @@ export class RecurringPricingRepository extends RepositoryModule {
 	}
 }
 
+async function scheduleControlsSubscription(
+	executor: QueryExecutor,
+	projectId: string,
+	subscriptionId: string,
+) {
+	return Boolean(
+		await executeOne(
+			executor,
+			drizzleSql`
+ SELECT 1 FROM subscriptions sub JOIN customers c ON c.project_id=sub.project_id AND c.id=sub.customer_id
+ JOIN subscription_schedule_steps st ON st.project_id=c.project_id AND st.billing_account_id=c.billing_account_id AND st.external_subscription_id=sub.external_subscription_id
+ WHERE sub.project_id=${projectId} AND sub.id=${subscriptionId} AND sub.provider='stripe' AND st.status NOT IN ('completed','released','cancelled') AND NOT EXISTS(SELECT 1 FROM subscription_schedule_steps n WHERE n.project_id=st.project_id AND n.schedule_id=st.schedule_id AND n.id>st.id) LIMIT 1`,
+		),
+	);
+}
 interface CatalogMigrationJobContext {
 	id: string | number | bigint;
 	project_id: string;
@@ -1214,6 +1229,16 @@ async function stageCatalogMigrationChanges(
 		);
 		if (job === null) continue;
 		const jobId = String(job.id);
+		if (await scheduleControlsSubscription(executor, job.project_id, job.subscription_id)) {
+			await finishCatalogMigrationJob(
+				executor,
+				jobId,
+				workerId,
+				"skipped",
+				"Subscription is controlled by a schedule",
+			);
+			continue;
+		}
 		const currentPlanVersionId = String(job.current_plan_version_id);
 		const fromPlanVersionId = String(job.from_plan_version_id);
 		const toPlanVersionId = String(job.to_plan_version_id);
@@ -1554,6 +1579,11 @@ async function changeContext(
 			"SUBSCRIPTION_CHANGE_TARGET_NOT_FOUND",
 		);
 	}
+	if (await scheduleControlsSubscription(executor, projectId, row.subscription_id))
+		throw new PersistenceConflictError(
+			"Release the subscription schedule first",
+			"COMMERCIAL_EXECUTION_CONFLICT",
+		);
 	// Both exist: a base plan and an add-on are different subscriptions, not versions of one.
 	if (row.from_plan_kind !== row.to_plan_kind) {
 		throw new PersistenceConflictError(
@@ -1617,6 +1647,11 @@ async function subscriptionCancellationContext(
 			"SUBSCRIPTION_CHANGE_TARGET_NOT_FOUND",
 		);
 	}
+	if (await scheduleControlsSubscription(executor, projectId, row.subscription_id))
+		throw new PersistenceConflictError(
+			"Release the subscription schedule first",
+			"COMMERCIAL_EXECUTION_CONFLICT",
+		);
 	const pending = await executeOne<{ id: string; status: "pending" | "processing" }>(
 		executor,
 		drizzleSql`

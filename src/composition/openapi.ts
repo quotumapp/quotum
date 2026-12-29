@@ -347,6 +347,7 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		);
 	if (route.path.startsWith("/v1/") && mutation) {
 		const actor =
+			route.path.endsWith("/schedule-operations/:operationId/retry") ||
 			route.path.endsWith("/provider-operations/:operationId/reconcile") ||
 			((tags.includes("catalog") || tags.includes("controls")) &&
 				!route.path.endsWith("/pricing/simulate") &&
@@ -365,6 +366,7 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		const paddleCheckout = route.path.endsWith("/providers/paddle/checkout-sessions");
 		const stripeCheckout = route.path.endsWith("/providers/stripe/checkout-sessions");
 		const idempotent =
+			route.path.endsWith("/schedule-operations/:operationId/retry") ||
 			route.path.endsWith("/invoice-actions") ||
 			paddleCheckout ||
 			stripeCheckout ||

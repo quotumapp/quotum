@@ -10,6 +10,7 @@ export interface StripeBillingConfig extends StripeBillingEnv {
 }
 
 interface StripeClientLike {
+	prices?: Pick<Stripe["prices"], "retrieve">;
 	paymentIntents: { retrieve(id: string): Promise<Stripe.PaymentIntent> };
 	invoicePayments?: {
 		list(params: Stripe.InvoicePaymentListParams): Promise<Stripe.ApiList<Stripe.InvoicePayment>>;
@@ -56,6 +57,10 @@ interface StripeClientLike {
 			): Promise<Stripe.BillingPortal.Session>;
 		};
 	};
+	subscriptionSchedules?: Pick<
+		Stripe["subscriptionSchedules"],
+		"create" | "update" | "retrieve" | "release" | "list"
+	>;
 	subscriptions: {
 		retrieve(
 			subscriptionId: string,
@@ -155,6 +160,12 @@ export function buildStripeConfig(env: StripeBillingEnv): StripeBillingConfig {
 
 export class StripeBillingClient {
 	private readonly stripe: StripeClientLike;
+	get prices() {
+		return this.stripe.prices;
+	}
+	get schedules() {
+		return this.stripe.subscriptionSchedules;
+	}
 
 	constructor(
 		private readonly config: StripeBillingConfig,

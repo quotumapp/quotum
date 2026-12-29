@@ -245,6 +245,7 @@ export interface PrepareStripeCheckoutRequestInput {
 }
 
 export interface StripeRecurringCheckoutPlan {
+	incompleteBindings?: boolean;
 	planVersionId: string;
 	planKey: string;
 	name: string;

@@ -441,6 +441,45 @@ export function registerQuotumTools(
 	);
 
 	register(
+		"list_subscription_schedules",
+		{
+			title: "List subscription schedules",
+			description:
+				"List subscription schedules for this billing account, including reviewed prices and processing state.",
+			inputSchema: z.object({ billingAccountId }),
+			annotations: readOnly,
+		},
+		(v, client) =>
+			runTool(() => client.commercial.listSubscriptionSchedules(v.billingAccountId), log),
+	);
+	register(
+		"get_subscription_schedule",
+		{
+			title: "Get a subscription schedule",
+			description:
+				"Get a subscription schedule for this billing account, including reviewed prices and processing state.",
+			inputSchema: z.object({ billingAccountId, scheduleId: z.uuid() }),
+			annotations: readOnly,
+		},
+		(v, client) =>
+			runTool(
+				() => client.commercial.getSubscriptionSchedule(v.billingAccountId, v.scheduleId),
+				log,
+			),
+	);
+	register(
+		"get_schedule_operation",
+		{
+			title: "Get the status and steps of a schedule operation",
+			description:
+				"Get the status and steps of a schedule operation for this billing account, including reviewed prices and processing state.",
+			inputSchema: z.object({ billingAccountId, operationId: z.uuid() }),
+			annotations: readOnly,
+		},
+		(v, client) =>
+			runTool(() => client.commercial.getScheduleOperation(v.billingAccountId, v.operationId), log),
+	);
+	register(
 		"get_pricing",
 		{
 			title: "Web billing currency",

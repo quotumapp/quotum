@@ -59,6 +59,12 @@ export type {
 	ReferralRewardRecord,
 } from "../billing/referrals";
 export type {
+	ScheduleIntent,
+	ScheduleQuote,
+	ScheduleReceipt,
+	ScheduleRecord,
+} from "../billing/schedules";
+export type {
 	UsageOperationKind,
 	UsageOperationLookupInput,
 	UsageOperationLookupResult,
@@ -101,7 +107,7 @@ export type {
 	ProviderOperation,
 	RuntimeCapabilityVerdict,
 } from "../shared/provider-capabilities";
-export { defineCatalog } from "./catalog";
+export { defineCatalog, planVariant } from "./catalog";
 export type {
 	AdminListQuery,
 	AdminProjectionJobQuery,

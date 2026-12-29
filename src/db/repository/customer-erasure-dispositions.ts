@@ -34,6 +34,7 @@ export const customerErasureDispositions = {
 	provider_operations: { kind: "rewrite" },
 	paddle_checkout_reservations: { kind: "delete" },
 	commercial_action_previews: { kind: "rewrite" },
+	subscription_schedule_steps: { kind: "rewrite" },
 	refund_requests: { kind: "rewrite" },
 	promotion_codes: { kind: "rewrite" },
 	payment_setup_sessions: { kind: "delete" },
@@ -207,6 +208,12 @@ export const rewriteBatches: CustomerErasureBatch[] = [
 			request = '{}'::jsonb,
 			result = CASE WHEN target.result IS NULL THEN NULL ELSE '{}'::jsonb END,
 			updated_at = now()`,
+		ofAccount,
+	),
+	updateBatch(
+		"subscription_schedule_steps",
+		(context) =>
+			drizzleSql`billing_account_id = ${erasedMarker(context)}, request='{}'::jsonb, recovery_log='{}'::jsonb,external_subscription_id=NULL,provider_schedule_id=NULL,issue=NULL,updated_at=now()`,
 		ofAccount,
 	),
 	updateBatch(
@@ -446,7 +453,8 @@ export async function residualRows(
 				WHERE project_id = ${context.projectId} AND billing_account_id = ${context.subjectId}
 			UNION ALL SELECT 'paddle_checkout_reservations', count(*) FROM paddle_checkout_reservations
 				WHERE project_id = ${context.projectId} AND billing_account_id = ${context.subjectId}
-			UNION ALL SELECT 'commercial_action_previews', count(*) FROM commercial_action_previews
+			UNION ALL SELECT 'subscription_schedule_steps',count(*) FROM subscription_schedule_steps WHERE project_id=${context.projectId} AND billing_account_id=${context.subjectId}
+ UNION ALL SELECT 'commercial_action_previews', count(*) FROM commercial_action_previews
 				WHERE project_id = ${context.projectId} AND billing_account_id = ${context.subjectId}
 			UNION ALL SELECT 'refund_requests', count(*) FROM refund_requests
 				WHERE project_id = ${context.projectId} AND billing_account_id = ${context.subjectId}

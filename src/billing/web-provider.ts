@@ -21,6 +21,7 @@ export interface WebCheckoutSessionStatus {
 
 /** Shared hosted-billing port; each provider translates its own API shapes. */
 export interface WebBillingService {
+	processSchedule?(job: import("../db/repository/schedules").ScheduleJob): Promise<void>;
 	expireCheckoutSession?(input: {
 		billingAccountId: string;
 		sessionId: string;

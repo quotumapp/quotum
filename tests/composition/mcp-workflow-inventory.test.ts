@@ -312,7 +312,7 @@ function configurationResourcesFromSchema(): readonly string[] {
 
 describe("merchant console MCP workflow inventory", () => {
 	it("pins every committed /api operation and resolves billing paths from the operation table", () => {
-		expect(openApiOperations).toHaveLength(161);
+		expect(openApiOperations).toHaveLength(165);
 		expect(openApiOperations.length).toBeGreaterThan(0);
 		expect(new Set(openApiRoutes).size).toBe(openApiRoutes.length);
 		const billingRoutes = openApiOperations
@@ -391,6 +391,7 @@ describe("merchant console MCP workflow inventory", () => {
 		for (const [operation, coverage] of Object.entries(BILLING_OPERATION_COVERAGE)) {
 			if (
 				[
+					"schedules.retry",
 					"invoices.details",
 					"invoices.preferences",
 					"invoices.list",
@@ -466,6 +467,7 @@ describe("merchant console MCP workflow inventory", () => {
 			"invoices.preferences",
 			"invoices.preview",
 			"invoices.templates",
+			"schedules.retry",
 		]);
 		for (const entry of merchantMcpReadInventory) {
 			expect(tableOperation(entry.operation)?.method).toBe("GET");

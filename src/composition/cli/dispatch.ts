@@ -45,6 +45,12 @@ function withoutCatalogDirectOptions(args: readonly string[]): string[] {
 
 /** Whether `quotum catalog` understands these arguments; `provision` has its own entry. */
 function acceptsCatalog(args: readonly string[]): boolean {
+	if (args[0] === "schedules")
+		return (
+			(args[1] === "list" && args.length === 3) ||
+			(["get", "operation", "preview"].includes(args[1] ?? "") && args.length === 4) ||
+			(["execute", "retry"].includes(args[1] ?? "") && args.length === 5)
+		);
 	if (args[0] === "pricing")
 		return (
 			(args.length === 3 && (args[1] === "preview" || args[1] === "simulate")) ||
@@ -209,7 +215,7 @@ export const quotumCommands: readonly QuotumCommand[] = [
 		path: ["catalog"],
 		file: "composition/cli/catalog.ts",
 		usage:
-			"catalog pricing simulate|preview|execute <request.json> [key] | status | diff <file> | push <file> [--force] | format <file> [--write] | provision | bindings list|adopt <file> [--instance <key> ...]",
+			"catalog schedules list|get|operation|preview|execute|retry <account> [file-or-id] [key] | catalog pricing simulate|preview|execute <request.json> [key] | status | diff <file> | push <file> [--force] | format <file> [--write] | provision | bindings list|adopt <file> [--instance <key> ...]",
 		summary: "Read, preview or publish the catalog through the API, or print a file canonically",
 		environment:
 			"BILLING_BASE_URL, BILLING_PROJECT_API_KEY (or BILLING_PROJECT_KEY); diff, push and bindings also BILLING_OPERATOR_API_KEY and optional BILLING_ACTOR; with --instance instead POSTGRES_URI, QUOTUM_SECRETS_KEY_ID, QUOTUM_SECRETS_KEY_BASE64, QUOTUM_AUTH_SECRET and optional QUOTUM_ACTOR; format needs none",

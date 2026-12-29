@@ -1683,6 +1683,8 @@ export const commercialActionPreviews = pgTable(
 				| "checkout_plan"
 				| "checkout_product"
 				| "subscription_change"
+				| "subscription_schedule"
+				| "subscription_composite"
 				| "cancel"
 				| "uncancel"
 				| "setup_payment"
@@ -1714,7 +1716,7 @@ export const commercialActionPreviews = pgTable(
 		),
 		check(
 			"commercial_action_previews_intent_kind_check",
-			sql`((intent_kind = ANY (ARRAY['checkout_plan'::text, 'checkout_product'::text, 'subscription_change'::text, 'cancel'::text, 'uncancel'::text, 'setup_payment'::text, 'refund'::text])))`,
+			sql`((intent_kind = ANY (ARRAY['checkout_plan'::text, 'checkout_product'::text, 'subscription_change'::text, 'subscription_schedule'::text, 'subscription_composite'::text, 'cancel'::text, 'uncancel'::text, 'setup_payment'::text, 'refund'::text])))`,
 		),
 		check("commercial_action_previews_intent_hash_check", sql`((char_length(intent_hash) = 64))`),
 		check(
@@ -6917,5 +6919,42 @@ export const referralRewards = pgTable(
 		index("idx_billing_referral_rewards_code")
 			.on(table.projectId, table.promotionCodeId)
 			.where(sql`${table.promotionCodeId} IS NOT NULL`),
+	],
+);
+
+export const subscriptionScheduleSteps = pgTable(
+	"subscription_schedule_steps",
+	{
+		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		projectId: uuid("project_id")
+			.notNull()
+			.references(() => projects.id, { onDelete: "cascade" }),
+		billingAccountId: text("billing_account_id").notNull(),
+		operationId: uuid("operation_id").notNull(),
+		scheduleId: uuid("schedule_id").notNull(),
+		position: integer("position").notNull(),
+		status: text("status").notNull(),
+		externalSubscriptionId: text("external_subscription_id"),
+		providerScheduleId: text("provider_schedule_id"),
+		request: jsonb("request").notNull(),
+		issue: text("issue"),
+		recoveryLog: jsonb("recovery_log").notNull().default({}),
+		lease: uuid("lease"),
+		nextSync: timestamp("next_sync", { withTimezone: true }).notNull().defaultNow(),
+		startedAt: timestamp("started_at", { withTimezone: true }),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		check(
+			"subscription_schedule_steps_position_check",
+			sql`((("position" >= 0) AND ("position" <= 9)))`,
+		),
+		check(
+			"subscription_schedule_steps_status_check",
+			sql`((status = ANY (ARRAY['pending'::text, 'processing'::text, 'scheduled'::text, 'active'::text, 'completed'::text, 'released'::text, 'cancelled'::text, 'failed'::text, 'requires_review'::text])))`,
+		),
+		unique().on(t.projectId, t.operationId, t.position),
+		index("idx_schedule_account").on(t.projectId, t.billingAccountId, t.scheduleId, t.id.desc()),
+		index("idx_schedule_provider").on(t.projectId, t.providerScheduleId),
 	],
 );

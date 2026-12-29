@@ -27,6 +27,7 @@ import {
 	queryHasCallerProjectSelector,
 	urlHasEncodedNul,
 } from "./app/request-context";
+import { registerScheduleRoutes } from "./app/schedule-routes";
 import { registerTrialRoutes } from "./app/trial-routes";
 import type {
 	AppDependencies as CreateAppDependencies,
@@ -637,6 +638,7 @@ export function createApp({
 	});
 	const usageApi = usageApiService ?? getRepository().usageApi;
 	registerUsageReceiptRoutes(app, usageApi, getRepository().customers);
+	registerScheduleRoutes(app, getRepository().schedules);
 	registerCustomerManagementRoutes(app, getRepository().customers);
 	registerMeteringRoutes({
 		app,

@@ -100,6 +100,22 @@ export const merchantBillingOperations = [
 		"account.promotion-redemptions",
 	],
 	["GET", "/billing-accounts/:billingAccountId/referrals", "account.referrals"],
+	["GET", "/billing-accounts/:billingAccountId/subscription-schedules", "schedules.list"],
+	[
+		"GET",
+		"/billing-accounts/:billingAccountId/subscription-schedules/:scheduleId",
+		"schedules.detail",
+	],
+	[
+		"GET",
+		"/billing-accounts/:billingAccountId/schedule-operations/:operationId",
+		"schedules.operation",
+	],
+	[
+		"POST",
+		"/admin/billing-accounts/:billingAccountId/schedule-operations/:operationId/retry",
+		"schedules.retry",
+	],
 	["GET", "/pricing", "pricing.inspect"],
 	["POST", "/pricing/simulate", "pricing.simulate"],
 	["POST", "/admin/catalog/pricing/preview", "pricing.preview"],

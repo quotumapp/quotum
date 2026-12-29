@@ -372,6 +372,15 @@
           "type": "string"
         }
       },
+      "PathScheduleId": {
+        "in": "path",
+        "name": "scheduleId",
+        "required": true,
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
       "PathSessionId": {
         "in": "path",
         "name": "sessionId",
@@ -9890,6 +9899,325 @@
                       "required": [
                         "kind",
                         "productKey"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "change": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "action": {
+                                  "enum": [
+                                    "set"
+                                  ],
+                                  "type": "string"
+                                },
+                                "endsAt": {
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                "externalSubscriptionId": {
+                                  "maxLength": 200,
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "phases": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "planKey": {
+                                        "maxLength": 200,
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "prorationBehavior": {
+                                        "enum": [
+                                          "always_invoice",
+                                          "create_prorations",
+                                          "none"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      "quantities": {
+                                        "additionalProperties": {
+                                          "minimum": 0,
+                                          "type": "integer"
+                                        },
+                                        "type": "object"
+                                      },
+                                      "startsAt": {
+                                        "anyOf": [
+                                          {
+                                            "format": "date-time",
+                                            "type": "string"
+                                          },
+                                          {
+                                            "enum": [
+                                              "now"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "afterPeriods": {
+                                                "exclusiveMinimum": 0,
+                                                "maximum": 1000,
+                                                "type": "integer"
+                                              }
+                                            },
+                                            "required": [
+                                              "afterPeriods"
+                                            ],
+                                            "type": "object"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "startsAt",
+                                      "planKey"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "maxItems": 10,
+                                  "minItems": 1,
+                                  "type": "array"
+                                },
+                                "scheduleId": {
+                                  "format": "uuid",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "action",
+                                "phases"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "action": {
+                                  "enum": [
+                                    "release"
+                                  ],
+                                  "type": "string"
+                                },
+                                "scheduleId": {
+                                  "format": "uuid",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "action",
+                                "scheduleId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "action": {
+                                  "enum": [
+                                    "end"
+                                  ],
+                                  "type": "string"
+                                },
+                                "externalSubscriptionId": {
+                                  "maxLength": 200,
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "action",
+                                "externalSubscriptionId"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "currency": {
+                          "pattern": "^[A-Za-z]{3}$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "subscription_schedule"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "change"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "changes": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "action": {
+                                    "enum": [
+                                      "set"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "endsAt": {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  "externalSubscriptionId": {
+                                    "maxLength": 200,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "phases": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "planKey": {
+                                          "maxLength": 200,
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "prorationBehavior": {
+                                          "enum": [
+                                            "always_invoice",
+                                            "create_prorations",
+                                            "none"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "quantities": {
+                                          "additionalProperties": {
+                                            "minimum": 0,
+                                            "type": "integer"
+                                          },
+                                          "type": "object"
+                                        },
+                                        "startsAt": {
+                                          "anyOf": [
+                                            {
+                                              "format": "date-time",
+                                              "type": "string"
+                                            },
+                                            {
+                                              "enum": [
+                                                "now"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            {
+                                              "additionalProperties": false,
+                                              "properties": {
+                                                "afterPeriods": {
+                                                  "exclusiveMinimum": 0,
+                                                  "maximum": 1000,
+                                                  "type": "integer"
+                                                }
+                                              },
+                                              "required": [
+                                                "afterPeriods"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "startsAt",
+                                        "planKey"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 10,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "scheduleId": {
+                                    "format": "uuid",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "action",
+                                  "phases"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "action": {
+                                    "enum": [
+                                      "release"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "scheduleId": {
+                                    "format": "uuid",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "action",
+                                  "scheduleId"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "action": {
+                                    "enum": [
+                                      "end"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "externalSubscriptionId": {
+                                    "maxLength": 200,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "action",
+                                  "externalSubscriptionId"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 10,
+                          "minItems": 2,
+                          "type": "array"
+                        },
+                        "currency": {
+                          "pattern": "^[A-Za-z]{3}$",
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "subscription_composite"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "changes"
                       ],
                       "type": "object"
                     },
@@ -31306,6 +31634,8 @@
             "properties": {
               "action": {
                 "enum": [
+                  "subscription_schedule",
+                  "subscription_composite",
                   "checkout_plan",
                   "checkout_product",
                   "subscription_change",
@@ -31939,6 +32269,135 @@
                   "null"
                 ]
               },
+              "schedules": {
+                "items": {
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "set",
+                        "release",
+                        "end"
+                      ],
+                      "type": "string"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "endsAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "externalSubscriptionId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "phases": {
+                      "items": {
+                        "properties": {
+                          "endsAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "items": {
+                            "items": {
+                              "properties": {
+                                "interval": {
+                                  "type": "string"
+                                },
+                                "intervalCount": {
+                                  "type": "number"
+                                },
+                                "key": {
+                                  "type": "string"
+                                },
+                                "quantity": {
+                                  "type": "number"
+                                },
+                                "unitAmountMinor": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "key",
+                                "quantity",
+                                "unitAmountMinor",
+                                "interval",
+                                "intervalCount"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "planKey": {
+                            "type": "string"
+                          },
+                          "planVersionId": {
+                            "type": "string"
+                          },
+                          "prorationBehavior": {
+                            "enum": [
+                              "always_invoice",
+                              "create_prorations",
+                              "none"
+                            ],
+                            "type": "string"
+                          },
+                          "recurringMinor": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "startsAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "planKey",
+                          "planVersionId",
+                          "startsAt",
+                          "endsAt",
+                          "prorationBehavior",
+                          "recurringMinor",
+                          "items"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "planKind": {
+                      "enum": [
+                        "base",
+                        "addon"
+                      ],
+                      "type": "string"
+                    },
+                    "scheduleId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "action",
+                    "scheduleId",
+                    "externalSubscriptionId",
+                    "planKind",
+                    "currency",
+                    "phases",
+                    "endsAt"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "schemaVersion": {
                 "enum": [
                   1
@@ -32113,6 +32572,44 @@
                   "sessionId",
                   "clientSecret",
                   "duplicate"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "subscription_schedule"
+                    ],
+                    "type": "string"
+                  },
+                  "operationId": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "scheduleIds": {
+                    "items": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "status": {
+                    "enum": [
+                      "applied",
+                      "pending",
+                      "partial",
+                      "failed",
+                      "requires_review"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "operationId",
+                  "status",
+                  "scheduleIds"
                 ],
                 "type": "object"
               },
@@ -32551,6 +33048,44 @@
                   "sessionId",
                   "clientSecret",
                   "duplicate"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "subscription_schedule"
+                    ],
+                    "type": "string"
+                  },
+                  "operationId": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "scheduleIds": {
+                    "items": {
+                      "format": "uuid",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "status": {
+                    "enum": [
+                      "applied",
+                      "pending",
+                      "partial",
+                      "failed",
+                      "requires_review"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "operationId",
+                  "status",
+                  "scheduleIds"
                 ],
                 "type": "object"
               },
@@ -50549,6 +51084,1211 @@
           }
         ],
         "summary": "GET /api/billing/admin/billing-accounts/{billingAccountId}/refunds",
+        "tags": [
+          "merchant-billing"
+        ]
+      }
+    },
+    "/api/billing/admin/billing-accounts/{billingAccountId}/schedule-operations/{operationId}": {
+      "get": {
+        "description": "Requires billing.read in sandbox and billing.read in production.  ",
+        "operationId": "merchantGetScheduleOperation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathOperationId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumOrganization"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumProject"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumEnvironment"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "subscription_schedule"
+                          ],
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "scheduleIds": {
+                          "items": {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "status": {
+                          "enum": [
+                            "applied",
+                            "pending",
+                            "partial",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "steps": {
+                          "items": {
+                            "properties": {
+                              "action": {
+                                "enum": [
+                                  "set",
+                                  "release",
+                                  "end"
+                                ],
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "endsAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "externalSubscriptionId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "issue": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "operationId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "phases": {
+                                "items": {
+                                  "properties": {
+                                    "endsAt": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "items": {
+                                      "items": {
+                                        "properties": {
+                                          "interval": {
+                                            "type": "string"
+                                          },
+                                          "intervalCount": {
+                                            "type": "number"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "quantity": {
+                                            "type": "number"
+                                          },
+                                          "unitAmountMinor": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "quantity",
+                                          "unitAmountMinor",
+                                          "interval",
+                                          "intervalCount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "planKey": {
+                                      "type": "string"
+                                    },
+                                    "planVersionId": {
+                                      "type": "string"
+                                    },
+                                    "prorationBehavior": {
+                                      "enum": [
+                                        "always_invoice",
+                                        "create_prorations",
+                                        "none"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "recurringMinor": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "startsAt": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "planKey",
+                                    "planVersionId",
+                                    "startsAt",
+                                    "endsAt",
+                                    "prorationBehavior",
+                                    "recurringMinor",
+                                    "items"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "planKind": {
+                                "enum": [
+                                  "base",
+                                  "addon"
+                                ],
+                                "type": "string"
+                              },
+                              "providerScheduleId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "scheduleId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "status": {
+                                "enum": [
+                                  "pending",
+                                  "processing",
+                                  "scheduled",
+                                  "active",
+                                  "completed",
+                                  "released",
+                                  "cancelled",
+                                  "failed",
+                                  "requires_review"
+                                ],
+                                "type": "string"
+                              },
+                              "step": {
+                                "type": "number"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "action",
+                              "scheduleId",
+                              "externalSubscriptionId",
+                              "planKind",
+                              "currency",
+                              "phases",
+                              "endsAt",
+                              "operationId",
+                              "step",
+                              "status",
+                              "providerScheduleId",
+                              "updatedAt",
+                              "issue"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "operationId",
+                        "status",
+                        "scheduleIds",
+                        "steps"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "GET /api/billing/admin/billing-accounts/{billingAccountId}/schedule-operations/{operationId}",
+        "tags": [
+          "merchant-billing"
+        ]
+      }
+    },
+    "/api/billing/admin/billing-accounts/{billingAccountId}/schedule-operations/{operationId}/retry": {
+      "post": {
+        "description": "Requires operations.recover in sandbox and operations.recover in production. Production requires an action-bound step-up grant. Sandbox requires an action-bound step-up grant.",
+        "operationId": "merchantRetryScheduleOperation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathOperationId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumOrganization"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumProject"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumEnvironment"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXCSRFToken"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderOrigin"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "subscription_schedule"
+                          ],
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "scheduleIds": {
+                          "items": {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "status": {
+                          "enum": [
+                            "applied",
+                            "pending",
+                            "partial",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "steps": {
+                          "items": {
+                            "properties": {
+                              "action": {
+                                "enum": [
+                                  "set",
+                                  "release",
+                                  "end"
+                                ],
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "endsAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "externalSubscriptionId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "issue": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "operationId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "phases": {
+                                "items": {
+                                  "properties": {
+                                    "endsAt": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "items": {
+                                      "items": {
+                                        "properties": {
+                                          "interval": {
+                                            "type": "string"
+                                          },
+                                          "intervalCount": {
+                                            "type": "number"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "quantity": {
+                                            "type": "number"
+                                          },
+                                          "unitAmountMinor": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "quantity",
+                                          "unitAmountMinor",
+                                          "interval",
+                                          "intervalCount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "planKey": {
+                                      "type": "string"
+                                    },
+                                    "planVersionId": {
+                                      "type": "string"
+                                    },
+                                    "prorationBehavior": {
+                                      "enum": [
+                                        "always_invoice",
+                                        "create_prorations",
+                                        "none"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "recurringMinor": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "startsAt": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "planKey",
+                                    "planVersionId",
+                                    "startsAt",
+                                    "endsAt",
+                                    "prorationBehavior",
+                                    "recurringMinor",
+                                    "items"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "planKind": {
+                                "enum": [
+                                  "base",
+                                  "addon"
+                                ],
+                                "type": "string"
+                              },
+                              "providerScheduleId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "scheduleId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "status": {
+                                "enum": [
+                                  "pending",
+                                  "processing",
+                                  "scheduled",
+                                  "active",
+                                  "completed",
+                                  "released",
+                                  "cancelled",
+                                  "failed",
+                                  "requires_review"
+                                ],
+                                "type": "string"
+                              },
+                              "step": {
+                                "type": "number"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "action",
+                              "scheduleId",
+                              "externalSubscriptionId",
+                              "planKind",
+                              "currency",
+                              "phases",
+                              "endsAt",
+                              "operationId",
+                              "step",
+                              "status",
+                              "providerScheduleId",
+                              "updatedAt",
+                              "issue"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "operationId",
+                        "status",
+                        "scheduleIds",
+                        "steps"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "POST /api/billing/admin/billing-accounts/{billingAccountId}/schedule-operations/{operationId}/retry",
+        "tags": [
+          "merchant-billing"
+        ]
+      }
+    },
+    "/api/billing/admin/billing-accounts/{billingAccountId}/subscription-schedules": {
+      "get": {
+        "description": "Requires billing.read in sandbox and billing.read in production.  ",
+        "operationId": "merchantListSubscriptionSchedules",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumOrganization"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumProject"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumEnvironment"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "schedules": {
+                          "items": {
+                            "properties": {
+                              "action": {
+                                "enum": [
+                                  "set",
+                                  "release",
+                                  "end"
+                                ],
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "endsAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "externalSubscriptionId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "issue": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "operationId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "phases": {
+                                "items": {
+                                  "properties": {
+                                    "endsAt": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "items": {
+                                      "items": {
+                                        "properties": {
+                                          "interval": {
+                                            "type": "string"
+                                          },
+                                          "intervalCount": {
+                                            "type": "number"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "quantity": {
+                                            "type": "number"
+                                          },
+                                          "unitAmountMinor": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "quantity",
+                                          "unitAmountMinor",
+                                          "interval",
+                                          "intervalCount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "planKey": {
+                                      "type": "string"
+                                    },
+                                    "planVersionId": {
+                                      "type": "string"
+                                    },
+                                    "prorationBehavior": {
+                                      "enum": [
+                                        "always_invoice",
+                                        "create_prorations",
+                                        "none"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "recurringMinor": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "startsAt": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "planKey",
+                                    "planVersionId",
+                                    "startsAt",
+                                    "endsAt",
+                                    "prorationBehavior",
+                                    "recurringMinor",
+                                    "items"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "planKind": {
+                                "enum": [
+                                  "base",
+                                  "addon"
+                                ],
+                                "type": "string"
+                              },
+                              "providerScheduleId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "scheduleId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "status": {
+                                "enum": [
+                                  "pending",
+                                  "processing",
+                                  "scheduled",
+                                  "active",
+                                  "completed",
+                                  "released",
+                                  "cancelled",
+                                  "failed",
+                                  "requires_review"
+                                ],
+                                "type": "string"
+                              },
+                              "step": {
+                                "type": "number"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "action",
+                              "scheduleId",
+                              "externalSubscriptionId",
+                              "planKind",
+                              "currency",
+                              "phases",
+                              "endsAt",
+                              "operationId",
+                              "step",
+                              "status",
+                              "providerScheduleId",
+                              "updatedAt",
+                              "issue"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "schedules"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "GET /api/billing/admin/billing-accounts/{billingAccountId}/subscription-schedules",
+        "tags": [
+          "merchant-billing"
+        ]
+      }
+    },
+    "/api/billing/admin/billing-accounts/{billingAccountId}/subscription-schedules/{scheduleId}": {
+      "get": {
+        "description": "Requires billing.read in sandbox and billing.read in production.  ",
+        "operationId": "merchantGetSubscriptionSchedule",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathScheduleId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumOrganization"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumProject"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumEnvironment"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "set",
+                            "release",
+                            "end"
+                          ],
+                          "type": "string"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "endsAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "externalSubscriptionId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "issue": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "operationId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "phases": {
+                          "items": {
+                            "properties": {
+                              "endsAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "items": {
+                                "items": {
+                                  "properties": {
+                                    "interval": {
+                                      "type": "string"
+                                    },
+                                    "intervalCount": {
+                                      "type": "number"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "quantity": {
+                                      "type": "number"
+                                    },
+                                    "unitAmountMinor": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "quantity",
+                                    "unitAmountMinor",
+                                    "interval",
+                                    "intervalCount"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "planKey": {
+                                "type": "string"
+                              },
+                              "planVersionId": {
+                                "type": "string"
+                              },
+                              "prorationBehavior": {
+                                "enum": [
+                                  "always_invoice",
+                                  "create_prorations",
+                                  "none"
+                                ],
+                                "type": "string"
+                              },
+                              "recurringMinor": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "startsAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "planKey",
+                              "planVersionId",
+                              "startsAt",
+                              "endsAt",
+                              "prorationBehavior",
+                              "recurringMinor",
+                              "items"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "planKind": {
+                          "enum": [
+                            "base",
+                            "addon"
+                          ],
+                          "type": "string"
+                        },
+                        "providerScheduleId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "scheduleId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "pending",
+                            "processing",
+                            "scheduled",
+                            "active",
+                            "completed",
+                            "released",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "step": {
+                          "type": "number"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "action",
+                        "scheduleId",
+                        "externalSubscriptionId",
+                        "planKind",
+                        "currency",
+                        "phases",
+                        "endsAt",
+                        "operationId",
+                        "step",
+                        "status",
+                        "providerScheduleId",
+                        "updatedAt",
+                        "issue"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "GET /api/billing/admin/billing-accounts/{billingAccountId}/subscription-schedules/{scheduleId}",
         "tags": [
           "merchant-billing"
         ]
@@ -70465,6 +72205,335 @@
         ]
       }
     },
+    "/v1/admin/billing-accounts/{billingAccountId}/schedule-operations/{operationId}/retry": {
+      "post": {
+        "operationId": "retryScheduleOperation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathOperationId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "subscription_schedule"
+                          ],
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "scheduleIds": {
+                          "items": {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "status": {
+                          "enum": [
+                            "applied",
+                            "pending",
+                            "partial",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "steps": {
+                          "items": {
+                            "properties": {
+                              "action": {
+                                "enum": [
+                                  "set",
+                                  "release",
+                                  "end"
+                                ],
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "endsAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "externalSubscriptionId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "issue": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "operationId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "phases": {
+                                "items": {
+                                  "properties": {
+                                    "endsAt": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "items": {
+                                      "items": {
+                                        "properties": {
+                                          "interval": {
+                                            "type": "string"
+                                          },
+                                          "intervalCount": {
+                                            "type": "number"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "quantity": {
+                                            "type": "number"
+                                          },
+                                          "unitAmountMinor": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "quantity",
+                                          "unitAmountMinor",
+                                          "interval",
+                                          "intervalCount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "planKey": {
+                                      "type": "string"
+                                    },
+                                    "planVersionId": {
+                                      "type": "string"
+                                    },
+                                    "prorationBehavior": {
+                                      "enum": [
+                                        "always_invoice",
+                                        "create_prorations",
+                                        "none"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "recurringMinor": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "startsAt": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "planKey",
+                                    "planVersionId",
+                                    "startsAt",
+                                    "endsAt",
+                                    "prorationBehavior",
+                                    "recurringMinor",
+                                    "items"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "planKind": {
+                                "enum": [
+                                  "base",
+                                  "addon"
+                                ],
+                                "type": "string"
+                              },
+                              "providerScheduleId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "scheduleId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "status": {
+                                "enum": [
+                                  "pending",
+                                  "processing",
+                                  "scheduled",
+                                  "active",
+                                  "completed",
+                                  "released",
+                                  "cancelled",
+                                  "failed",
+                                  "requires_review"
+                                ],
+                                "type": "string"
+                              },
+                              "step": {
+                                "type": "number"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "action",
+                              "scheduleId",
+                              "externalSubscriptionId",
+                              "planKind",
+                              "currency",
+                              "phases",
+                              "endsAt",
+                              "operationId",
+                              "step",
+                              "status",
+                              "providerScheduleId",
+                              "updatedAt",
+                              "issue"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "operationId",
+                        "status",
+                        "scheduleIds",
+                        "steps"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "RateLimit-Remaining": {
+                "description": "Requests remaining in the current rate-limit window.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Absolute ISO timestamp when the current rate-limit window resets.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "operatorKey": [],
+            "projectKey": []
+          },
+          {
+            "gatewayProject": [],
+            "operatorKey": []
+          }
+        ],
+        "summary": "POST /v1/admin/billing-accounts/{billingAccountId}/schedule-operations/{operationId}/retry",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/v1/admin/catalog": {
       "get": {
         "operationId": "getV1AdminCatalog",
@@ -89636,6 +91705,854 @@
         "x-quotum-credential-access": "read_only"
       }
     },
+    "/v1/billing-accounts/{billingAccountId}/schedule-operations/{operationId}": {
+      "get": {
+        "operationId": "getScheduleOperation",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathOperationId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "subscription_schedule"
+                          ],
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "scheduleIds": {
+                          "items": {
+                            "format": "uuid",
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "status": {
+                          "enum": [
+                            "applied",
+                            "pending",
+                            "partial",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "steps": {
+                          "items": {
+                            "properties": {
+                              "action": {
+                                "enum": [
+                                  "set",
+                                  "release",
+                                  "end"
+                                ],
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "endsAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "externalSubscriptionId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "issue": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "operationId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "phases": {
+                                "items": {
+                                  "properties": {
+                                    "endsAt": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "items": {
+                                      "items": {
+                                        "properties": {
+                                          "interval": {
+                                            "type": "string"
+                                          },
+                                          "intervalCount": {
+                                            "type": "number"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "quantity": {
+                                            "type": "number"
+                                          },
+                                          "unitAmountMinor": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "quantity",
+                                          "unitAmountMinor",
+                                          "interval",
+                                          "intervalCount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "planKey": {
+                                      "type": "string"
+                                    },
+                                    "planVersionId": {
+                                      "type": "string"
+                                    },
+                                    "prorationBehavior": {
+                                      "enum": [
+                                        "always_invoice",
+                                        "create_prorations",
+                                        "none"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "recurringMinor": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "startsAt": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "planKey",
+                                    "planVersionId",
+                                    "startsAt",
+                                    "endsAt",
+                                    "prorationBehavior",
+                                    "recurringMinor",
+                                    "items"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "planKind": {
+                                "enum": [
+                                  "base",
+                                  "addon"
+                                ],
+                                "type": "string"
+                              },
+                              "providerScheduleId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "scheduleId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "status": {
+                                "enum": [
+                                  "pending",
+                                  "processing",
+                                  "scheduled",
+                                  "active",
+                                  "completed",
+                                  "released",
+                                  "cancelled",
+                                  "failed",
+                                  "requires_review"
+                                ],
+                                "type": "string"
+                              },
+                              "step": {
+                                "type": "number"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "action",
+                              "scheduleId",
+                              "externalSubscriptionId",
+                              "planKind",
+                              "currency",
+                              "phases",
+                              "endsAt",
+                              "operationId",
+                              "step",
+                              "status",
+                              "providerScheduleId",
+                              "updatedAt",
+                              "issue"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "operationId",
+                        "status",
+                        "scheduleIds",
+                        "steps"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "GET /v1/billing-accounts/{billingAccountId}/schedule-operations/{operationId}",
+        "tags": [
+          "billing"
+        ],
+        "x-quotum-credential-access": "read_only"
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/subscription-schedules": {
+      "get": {
+        "operationId": "listSubscriptionSchedules",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "schedules": {
+                          "items": {
+                            "properties": {
+                              "action": {
+                                "enum": [
+                                  "set",
+                                  "release",
+                                  "end"
+                                ],
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "endsAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "externalSubscriptionId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "issue": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "operationId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "phases": {
+                                "items": {
+                                  "properties": {
+                                    "endsAt": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "items": {
+                                      "items": {
+                                        "properties": {
+                                          "interval": {
+                                            "type": "string"
+                                          },
+                                          "intervalCount": {
+                                            "type": "number"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          },
+                                          "quantity": {
+                                            "type": "number"
+                                          },
+                                          "unitAmountMinor": {
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "key",
+                                          "quantity",
+                                          "unitAmountMinor",
+                                          "interval",
+                                          "intervalCount"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "planKey": {
+                                      "type": "string"
+                                    },
+                                    "planVersionId": {
+                                      "type": "string"
+                                    },
+                                    "prorationBehavior": {
+                                      "enum": [
+                                        "always_invoice",
+                                        "create_prorations",
+                                        "none"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "recurringMinor": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    },
+                                    "startsAt": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "planKey",
+                                    "planVersionId",
+                                    "startsAt",
+                                    "endsAt",
+                                    "prorationBehavior",
+                                    "recurringMinor",
+                                    "items"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "planKind": {
+                                "enum": [
+                                  "base",
+                                  "addon"
+                                ],
+                                "type": "string"
+                              },
+                              "providerScheduleId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "scheduleId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "status": {
+                                "enum": [
+                                  "pending",
+                                  "processing",
+                                  "scheduled",
+                                  "active",
+                                  "completed",
+                                  "released",
+                                  "cancelled",
+                                  "failed",
+                                  "requires_review"
+                                ],
+                                "type": "string"
+                              },
+                              "step": {
+                                "type": "number"
+                              },
+                              "updatedAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "action",
+                              "scheduleId",
+                              "externalSubscriptionId",
+                              "planKind",
+                              "currency",
+                              "phases",
+                              "endsAt",
+                              "operationId",
+                              "step",
+                              "status",
+                              "providerScheduleId",
+                              "updatedAt",
+                              "issue"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "schedules"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "GET /v1/billing-accounts/{billingAccountId}/subscription-schedules",
+        "tags": [
+          "billing"
+        ],
+        "x-quotum-credential-access": "read_only"
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/subscription-schedules/{scheduleId}": {
+      "get": {
+        "operationId": "getSubscriptionSchedule",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathScheduleId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "set",
+                            "release",
+                            "end"
+                          ],
+                          "type": "string"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "endsAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "externalSubscriptionId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "issue": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "operationId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "phases": {
+                          "items": {
+                            "properties": {
+                              "endsAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "items": {
+                                "items": {
+                                  "properties": {
+                                    "interval": {
+                                      "type": "string"
+                                    },
+                                    "intervalCount": {
+                                      "type": "number"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "quantity": {
+                                      "type": "number"
+                                    },
+                                    "unitAmountMinor": {
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "quantity",
+                                    "unitAmountMinor",
+                                    "interval",
+                                    "intervalCount"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "planKey": {
+                                "type": "string"
+                              },
+                              "planVersionId": {
+                                "type": "string"
+                              },
+                              "prorationBehavior": {
+                                "enum": [
+                                  "always_invoice",
+                                  "create_prorations",
+                                  "none"
+                                ],
+                                "type": "string"
+                              },
+                              "recurringMinor": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "startsAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "planKey",
+                              "planVersionId",
+                              "startsAt",
+                              "endsAt",
+                              "prorationBehavior",
+                              "recurringMinor",
+                              "items"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "planKind": {
+                          "enum": [
+                            "base",
+                            "addon"
+                          ],
+                          "type": "string"
+                        },
+                        "providerScheduleId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "scheduleId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "pending",
+                            "processing",
+                            "scheduled",
+                            "active",
+                            "completed",
+                            "released",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "step": {
+                          "type": "number"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "action",
+                        "scheduleId",
+                        "externalSubscriptionId",
+                        "planKind",
+                        "currency",
+                        "phases",
+                        "endsAt",
+                        "operationId",
+                        "step",
+                        "status",
+                        "providerScheduleId",
+                        "updatedAt",
+                        "issue"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "GET /v1/billing-accounts/{billingAccountId}/subscription-schedules/{scheduleId}",
+        "tags": [
+          "billing"
+        ],
+        "x-quotum-credential-access": "read_only"
+      }
+    },
     "/v1/billing-accounts/{billingAccountId}/subscriptions/{subscriptionId}/changes": {
       "post": {
         "operationId": "postV1BillingAccountsByBillingAccountIdSubscriptionsBySubscriptionIdChanges",
@@ -95040,6 +97957,10 @@
     {
       "description": "Implemented balance-adjustments operations.",
       "name": "balance-adjustments"
+    },
+    {
+      "description": "Implemented billing operations.",
+      "name": "billing"
     },
     {
       "description": "Implemented catalog operations.",

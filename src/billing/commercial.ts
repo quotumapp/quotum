@@ -31,6 +31,7 @@ interface CheckoutExecution {
 }
 
 export type CommercialActionIntent =
+	| import("./schedules").ScheduleIntent
 	| {
 			kind: "checkout_plan";
 			currency?: string;
@@ -239,6 +240,7 @@ export interface CommercialPreviewPaymentSetup {
 }
 
 export interface CommercialActionPreview {
+	schedules?: import("./schedules").ScheduleQuote[];
 	schemaVersion: 1;
 	previewToken: string;
 	intentHash: string;
@@ -336,6 +338,7 @@ export interface SubscriptionCancellationExecution {
 }
 
 export type CommercialActionExecutionResult =
+	| import("./schedules").ScheduleReceipt
 	| (CheckoutExecution & CheckoutSessionHandle)
 	| {
 			kind: "subscription_change";

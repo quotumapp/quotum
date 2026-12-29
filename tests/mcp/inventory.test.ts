@@ -17,6 +17,15 @@ const toolCalls: Readonly<Record<string, Record<string, unknown>>> = {
 	get_api_operation: { operationId: "postV1BillingAccountsByBillingAccountIdUsageCheck" },
 	get_available_actions: { billingAccountId: "account-1" },
 	get_balance: { billingAccountId: "account-1", featureKey: "tokens" },
+	list_subscription_schedules: { billingAccountId: "account-1" },
+	get_subscription_schedule: {
+		billingAccountId: "account-1",
+		scheduleId: "2f6a1c52-6b52-4f0e-8d5a-0c1c9a7d1e11",
+	},
+	get_schedule_operation: {
+		billingAccountId: "account-1",
+		operationId: "2f6a1c52-6b52-4f0e-8d5a-0c1c9a7d1e11",
+	},
 	get_pricing: {},
 	simulate_pricing: { featureKey: "tokens", quantity: "1" },
 	get_catalog: {},
