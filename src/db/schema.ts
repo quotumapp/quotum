@@ -3756,7 +3756,7 @@ export const usageEvents = pgTable(
 		}),
 		originalEventId: uuid("original_event_id"),
 		originalEventRecordedAt: timestamp("original_event_recorded_at", { withTimezone: true }),
-		operation: text("operation").$type<"consume" | "confirm" | "correction">().notNull(),
+		operation: text("operation").$type<"consume" | "track" | "confirm" | "correction">().notNull(),
 		receipt: jsonb("receipt").$type<UsageReceipt>(),
 		quantity: quantityColumn("quantity").notNull(),
 		walletQuantity: quantityColumn("wallet_quantity").notNull(),
@@ -3773,7 +3773,7 @@ export const usageEvents = pgTable(
 	(table): PgTableExtraConfigValue[] => [
 		check(
 			"usage_events_operation_check",
-			sql`((operation = ANY (ARRAY['consume'::text, 'confirm'::text, 'correction'::text])))`,
+			sql`((operation = ANY (ARRAY['consume'::text, 'track'::text, 'confirm'::text, 'correction'::text])))`,
 		),
 		foreignKey({
 			name: "usage_events_project_customer_fk",
@@ -3786,7 +3786,7 @@ export const usageEvents = pgTable(
 		),
 		check(
 			"usage_events_quantity_check",
-			sql`((((operation = ANY (ARRAY['consume'::text, 'confirm'::text])) AND (quantity > (0)::numeric) AND (wallet_quantity >= (0)::numeric)) OR ((operation = 'correction'::text) AND (quantity < (0)::numeric) AND (wallet_quantity <= (0)::numeric))))`,
+			sql`((((operation = ANY (ARRAY['consume'::text, 'track'::text, 'confirm'::text])) AND (quantity > (0)::numeric) AND (wallet_quantity >= (0)::numeric)) OR ((operation = 'correction'::text) AND (quantity < (0)::numeric) AND (wallet_quantity <= (0)::numeric))))`,
 		),
 		check(
 			"usage_events_original_check",

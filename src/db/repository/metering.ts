@@ -37,6 +37,8 @@ import {
 	publicUsageValue,
 	type UsageConsumeInput,
 	type UsageConsumeResult,
+	type UsageTrackInput,
+	type UsageTrackResult,
 } from "../../billing/usage-api";
 import type {
 	UsageOperationInput,
@@ -82,6 +84,7 @@ import {
 	applyConfirmation,
 	applyDeductions,
 	applyMeterLimitConsumption,
+	assertMeterLimitScopeResolved,
 	autoTopupTriggers,
 	balanceFromRows,
 	buildDecision,
@@ -197,10 +200,21 @@ export interface GrantAllocationInput {
 }
 
 export class MeteringBillingRepository extends RepositoryModule {
-	async consumePublic(
+	recordPublic(
 		project: ProjectInstanceContext,
 		input: UsageConsumeInput,
-	): Promise<UsageConsumeResult> {
+		operation: "consume",
+	): Promise<UsageConsumeResult>;
+	recordPublic(
+		project: ProjectInstanceContext,
+		input: UsageTrackInput,
+		operation: "track",
+	): Promise<UsageTrackResult>;
+	async recordPublic(
+		project: ProjectInstanceContext,
+		input: UsageConsumeInput,
+		operation: "consume" | "track",
+	): Promise<UsageConsumeResult | UsageTrackResult> {
 		const projectId = project.projectInstanceId;
 		const mutation: MeteringMutationInput = {
 			billingAccountId: input.billingAccountId,
@@ -214,20 +228,28 @@ export class MeteringBillingRepository extends RepositoryModule {
 		return this.transaction(async (tx) => {
 			// Erasure tombstones take precedence over feature validation and operation replay.
 			await resolveUsageCustomer(tx, projectId, input.billingAccountId);
-			return runUsageOperation<UsageConsumeResult, { feature: FeatureRow }>(
+			return runUsageOperation<UsageConsumeResult | UsageTrackResult, { feature: FeatureRow }>(
 				tx,
 				project,
-				"consume",
+				operation,
 				mutation,
 				async (customer, prefetched) => {
 					const result = await consumeWithinTransaction(tx, projectId, customer, {
 						...mutation,
 						occurredAt: input.occurredAt ?? null,
 						metadata: {},
-						projectionKey: `usage:consume:${customer.id}:${input.operationId}`,
+						operation,
+						projectionKey: `usage:${operation}:${customer.id}:${input.operationId}`,
 						feature: prefetched.feature,
 					});
-					return persistUsageReceipt(tx, projectId, input, prefetched.feature.unit, result);
+					return persistUsageReceipt(
+						tx,
+						projectId,
+						input,
+						prefetched.feature.unit,
+						result,
+						operation,
+					);
 				},
 				{
 					recoveryVersion: 2,
@@ -1270,7 +1292,7 @@ async function lockOriginalUsageEvent(
 				AND ue.id = ${eventId}
 				AND ue.recorded_at >= ${recordedAt.toISOString()}::timestamptz
 				AND ue.recorded_at < ${recordedAt.toISOString()}::timestamptz + interval '1 millisecond'
-				AND ue.operation IN ('consume', 'confirm')
+				AND ue.operation IN ('consume', 'track', 'confirm')
 			FOR UPDATE OF ue
 		`,
 	);
@@ -1763,6 +1785,7 @@ function requiredAuditText(value: string, field: string, maxLength: number): str
 }
 
 interface ConsumeWithinTransactionInput extends MeteringSubjectInputFields {
+	operation?: "consume" | "track";
 	metadata: Record<string, unknown>;
 	projectionKey: string;
 }
@@ -1778,7 +1801,11 @@ async function consumeWithinTransaction(
 	customer: { id: string; billingAccountId: string },
 	input: ConsumeWithinTransactionInput,
 ): Promise<ConsumeUsageResult> {
-	const subject = await resolveMeteringSubject(tx, projectId, customer.id, input, { alerts: true });
+	const operation = input.operation ?? "consume";
+	const subject = await resolveMeteringSubject(tx, projectId, customer.id, input, {
+		alerts: true,
+		operation,
+	});
 	const { feature, entityId, requestedQuantity, filterKey, alerts } = subject;
 	if (subject.meterLimit !== null) {
 		const meterLimit = subject.meterLimit;
@@ -1797,15 +1824,19 @@ async function consumeWithinTransaction(
 			return { ...locked.decision, usageEventId: null, recordedAt: null, deductions: [] };
 		}
 		const spend = meterLimitSpendDelta(meterLimit, locked.spendBalance, requestedQuantity);
-		const controls = await consumeControls(tx, {
-			projectId,
-			customerId: customer.id,
-			entityId,
-			featureId: featureId(feature),
-			featureKey: feature.key,
-			usageDelta: requestedQuantity,
-			...spend,
-		});
+		const controls = await consumeControls(
+			tx,
+			{
+				projectId,
+				customerId: customer.id,
+				entityId,
+				featureId: featureId(feature),
+				featureKey: feature.key,
+				usageDelta: requestedQuantity,
+				...spend,
+			},
+			operation,
+		);
 		if (controls.denial !== null) {
 			return {
 				...controlDeniedDecision(locked.decision, controls.denial),
@@ -1816,6 +1847,7 @@ async function consumeWithinTransaction(
 		}
 		const result = await applyMeterLimitConsumption(tx, locked, {
 			...meterLimitInput,
+			operation,
 			occurredAt: input.occurredAt,
 			metadata: input.metadata,
 			projectionKey: input.projectionKey,
@@ -2004,7 +2036,7 @@ async function resolveMeteringSubject(
 	projectId: string,
 	customerId: string,
 	input: MeteringSubjectInputFields,
-	options: { alerts: boolean; caughtUp?: boolean },
+	options: { alerts: boolean; caughtUp?: boolean; operation?: "consume" | "track" },
 ): Promise<MeteringSubject> {
 	const feature =
 		input.feature ??
@@ -2055,6 +2087,22 @@ async function resolveMeteringSubject(
 		meterLimitRows,
 		meterLimitConfigured,
 	);
+	if (options.operation === "track") {
+		if (meterLimit) assertMeterLimitScopeResolved(meterLimit);
+		// Only an effective, uncapped meter can accept completed work. Never enter the
+		// allocation path, even when a wallet happens to have enough credit.
+		if (
+			feature.meter_kind !== "consumable" ||
+			meterLimitRows.some((row) => row.overage_suspended) ||
+			!meterLimit ||
+			(!meterLimit.unlimited && meterLimit.overagePolicy !== "allowed")
+		) {
+			throw new InvalidRequestError(
+				"Tracking requires an unlimited or postpaid consumable meter",
+				"FEATURE_OPERATION_UNSUPPORTED",
+			);
+		}
+	}
 	if (meterLimit) rateMeterLimit(meterLimit, input.dimensions);
 	return {
 		feature,

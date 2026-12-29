@@ -168,10 +168,21 @@ export const consumeSchema = z.discriminatedUnion("allowed", [
 	}),
 	z.object({ ...meteredShape, ...identityShape, ...denialShape }),
 ]);
+export const trackSchema = z
+	.object({
+		...meteredShape,
+		operation: z.literal("track"),
+		operationId: z.string(),
+		receiptId: z.string(),
+		usageEventId: z.string(),
+		recordedAt: z.string(),
+	})
+	.strict();
+
 export const receiptSchema = z.object({
 	...meteredShape,
 	...identityShape,
-	operation: z.enum(["consume", "confirm"]),
+	operation: z.enum(["consume", "track", "confirm"]),
 	reservationId: z.string().optional(),
 	receiptId: z.string(),
 	usageEventId: z.string(),

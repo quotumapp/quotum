@@ -73,6 +73,8 @@ import type {
 	UsageReservation,
 	UsageReserveInput,
 	UsageReserveResult,
+	UsageTrackInput,
+	UsageTrackResult,
 } from "../billing/usage-api";
 import type {
 	UsageOperationLookupInput,
@@ -339,6 +341,11 @@ export class BillingClient {
 					`/v1/billing-accounts/${segment(input.billingAccountId)}/usage/consume`,
 					{ method: "POST", body: publicUsageBody(input), idempotencyKey: key },
 				),
+			track: (input: Omit<UsageTrackInput, "operationId">, key: string) =>
+				this.request<UsageTrackResult>(
+					`/v1/billing-accounts/${segment(input.billingAccountId)}/usage/track`,
+					{ method: "POST", body: publicUsageBody(input), idempotencyKey: key },
+				),
 			reserve: (input: Omit<UsageReserveInput, "operationId">, key: string) =>
 				this.request<UsageReserveResult>(
 					`/v1/billing-accounts/${segment(input.billingAccountId)}/usage/reservations`,
@@ -373,7 +380,7 @@ export class BillingClient {
 				query: AnalyticsFilters & {
 					featureKey?: string;
 					entityId?: string;
-					operation?: "consume" | "confirm" | "correction";
+					operation?: "consume" | "track" | "confirm" | "correction";
 					from?: string;
 					to?: string;
 					limit?: number;

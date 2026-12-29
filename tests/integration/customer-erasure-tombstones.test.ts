@@ -85,7 +85,7 @@ localDescribe("customer erasure tombstones", () => {
 		return { customerId: customer.id as string, erasureId: erasure.id as string };
 	}
 
-	it.each(["consume", "reservations"] as const)(
+	it.each(["consume", "track", "reservations"] as const)(
 		"returns the tombstone error through public usage/%s without changing ordinary reads",
 		async (operation) => {
 			await eraseAccount(erasedId, keyNew);

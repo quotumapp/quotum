@@ -156,9 +156,10 @@ License GETs are pure reads: capacity and expiry come from current subscription 
 entitlement writes and assignment materialize stable pool IDs; backfill existing instances with
 `quotum licenses sync --instance <key> --actor <name>` before the read cutover.
 
-Public usage check/consume/reserve use `featureId` and `value`; confirm takes actual `value`.
+Public usage check/consume/track/reserve use `featureId` and `value`; confirm takes actual `value`.
 Reservation reads expose logical expiry without maintenance, and confirmation receipts and recovery
-outcomes commit with accounting. Reserve/confirm/release use recovery version 2; corrections keep
+outcomes commit with accounting. Track records completed work on uncapped postpaid or unlimited consumable
+meters and never returns a verdict. Consume/track/reserve/confirm/release use recovery version 2; corrections keep
 their existing contract. Review `docs/metering.md` and the reservation cutover in
 `docs/upgrade-transitions.md` when changing these routes or their SDK callers.
 

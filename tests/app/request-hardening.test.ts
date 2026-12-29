@@ -110,6 +110,7 @@ function recordingMeteringService() {
 			getReservation: record("getReservation"),
 			check: record("check"),
 			consume: record("consume"),
+			track: record("track"),
 			createAccount: record("createAccount"),
 			getAccount: record("getAccount"),
 			getReceipt: record("getReceipt"),

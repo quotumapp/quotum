@@ -693,7 +693,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
 	reservation_id UUID REFERENCES reservations(id) ON DELETE SET NULL,
 	original_event_id UUID,
 	original_event_recorded_at TIMESTAMPTZ,
-	operation TEXT NOT NULL CHECK (operation IN ('consume', 'confirm', 'correction')),
+	operation TEXT NOT NULL CHECK (operation IN ('consume', 'track', 'confirm', 'correction')),
 	receipt JSONB CHECK (receipt IS NULL OR (jsonb_typeof(receipt) = 'object' AND octet_length(receipt::text) <= 16384)),
 	quantity NUMERIC(28, 9) NOT NULL,
 	wallet_quantity NUMERIC(28, 9) NOT NULL,
@@ -722,7 +722,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
 	CONSTRAINT usage_events_project_rate_revision_fk FOREIGN KEY (project_id, rate_card_revision_id)
 		REFERENCES catalog_revisions(project_id, id),
 	CONSTRAINT usage_events_quantity_check CHECK (
-		(operation IN ('consume', 'confirm') AND quantity > 0 AND wallet_quantity >= 0)
+		(operation IN ('consume', 'track', 'confirm') AND quantity > 0 AND wallet_quantity >= 0)
 		OR (operation = 'correction' AND quantity < 0 AND wallet_quantity <= 0)
 	),
 	CONSTRAINT usage_events_original_check CHECK (

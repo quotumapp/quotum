@@ -106,6 +106,9 @@ localDescribe("public usage SDK contract", () => {
 			value: "150",
 			operationId: "job/one",
 		};
+		await expect(context.repository.usageApi.track(project, input)).rejects.toMatchObject({
+			code: "FEATURE_OPERATION_UNSUPPORTED",
+		});
 		const first = await context.repository.usageApi.consume(project, input);
 		expect(first.allowed).toBe(true);
 		if (!first.allowed) throw new Error("Expected allowed consumption");
@@ -248,6 +251,9 @@ localDescribe("public usage SDK contract", () => {
 		const attempts = await Promise.allSettled(
 			Array.from({ length: 6 }, () => context.repository.usageApi.consume(project, input)),
 		);
+		await expect(context.repository.usageApi.track(project, input)).rejects.toMatchObject({
+			code: "FEATURE_OPERATION_UNSUPPORTED",
+		});
 		const first = await context.repository.usageApi.consume(project, input);
 		for (const attempt of attempts) {
 			expect(attempt.status === "fulfilled" ? attempt.value : attempt.reason).toEqual(
@@ -311,6 +317,9 @@ localDescribe("public usage SDK contract", () => {
 			value: "100",
 			operationId: "before-disable",
 		};
+		await expect(context.repository.usageApi.track(project, input)).rejects.toMatchObject({
+			code: "FEATURE_OPERATION_UNSUPPORTED",
+		});
 		const first = await context.repository.usageApi.consume(project, input);
 		await context.sql`UPDATE features SET active = false WHERE project_id = ${project.projectInstanceId} AND key = 'model_tokens'`;
 		expect(await context.repository.usageApi.consume(project, input)).toEqual(first);

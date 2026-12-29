@@ -14,6 +14,22 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Tracking completed usage
+
+The v0.49.0 candidate changes the operation and quantity checks on `usage_events` in
+`003_metering_and_pricing.sql`. A populated v0.48.0 database needs a backup and fresh restore.
+Stop all writers and workers and follow steps 1, 2, 4 and 6 of the
+[fresh baseline restore](#stored-job-provider-identity). Keep the original database and
+backup intact. No row conversion, new settings or historical usage replay is required.
+
+Before cutover compare accounts, subscriptions, plan versions, price components, usage
+events (including receipt snapshots), windows and idempotency claims. Verify the migration
+status and recover a known consumption result with its original key. Test a new tracking
+key and its replay on an isolated copy. Start matching API and worker binaries together.
+To roll back, stop writes and restore the old backup with the old binaries. Reconcile
+every write and provider effect since backup before reopening. The old baseline cannot
+accept events with `operation = 'track'`.
+
 ## Subscription schedules
 
 From v0.46.0, `migrations/003_metering_and_pricing.sql` changes the commercial intent check

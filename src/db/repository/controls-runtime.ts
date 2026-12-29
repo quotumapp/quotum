@@ -7,7 +7,7 @@ import {
 	signedDecimalToUnits,
 	unitsToDecimal,
 } from "../../billing/decimal";
-import { BillingError } from "../../billing/errors";
+import { BillingError, InvalidRequestError } from "../../billing/errors";
 import type { BillingProvider } from "../../billing/types";
 import { type ProviderCapabilityLookup, providersImplementing } from "../../providers/capabilities";
 import {
@@ -76,8 +76,9 @@ export async function checkControls(
 export async function consumeControls(
 	executor: QueryExecutor,
 	input: ControlDeltaInput,
+	mode: "consume" | "track" = "consume",
 ): Promise<ControlConsumptionResult> {
-	return await evaluateControls(executor, input, "consume", null);
+	return await evaluateControls(executor, input, mode, null);
 }
 
 export async function holdControls(
@@ -91,7 +92,7 @@ export async function holdControls(
 async function evaluateControls(
 	executor: QueryExecutor,
 	input: Omit<ControlDeltaInput, "customerId"> & { customerId: string | null },
-	mode: "check" | "consume" | "hold",
+	mode: "check" | "consume" | "track" | "hold",
 	reservationId: string | null,
 ): Promise<ControlConsumptionResult> {
 	const now = await readControlClock(executor, input.now);
@@ -122,6 +123,16 @@ async function evaluateControls(
 					control.currency === input.currency.toUpperCase()),
 		)
 		.sort((left, right) => (BigInt(left.policyId) < BigInt(right.policyId) ? -1 : 1));
+	// A hard cap requires authorization before work, even if this request would fit.
+	// Check its presence under the same lock as a control change, including zero-cost usage.
+	if (mode === "track") {
+		if (controls.length > 0)
+			throw new InvalidRequestError(
+				"Post-fact usage cannot be recorded under a usage or spend limit",
+				"FEATURE_OPERATION_UNSUPPORTED",
+			);
+		return { denial: null, entries: [] };
+	}
 	const locked: Array<{
 		control: ControlLimit;
 		windowId: string;
@@ -850,7 +861,7 @@ export async function correctControlConsumption(
 			AND ${eventInControlReachSql()}
 			AND control_window.window_start_at <= event.recorded_at
 			AND (control_window.window_end_at IS NULL OR control_window.window_end_at > event.recorded_at)
-			AND (event.operation = 'consume' OR NOT ${chargedToEarlierWindowSql()})
+			AND (event.operation IN ('consume', 'track') OR NOT ${chargedToEarlierWindowSql()})
 		ORDER BY control_window.id
 		FOR UPDATE OF control_window
 	`,

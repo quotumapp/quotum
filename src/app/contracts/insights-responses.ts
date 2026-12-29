@@ -64,7 +64,7 @@ const usageEventItemSchema = z.object({
 	recordedAt: z.string(),
 	occurredAt: z.union([z.null(), z.string()]),
 	effectiveAt: z.string(),
-	operation: z.enum(["consume", "confirm", "correction"]),
+	operation: z.enum(["consume", "track", "confirm", "correction"]),
 	featureKey: z.string(),
 	featureUnit: z.string(),
 	entityId: z.union([z.null(), z.string()]),

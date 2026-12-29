@@ -22,7 +22,7 @@ export interface AnalyticsFilters {
 export interface UsageEventListInput extends AnalyticsFilters {
 	billingAccountId: string;
 	featureKey?: string;
-	operation?: "consume" | "confirm" | "correction";
+	operation?: "consume" | "track" | "confirm" | "correction";
 	from: Date;
 	to: Date;
 	limit: number;
@@ -34,7 +34,7 @@ export interface UsageEventItem {
 	recordedAt: string;
 	occurredAt: string | null;
 	effectiveAt: string;
-	operation: "consume" | "confirm" | "correction";
+	operation: "consume" | "track" | "confirm" | "correction";
 	featureKey: string;
 	featureUnit: string;
 	entityId: string | null;
@@ -56,7 +56,7 @@ export interface ProjectUsageEventListInput {
 	billingAccountId?: string;
 	featureKey?: string;
 	entityId?: string;
-	operation?: "consume" | "confirm" | "correction";
+	operation?: "consume" | "track" | "confirm" | "correction";
 	from: Date;
 	to: Date;
 	limit: number;

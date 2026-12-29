@@ -489,7 +489,7 @@ interface UsageEventRow {
 	cursor_recorded_at: string;
 	occurred_at: Date | string | null;
 	effective_at: Date | string;
-	operation: "consume" | "confirm" | "correction";
+	operation: "consume" | "track" | "confirm" | "correction";
 	feature_key: string;
 	feature_unit: string;
 	entity_external_id: string | null;
@@ -512,7 +512,7 @@ async function queryUsageEventRows(
 	input: {
 		featureKey?: string;
 		entityId?: string;
-		operation?: "consume" | "confirm" | "correction";
+		operation?: "consume" | "track" | "confirm" | "correction";
 		from: Date;
 		to: Date;
 		limit: number;

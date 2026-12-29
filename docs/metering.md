@@ -18,6 +18,7 @@ GET    /v1/billing-accounts/:billingAccountId/usage/events
 GET    /v1/billing-accounts/:billingAccountId/usage/series
 POST   /v1/billing-accounts/:billingAccountId/usage/check
 POST   /v1/billing-accounts/:billingAccountId/usage/consume
+POST   /v1/billing-accounts/:billingAccountId/usage/track
 POST   /v1/billing-accounts/:billingAccountId/usage/reservations
 GET    /v1/billing-accounts/:billingAccountId/usage/reservations/:reservationId
 POST   /v1/billing-accounts/:billingAccountId/usage/reservations/:reservationId/confirm
@@ -50,7 +51,7 @@ only when inserting the account. `GET` retrieves it or returns `BILLING_ACCOUNT_
 Identifiers are exact, case-sensitive strings of 1–200 characters without surrounding whitespace.
 Usage checks, usage mutations and entity creation require an existing account: for an account
 that was never created they answer `404 BILLING_ACCOUNT_NOT_FOUND`; for an id that a
-[customer erasure](operations.md#customer-erasure) removed, `consume` and `reserve` answer
+[customer erasure](operations.md#customer-erasure) removed, `consume`, `track` and `reserve` answer
 `409 BILLING_ACCOUNT_ERASED` for the length of its tombstone, including on the public HTTP routes.
 Ordinary account reads continue to answer `404 BILLING_ACCOUNT_NOT_FOUND`. Balance, billing-summary and
 controls reads still answer such an account from the catalog's
@@ -88,6 +89,43 @@ correction needs:
 `POST /v1/billing-accounts/:billingAccountId/usage/events/:usageEventId/corrections` with
 `originalRecordedAt` set to the consume's `recordedAt`. Allocation rows, rate-card tiers, purchase
 actions and deduction arrays are absent.
+
+## Recording completed work
+
+Use `POST /v1/billing-accounts/:billingAccountId/usage/track` from a trusted backend with a
+full project key. Choose it for work that can run without advance authorization. For work
+that depends on remaining capacity, call `consume` before starting or reserve an upper bound.
+
+```http
+POST /v1/billing-accounts/acme/usage/track
+Authorization: Bearer <full-project-key>
+Idempotency-Key: render-742
+Content-Type: application/json
+
+{"featureId":"gpu_seconds","value":"12.5","entityId":"team-a","dimensions":{"gpu":"H100"}}
+```
+
+The account and optional entity must exist. Use a positive decimal string at the feature's
+scale. Optional `dimensions` follow the published pricing rules. Optional `occurredAt`
+records when the work happened, within the same clock skew as consumption (default 300
+seconds in either direction). The server clock selects the active plan, price, accounting
+window and analytics bucket. This route cannot backfill closed windows. Filters and
+arbitrary metadata are rejected.
+
+Only consumable meters with effective unlimited usage or explicitly allowed postpaid overage
+qualify. Finite hard quotas, credit wallets, non-consumable features, debt-blocked overage,
+or an applicable hard usage or spend limit return `400 FEATURE_OPERATION_UNSUPPORTED`,
+even if the report would fit. Configuration, scope and pricing errors keep their own codes.
+Never retry a rejected report through a different kind of operation.
+
+HTTP 200 returns `operation: "track"`, `operationId`, the compact metered result above,
+pricing when applicable, `receiptId`, `usageEventId` and `recordedAt`. There is no `allowed`
+or `reason`. Usage, pricing, alerts, projections, the receipt and the recoverable result
+commit together. Save the same input and key for [recovery](#usage-operation-recovery),
+including after a plan change. Correct a mistake with the event ID and recording time
+as for consumption. Never submit negative usage.
+
+## Receipts
 
 Receipt detail is immutable, with operation and caller identity, account/entity scope, exact
 quantities, occurred/recorded times, balance after usage, catalog-rating reference and deduction
@@ -240,12 +278,12 @@ A meter limit counts usage in the scope its plan item declares with `allocationS
   which is not the account's total. Only hard caps (`overagePolicy: "blocked"`) can declare it;
   see below.
 
-Filters never create capacity. Public checks, consumes and reservation mutations reject
+Filters never create capacity. Public checks, consumes, tracks and reservation mutations reject
 `filters` with `400 INVALID_REQUEST`. Any filter on an older hold does not split its window.
 
 Balance reads, checks and the account projection report the window the request counts in: the
 account's for an account scope, the entity's (or the no-entity window) for an entity scope. A
-meter-limit balance, in a balance read and in every check, consume, reserve, confirm and
+meter-limit balance, in a balance read and in every check, consume, track, reserve, confirm and
 correction result, also carries `scope` (the scope that window counts in), `windowStartAt` and
 `windowEndAt`; capacity returns at `windowEndAt`. An unlimited balance (`unlimited: true`, null
 `granted` and `available`) carries `scope`, the scope its unlimited source covers, but no
@@ -277,7 +315,7 @@ subscription, purchased plan item, and billing period, exactly as the usage invo
 The included allowance and price tiers apply once to that combined quantity, which is why a limit
 that allows postpaid overage must cap the account: catalog preview and publication refuse
 `allocationScope: "entity"` with `overagePolicy: "allowed"` with `400 INVALID_REQUEST`. Checks,
-consumes, reservations, confirmations, and corrections use this shared monetary scope.
+consumes, tracks, reservations, confirmations, and corrections use this shared monetary scope.
 
 A meter limit counts usage in a window of its item's reset cadence: `resetInterval`, one of `hour`,
 `day`, `week`, `month`, `quarter`, `semi_annual` or `year`, times `resetIntervalCount` (default 1),
@@ -346,7 +384,7 @@ have no agreed combination, so an account never holds both:
   `details.reason: "scope"` and `details.featureKeys`; a migration job fails that subscription with
   the reason and continues with the others.
 - If a mix still reaches metering, for example through a catalog published before declared scopes
-  were checked, `check`, `consume`, `reserve` and `confirm` on the feature answer
+  were checked, `check`, `consume`, `track`, `reserve` and `confirm` on the feature answer
   `409 METERING_CONFIGURATION_ERROR` with `details.reason: "mixed_scope"` and the conflicting plan
   versions in `details.sources`, log an error and count `billing_metering_mixed_scope_total`.
   Neither cap is silently enforced. Releasing a reservation and correcting usage keep working, and
@@ -454,7 +492,7 @@ Both account reads use the event's recording time. Pass ISO timestamps for the i
 A read-only project credential can call both routes. Use a check, consume or reservation
 to authorize work.
 
-- `usage/events` lists accepted consumes, confirmations and corrections, newest first. Filter
+- `usage/events` lists accepted consumes, tracks, confirmations and corrections, newest first. Filter
   by `operation` to inspect a single kind. Follow `pagination.nextCursor` until null. The
   default is 50 events per page and the maximum is 200. The cursor preserves the exact
   timestamp and ID even when events share a millisecond.
@@ -535,7 +573,7 @@ slice of the 12 most recent for dashboards; use this list for history.
 
 ## Usage operation recovery
 
-Consume, reserve, confirm, release, and correction are recoverable under the caller-owned
+Consume, track, reserve, confirm, release, and correction are recoverable under the caller-owned
 `Idempotency-Key`, scoped to `(projectInstanceId, billingAccountId, operation kind, key)`. After a
 timeout, lost response, `5xx`, or restart, retry with the same key and input: same-input replay
 returns the original result, including a denial; different input returns `409 IDEMPOTENCY_CONFLICT`.
@@ -549,7 +587,7 @@ GET /v1/billing-accounts/:billingAccountId/usage/operations/:operation/:operatio
 
 returns `operation`, `operationId`, `status`, `completedAt`, and a compact `outcome`. The SDK exposes
 it as `account.getOperation` or `entity.getOperation`; the bundled client uses `client.usage.getOperation`.
-For public consume, reserve, confirm and release operations, `outcome` is exactly the original
+For public consume, track, reserve, confirm and release operations, `outcome` is exactly the original
 compact command result. Entity-scoped lookup requires `?entityId=...`. Retained operations from
 their older response contracts return
 `OPERATION_RESULT_EXPIRED` through the new HTTP contract; do not replace their operation key.

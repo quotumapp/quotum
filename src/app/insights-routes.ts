@@ -21,7 +21,7 @@ const accountParamsSchema = z.object({ billingAccountId: z.string().trim().min(1
 const usageEventsFilterFields = {
 	featureKey: z.string().trim().min(1).optional(),
 	entityId: z.string().trim().min(1).optional(),
-	operation: z.enum(["consume", "confirm", "correction"]).optional(),
+	operation: z.enum(["consume", "track", "confirm", "correction"]).optional(),
 	from: storableDateTimeSchema().optional(),
 	to: storableDateTimeSchema().optional(),
 	limit: decimalDigitsQuery(z.coerce.number().int().min(1).max(200).default(50)),
