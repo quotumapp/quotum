@@ -598,7 +598,7 @@ async function checkCorrectionRouting(
 				event.metadata->>'usageWindowEndAt' AS window_end_at
 			FROM usage_events event
 			WHERE event.recorded_at >= ${earliest}::timestamptz
-				AND event.operation IN ('consume', 'confirm')
+				AND event.operation IN ('consume', 'track', 'confirm')
 				AND event.metadata ? 'usageWindowId'
 				AND EXISTS (
 					SELECT 1 FROM usage_windows usage_window

@@ -11,7 +11,14 @@ import type {
 } from "./metering";
 import type { PublicUsageOutcome } from "./usage-api";
 
-export const usageOperationKinds = ["consume", "reserve", "confirm", "release", "correct"] as const;
+export const usageOperationKinds = [
+	"consume",
+	"track",
+	"reserve",
+	"confirm",
+	"release",
+	"correct",
+] as const;
 export type UsageOperationKind = (typeof usageOperationKinds)[number];
 export type UsageOperationInput =
 	| MeteringMutationInput

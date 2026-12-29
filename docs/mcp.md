@@ -782,7 +782,7 @@ the generated `/v1` contract without calling the API. `get_provider_capabilities
 and provider-event reads explain backend behavior. `get_usage_operation` explains idempotency
 outcomes. Usage history, usage series, referral history, entitlements, balances, controls,
 subscriptions, purchases, refund requests and provider operation receipts are available through
-the read inventory. Live consume, reserve, confirm and release calls are not MCP tools.
+the read inventory. Live consume, track, reserve, confirm and release calls are not MCP tools.
 
 Sandbox-to-production promotion uses three read-only catalog helpers. `compare_catalogs` takes
 `projectKey` only and compares both environments. `validate_catalog` requires `catalog.author` and
@@ -1102,7 +1102,7 @@ inactivity timeout through `organizations.session-timeout.update`, a typed propo
 verification links or recovery codes, complete OAuth consent, create step-up challenges or
 approve changes on a person's behalf. It cannot assign the Owner role or transfer ownership.
 
-Billing ingestion and live consumption stay outside MCP. There are no consume, reserve, confirm,
+Billing ingestion and live consumption stay outside MCP. There are no consume, track, reserve, confirm,
 release or raw metering calls. Reads can explain usage and check whether an operation would be
 allowed, and `usage.correct` requires verification for approval or Auto. Merchant
 commercial proposals exclude refunds, embedded Checkout and caller-chosen return URLs. Provider
@@ -1263,7 +1263,7 @@ default) with `nextCursor`. The server never follows a cursor on its own.
 | `check_usage` | Boolean entitlement or metered `featureId`/`value` check for an existing account, with compact denial or control context. Records nothing |
 | `get_usage_operation` | What an idempotency key resolved to. Pass `entityId` for entity-scoped usage and try every operation kind when none is given |
 | `get_usage_series` | One page of up to 25 signed UTC usage points. Choose hour, day, week or month. Group by `entity` or `dimension.<key>` for a feature. Check `meta.retainedFrom` and continue with `meta.nextCursor` |
-| `list_usage_events` | Accepted consumes, confirmations and corrections. `metadata` only with `includeMetadata` |
+| `list_usage_events` | Accepted consumes, tracks, confirmations and corrections. `metadata` only with `includeMetadata` |
 | `list_subscription_schedules`, `get_subscription_schedule`, `get_schedule_operation` | List schedule summaries with `limit` (1–25, default 10) and `cursor` from `nextCursor`. Read an individual schedule for phase prices or an operation for per-subscription outcomes. Propose `subscription_schedule` or `subscription_composite` via `commercial.execute` for browser approval. Retry through operator recovery. See [schedules](subscriptions.md#subscription-schedules-and-composite-changes). |
 | `list_invoices`, `get_invoice` | The [invoices](metering.md#invoice-reads) Quotum mirrored for an account. A page newest first, then one with its lines. Hosted and PDF bearer links are never returned, whatever the key |
 | `list_projection_jobs` | Projection delivery state with `lastError` and `nextAttemptAt`. Never the snapshot payload |

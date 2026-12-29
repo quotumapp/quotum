@@ -222,6 +222,33 @@ export function registerMeteringRoutes({
 	);
 
 	app.post(
+		"/v1/billing-accounts/:billingAccountId/usage/track",
+		async ({ params, body, request, project }) => {
+			const result = await usageApi.track(privateProject(project), {
+				billingAccountId: params.billingAccountId,
+				operationId: requireIdempotencyKey(request.headers.get("idempotency-key")),
+				...publicUsageInput(body),
+				value: body.value,
+			});
+			return { success: true, data: result };
+		},
+		{
+			parse: [LENIENT_JSON_PARSE],
+			params: subjectParamsSchema,
+			body: consumeBodySchema,
+			transform: rejectCallerProjectSelectorBody,
+			detail: operationDetail({
+				operationId: "postV1BillingAccountsByBillingAccountIdUsageTrack",
+				tags: ["metering"],
+				path: "/v1/billing-accounts/:billingAccountId/usage/track",
+				responses: {
+					200: responses.postV1BillingAccountsByBillingAccountIdUsageTrackResponse200Schema,
+				},
+			}),
+		},
+	);
+
+	app.post(
 		"/v1/billing-accounts/:billingAccountId/usage/reservations",
 		async ({ params, body, request, project }) => {
 			const result = await usageApi.reserve(privateProject(project), {
@@ -359,6 +386,7 @@ export function registerMeteringRoutes({
 function meteringOperation(path: string): string {
 	if (path.includes("/usage/operations/")) return "lookup";
 	if (path.endsWith("/check")) return "check";
+	if (path.endsWith("/track")) return "track";
 	if (path.endsWith("/consume")) return "consume";
 	if (path.endsWith("/confirm")) return "confirm";
 	if (path.endsWith("/release")) return "release";

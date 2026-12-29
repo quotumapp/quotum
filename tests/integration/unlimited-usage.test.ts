@@ -101,6 +101,38 @@ localDescribe("unlimited usage items", () => {
 		expect((await projected())[0]).not.toHaveProperty("unlimited");
 	});
 
+	it("tracks only while the quota is unlimited and replays after the add-on ends", async () => {
+		await publish(
+			catalog([plan("pro", "base", [cap("100", "blocked")]), plan("extra", "addon", [unlimited])]),
+			null,
+		);
+		await subscribe("report", "pro", 1);
+		const input = {
+			billingAccountId: "report",
+			featureId: "api_requests",
+			value: "1",
+			operationId: "done",
+		};
+		const record = (operationId = input.operationId) =>
+			context.repository.usageApi.track(project, { ...input, operationId });
+		await expect(record()).rejects.toMatchObject({ code: "FEATURE_OPERATION_UNSUPPORTED" });
+		await subscribe("report", "extra", 1);
+		const first = await record();
+		expect(first).toMatchObject({
+			operation: "track",
+			balance: { unlimited: true, consumed: "1", available: null },
+		});
+		expect(first).not.toHaveProperty("allowed");
+		await context.sql`UPDATE subscriptions SET status='expired' WHERE external_subscription_id='report:extra:1'`;
+		await expect(record("new")).rejects.toMatchObject({ code: "FEATURE_OPERATION_UNSUPPORTED" });
+		expect(await record()).toEqual(first);
+		expect(await context.repository.usageApi.consume(project, input)).toMatchObject({
+			operation: "consume",
+			allowed: true,
+			balance: { consumed: "2" },
+		});
+	});
+
 	it("reports an unlimited quota through the compact check, consume and receipt", async () => {
 		await publish(
 			catalog([
@@ -174,6 +206,14 @@ localDescribe("unlimited usage items", () => {
 			interval: "day",
 			actor: "integration-test",
 		});
+		await expect(
+			context.repository.usageApi.track(project, {
+				billingAccountId: "controlled",
+				featureId: "api_requests",
+				value: "1",
+				operationId: "controlled:track",
+			}),
+		).rejects.toMatchObject({ code: "FEATURE_OPERATION_UNSUPPORTED" });
 		for (const [thresholdType, thresholdValue] of [
 			["percentage", "80"],
 			["absolute", "5000"],
@@ -306,6 +346,17 @@ localDescribe("unlimited usage items", () => {
 		});
 		expect(decision).toMatchObject({ allowed: true, balance: { granted: "100" } });
 		expect(decision.balance).not.toHaveProperty("unlimited");
+		// A legacy combination must not turn debt-blocked overage into unlimited reporting.
+		await context.sql`INSERT INTO billing_invoices(project_id,customer_id,subscription_id,external_invoice_id,status,currency,provider_created_at,ar)
+			SELECT project_id,customer_id,id,'unpaid','open','usd',now(),'{"due":1,"remaining":25}' FROM subscriptions WHERE external_subscription_id='postpaid:metered:1'`;
+		await expect(
+			context.repository.usageApi.track(project, {
+				billingAccountId: "postpaid",
+				featureId: "api_requests",
+				value: "1",
+				operationId: "legacy-debt",
+			}),
+		).rejects.toMatchObject({ code: "FEATURE_OPERATION_UNSUPPORTED" });
 	});
 
 	it("lifts an account-scoped cap and treats one beside an entity-scoped cap as a mixed scope", async () => {

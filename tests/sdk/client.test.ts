@@ -333,6 +333,30 @@ describe("BillingClient", () => {
 		}
 	});
 
+	it("reports scoped usage to the track endpoint with a stable key", async () => {
+		const requests: Request[] = [];
+		const client = new BillingClient({
+			baseUrl: "https://billing.example",
+			apiKey: "test",
+			fetch: async (input, init) => {
+				requests.push(new Request(input, init));
+				return Response.json({ success: true, data: {} });
+			},
+		});
+		const body = {
+			entityId: "seat",
+			featureId: "tokens",
+			value: "125",
+			dimensions: { gpu: "H100" },
+		};
+		const occurredAt = new Date("2026-12-30T02:00:00.000Z");
+		await client.usage.track({ ...body, billingAccountId: "a/b", occurredAt }, "job");
+		expect(requests).toHaveLength(1);
+		expect(requests[0]?.url).toEndWith("/v1/billing-accounts/a%2Fb/usage/track");
+		expect(requests[0]?.headers.get("idempotency-key")).toBe("job");
+		expect(await requests[0]?.json()).toEqual({ ...body, occurredAt: occurredAt.toISOString() });
+	});
+
 	it("covers reservation lifecycles and native purchase verification with caller-owned keys", async () => {
 		const calls: Request[] = [];
 		const client = new BillingClient({

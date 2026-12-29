@@ -20,7 +20,7 @@ consult the generated contract rather than applying the billing envelope to ever
 This guide covers what every `/v1` call shares, read-only credentials, the backend SDK and the
 admin routes. Each billing topic has its own guide:
 
-- [Metering](metering.md): checks, consumes, reservations, pricing, meter limits, spend and usage
+- [Metering](metering.md): checks, consumes, tracking, reservations, pricing, meter limits, spend and usage
   limits, alerts, usage and invoice reads and operation recovery.
 - [Subscriptions and commercial actions](subscriptions.md): previews and execution, allowances
   across a plan change, Stripe plan-version updates, cancellation and saving a payment method.
@@ -149,8 +149,9 @@ alert: a read-only key used for writes is either a misconfigured tool or a leake
 ## Backend SDK
 
 The separate public [`@quotumapp/sdk`](https://github.com/quotumapp/quotum-js) supports
-account and entity handles, metering, reservations and recovery. The local analytics preview
-adds `account.usage.series` and `account.usage.listEvents`. Public SDK releases pin a merged
+account and entity handles, metering, reservations and recovery. The analytics methods are
+`account.usage.series` and `account.usage.listEvents`. SDK `0.1.0-rc.5` adds
+`account.track` and `account.entity(id).track` for [completed work](metering.md#recording-completed-work). Public SDK releases pin a merged
 API revision and pass packed conformance.
 
 The bundled `usage.seriesPage` returns series data and metadata together. Use `usage.events`
@@ -207,7 +208,7 @@ Checkout creation is not payment confirmation. Access follows verified server ev
 Configure the SDK's `operatorKey` and `actor`. It returns the same safe receipt shape and records
 the operator request. It never sends the uncertain mutation again.
 
-Its `usage.check`, `usage.consume` and `usage.reserve` methods accept `featureId` and `value`,
+Its `usage.check`, `usage.consume`, `usage.track(input, key)` and `usage.reserve` methods accept `featureId` and `value`,
 returning compact public results. `usage.confirm` takes `value`; `usage.release` returns terminal
 state without an authorization verdict. `usage.getReservation(accountId, reservationId)` reads
 current state. Corrections and balance reads retain their existing fields. The bundled client remains distinct from the standalone SDK's automatic retry and recovery

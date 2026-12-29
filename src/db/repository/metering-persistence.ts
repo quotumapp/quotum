@@ -698,6 +698,7 @@ export async function applyMeterLimitConsumption(
 	executor: QueryExecutor,
 	locked: LockedMeterLimitWindow,
 	input: MeterLimitWindowInput & {
+		operation: "consume" | "track";
 		occurredAt: Date | null;
 		metadata: Record<string, unknown>;
 		projectionKey: string;
@@ -736,7 +737,7 @@ export async function applyMeterLimitConsumption(
 		customerId: input.customerId,
 		entityId: input.entityId,
 		rate,
-		operation: "consume",
+		operation: input.operation,
 		quantity: input.quantity,
 		walletQuantity: input.quantity,
 		occurredAt: input.occurredAt,
@@ -2222,7 +2223,7 @@ export async function insertUsageEvent(
 		customerId: string;
 		entityId: string | null;
 		rate: RateDecision;
-		operation: "consume" | "confirm";
+		operation: "consume" | "track" | "confirm";
 		quantity: string;
 		walletQuantity: string;
 		occurredAt: Date | null;

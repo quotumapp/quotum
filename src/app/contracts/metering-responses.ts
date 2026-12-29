@@ -6,6 +6,7 @@ import {
 	envelope,
 	releaseSchema,
 	reserveSchema,
+	trackSchema,
 } from "./usage-api";
 
 /** Authored HTTP wire schemas. Update these with the handlers; OpenAPI is generated from them. */
@@ -53,14 +54,14 @@ const legacyOperationResponseSchema = z.object({
 	success: z.literal(true),
 	data: z.union([
 		z.object({
-			operation: z.enum(["consume", "confirm", "reserve", "release", "correct"]),
+			operation: z.enum(["consume", "track", "confirm", "reserve", "release", "correct"]),
 			operationId: z.string(),
 			status: z.literal("processing"),
 			outcome: z.null(),
 			completedAt: z.null(),
 		}),
 		z.object({
-			operation: z.enum(["consume", "confirm", "reserve", "release", "correct"]),
+			operation: z.enum(["consume", "track", "confirm", "reserve", "release", "correct"]),
 			operationId: z.string(),
 			status: z.literal("completed"),
 			outcome: z.object({
@@ -95,6 +96,7 @@ export const getV1BillingAccountsByBillingAccountIdUsageOperationsByOperationByO
 			legacyOperationResponseSchema.shape.data.options[1].extend({
 				outcome: z.union([
 					consumeSchema,
+					trackSchema,
 					confirmSchema,
 					reserveSchema,
 					releaseSchema,
@@ -108,6 +110,8 @@ export const postV1BillingAccountsByBillingAccountIdUsageCheckResponse200Schema 
 	envelope(checkSchema);
 export const postV1BillingAccountsByBillingAccountIdUsageConsumeResponse200Schema =
 	envelope(consumeSchema);
+export const postV1BillingAccountsByBillingAccountIdUsageTrackResponse200Schema =
+	envelope(trackSchema);
 
 export const postV1BillingAccountsByBillingAccountIdUsageReservationsResponse200Schema =
 	envelope(reserveSchema);

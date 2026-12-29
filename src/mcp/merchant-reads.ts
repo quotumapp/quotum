@@ -62,7 +62,7 @@ const projectionSyncReasons = [
 	"provider_reconciliation",
 	"usage_changed",
 ] as const;
-const usageEventOperations = ["consume", "confirm", "correction"] as const;
+const usageEventOperations = ["consume", "track", "confirm", "correction"] as const;
 
 const referralRoles = ["referrer", "referee"] as const;
 const webhookDeliveryStatuses = ["pending", "processing", "succeeded", "failed"] as const;

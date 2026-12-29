@@ -22,7 +22,7 @@ export function publicOperationLookup(
 	result: UsageOperationLookupResult,
 ): UsageOperationLookupResult {
 	if (
-		["consume", "reserve", "confirm", "release"].includes(result.operation) &&
+		["consume", "track", "reserve", "confirm", "release"].includes(result.operation) &&
 		result.status === "completed" &&
 		!("operationId" in result.outcome)
 	) {
@@ -50,6 +50,8 @@ export interface UsageConsumeInput extends UsageCheckInput {
 	value: string;
 	operationId: string;
 }
+
+export type UsageTrackInput = UsageConsumeInput;
 
 export interface UsageReserveInput extends UsageScope {
 	dimensions?: Dimensions;
@@ -121,6 +123,7 @@ export interface UsageReservation {
 
 export type PublicUsageOutcome =
 	| UsageConsumeResult
+	| UsageTrackResult
 	| UsageReserveResult
 	| UsageConfirmResult
 	| UsageReleaseResult;
@@ -183,11 +186,19 @@ export type UsageConsumeResult = UsageMeteredContext & {
 		  }
 	);
 
+export interface UsageTrackResult extends UsageMeteredContext {
+	operation: "track";
+	operationId: string;
+	receiptId: string;
+	usageEventId: string;
+	recordedAt: string;
+}
+
 export interface UsageReceipt extends UsageMeteredContext {
 	receiptId: string;
 	/** The usage event a correction names, with `recordedAt` as its `originalRecordedAt`. */
 	usageEventId: string;
-	operation: "consume" | "confirm";
+	operation: "consume" | "track" | "confirm";
 	reservationId?: string;
 	operationId: string;
 	billingAccountId: string;
@@ -211,6 +222,7 @@ export interface UsageApiServiceLike {
 	getAccount(project: ProjectInstanceContext, id: string): Promise<BillingAccountRecord>;
 	check(project: ProjectInstanceContext, input: UsageCheckInput): Promise<UsageCheckResult>;
 	consume(project: ProjectInstanceContext, input: UsageConsumeInput): Promise<UsageConsumeResult>;
+	track(project: ProjectInstanceContext, input: UsageTrackInput): Promise<UsageTrackResult>;
 	reserve(project: ProjectInstanceContext, input: UsageReserveInput): Promise<UsageReserveResult>;
 	confirm(project: ProjectInstanceContext, input: UsageConfirmInput): Promise<UsageConfirmResult>;
 	release(project: ProjectInstanceContext, input: UsageFinalizeInput): Promise<UsageReleaseResult>;

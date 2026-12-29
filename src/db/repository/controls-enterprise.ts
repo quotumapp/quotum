@@ -1536,7 +1536,7 @@ export function recordedControlConsumptionSql(
 			AND (policy.entity_id IS NULL OR event.entity_id = policy.entity_id)
 			AND ${eventInControlReachSql()}
 			AND ${recordedInWindowSql(input.windowStartAt, input.windowEndAt)}
-			AND (event.operation = 'consume' OR NOT ${chargedToEarlierWindowSql()})
+			AND (event.operation IN ('consume', 'track') OR NOT ${chargedToEarlierWindowSql()})
 	), 0) END`;
 }
 

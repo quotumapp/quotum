@@ -14,6 +14,37 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Tracking completed usage
+
+From v0.49.0 the operation and quantity checks on `usage_events` change in
+`003_metering_and_pricing.sql`. A populated v0.48.0 database needs a backup and fresh restore.
+No row conversion, new settings or historical usage replay is required.
+
+1. Stop all writers and workers. Follow steps 1 and 2 of the
+   [fresh baseline restore](#stored-job-provider-identity) to take a backup and migrate an
+   empty database. Keep the original database and backup intact.
+2. Generate the restore list in step 4. Before loading data, compare the dump's
+   `usage_events_YYYY_MM` entries with the new database's partitions. Follow the
+   [calendar-month guidance](#upgrading-a-populated-deployment-to-v0220) to create missing
+   partitions for historical data. Omit only entries verified empty. Run the restore command
+   in step 4 using the checked list.
+3. Keep the service stopped. Compare table counts as in step 6, including accounts,
+   subscriptions, plan versions, price components, usage events, windows and idempotency
+   claims. Compare receipt snapshots and run `quotum migrate status`. On an isolated copy,
+   recover a known consumption result with its original key and verify one new tracking
+   operation and its replay.
+4. Upgrade readers before enabling tracking. Account and project history, including merchant
+   reads, can return `operation: "track"`. Receipt and recovery responses also gain this
+   operation. A strict v0.48.0 client can reject a whole page containing one tracked event.
+   Update generated clients and exhaustive operation switches and check a mixed history page
+   on the isolated copy.
+5. Only after these checks pass, start the matching API and workers and confirm `/ready`
+   before admitting traffic.
+
+To roll back, stop writes and restore the old backup with the old binaries. Reconcile
+every write and provider effect since backup before reopening. The old baseline cannot
+accept events with `operation = 'track'`.
+
 ## Subscription schedules
 
 From v0.46.0, `migrations/003_metering_and_pricing.sql` changes the commercial intent check

@@ -35,6 +35,7 @@ function source(overrides: Partial<MeterLimitRow>): MeterLimitRow {
 		subscription_id: "sub-1",
 		plan_grant_id: null,
 		quantity: "100.000000000",
+		overage_suspended: false,
 		overage_policy: "blocked",
 		reset_interval: "day",
 		reset_interval_count: 1,

@@ -330,6 +330,18 @@ describe("MCP tools", () => {
 		expect(calls).toHaveLength(3);
 	});
 
+	it("filters recorded usage by track without adding a usage write", async () => {
+		const event = { id: "event-1", operation: "track", quantity: "1" };
+		const { client, calls } = await connect(() => okPage([event]));
+		const result = await client.callTool({
+			name: "list_usage_events",
+			arguments: { billingAccountId: "account-1", operation: "track" },
+		});
+		expect(toolJson(result)).toEqual({ data: [event], nextCursor: null });
+		expect(calls.map((call) => new URL(call.url).searchParams.get("operation"))).toEqual(["track"]);
+		expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain("track_usage");
+	});
+
 	it("preserves entity scope when looking up a consume operation", async () => {
 		const { client, calls } = await connect(() =>
 			ok({ operation: "consume", operationId: "job-1", status: "processing" }),
@@ -364,12 +376,13 @@ describe("MCP tools", () => {
 		expect(body.operations).toEqual([
 			{ operation: "reserve", operationId: "key-1", status: "processing" },
 		]);
-		expect(body.notFound).toHaveLength(4);
+		expect(body.notFound).toHaveLength(5);
 		expect(
 			calls.every((call) => new URL(call.url).searchParams.get("entityId") === "workspace/1"),
 		).toBe(true);
 		expect(calls.map((call) => new URL(call.url).pathname.split("/").at(-2))).toEqual([
 			"consume",
+			"track",
 			"reserve",
 			"confirm",
 			"release",

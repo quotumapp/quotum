@@ -5,6 +5,7 @@ import {
 	type UsageCheckInput,
 	type UsageCheckResult,
 	type UsageConsumeInput,
+	type UsageTrackInput,
 	usageContext,
 	usageVerdict,
 } from "../../billing/usage-api";
@@ -95,7 +96,11 @@ export class UsageApiRepository extends RepositoryModule implements UsageApiServ
 		};
 	}
 
+	async track(project: ProjectInstanceContext, input: UsageTrackInput) {
+		return this.metering.recordPublic(project, input, "track");
+	}
+
 	async consume(project: ProjectInstanceContext, input: UsageConsumeInput) {
-		return this.metering.consumePublic(project, input);
+		return this.metering.recordPublic(project, input, "consume");
 	}
 }

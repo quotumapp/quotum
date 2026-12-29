@@ -287,6 +287,7 @@
         "schema": {
           "enum": [
             "consume",
+            "track",
             "reserve",
             "confirm",
             "release",
@@ -794,6 +795,7 @@
         "schema": {
           "enum": [
             "consume",
+            "track",
             "confirm",
             "correction"
           ],
@@ -22308,6 +22310,7 @@
                 "operation": {
                   "enum": [
                     "consume",
+                    "track",
                     "confirm",
                     "correction"
                   ],
@@ -24734,6 +24737,7 @@
                 "operation": {
                   "enum": [
                     "consume",
+                    "track",
                     "confirm",
                     "correction"
                   ],
@@ -24813,6 +24817,7 @@
                   "operation": {
                     "enum": [
                       "consume",
+                      "track",
                       "confirm",
                       "reserve",
                       "release",
@@ -24850,6 +24855,7 @@
                   "operation": {
                     "enum": [
                       "consume",
+                      "track",
                       "confirm",
                       "reserve",
                       "release",
@@ -25349,6 +25355,219 @@
                             "type": "object"
                           }
                         ]
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "balance": {
+                            "properties": {
+                              "available": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "consumed": {
+                                "type": "string"
+                              },
+                              "featureId": {
+                                "type": "string"
+                              },
+                              "granted": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "held": {
+                                "type": "string"
+                              },
+                              "scope": {
+                                "enum": [
+                                  "account",
+                                  "entity"
+                                ],
+                                "type": "string"
+                              },
+                              "unit": {
+                                "type": "string"
+                              },
+                              "unlimited": {
+                                "enum": [
+                                  true
+                                ],
+                                "type": "boolean"
+                              },
+                              "windowEndAt": {
+                                "type": "string"
+                              },
+                              "windowStartAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "featureId",
+                              "unit",
+                              "granted",
+                              "consumed",
+                              "held",
+                              "available"
+                            ],
+                            "type": "object"
+                          },
+                          "entityId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "featureId": {
+                            "type": "string"
+                          },
+                          "operation": {
+                            "enum": [
+                              "track"
+                            ],
+                            "type": "string"
+                          },
+                          "operationId": {
+                            "type": "string"
+                          },
+                          "pricing": {
+                            "properties": {
+                              "amountMinor": {
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "dimensions": {
+                                "additionalProperties": {
+                                  "anyOf": [
+                                    {
+                                      "maxLength": 120,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "integer"
+                                    },
+                                    {
+                                      "type": "boolean"
+                                    }
+                                  ]
+                                },
+                                "type": "object"
+                              },
+                              "multipliers": {
+                                "items": {
+                                  "properties": {
+                                    "factor": {
+                                      "maxLength": 80,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "key",
+                                    "factor"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "ratePerUnit": {
+                                "maxLength": 80,
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "revision": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "rule": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "dimensions",
+                              "rule",
+                              "ratePerUnit",
+                              "multipliers",
+                              "revision"
+                            ],
+                            "type": "object"
+                          },
+                          "rated": {
+                            "properties": {
+                              "featureId": {
+                                "type": "string"
+                              },
+                              "unit": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "featureId",
+                              "unit",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          "receiptId": {
+                            "type": "string"
+                          },
+                          "recordedAt": {
+                            "type": "string"
+                          },
+                          "usage": {
+                            "properties": {
+                              "featureId": {
+                                "type": "string"
+                              },
+                              "unit": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "featureId",
+                              "unit",
+                              "value"
+                            ],
+                            "type": "object"
+                          },
+                          "usageEventId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "featureId",
+                          "entityId",
+                          "usage",
+                          "rated",
+                          "balance",
+                          "operation",
+                          "operationId",
+                          "receiptId",
+                          "usageEventId",
+                          "recordedAt"
+                        ],
+                        "type": "object"
                       },
                       {
                         "anyOf": [
@@ -37664,6 +37883,234 @@
                 "type": "object"
               }
             ]
+          },
+          "success": {
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success",
+          "data"
+        ],
+        "type": "object"
+      },
+      "postV1BillingAccountsByBillingAccountIdUsageTrackResponse200": {
+        "properties": {
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "balance": {
+                "properties": {
+                  "available": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "consumed": {
+                    "type": "string"
+                  },
+                  "featureId": {
+                    "type": "string"
+                  },
+                  "granted": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "held": {
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "account",
+                      "entity"
+                    ],
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "unlimited": {
+                    "enum": [
+                      true
+                    ],
+                    "type": "boolean"
+                  },
+                  "windowEndAt": {
+                    "type": "string"
+                  },
+                  "windowStartAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "featureId",
+                  "unit",
+                  "granted",
+                  "consumed",
+                  "held",
+                  "available"
+                ],
+                "type": "object"
+              },
+              "entityId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "featureId": {
+                "type": "string"
+              },
+              "operation": {
+                "enum": [
+                  "track"
+                ],
+                "type": "string"
+              },
+              "operationId": {
+                "type": "string"
+              },
+              "pricing": {
+                "properties": {
+                  "amountMinor": {
+                    "type": "string"
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "dimensions": {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "maxLength": 120,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "type": "object"
+                  },
+                  "multipliers": {
+                    "items": {
+                      "properties": {
+                        "factor": {
+                          "maxLength": 80,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "key": {
+                          "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "factor"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "ratePerUnit": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "rule": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "dimensions",
+                  "rule",
+                  "ratePerUnit",
+                  "multipliers",
+                  "revision"
+                ],
+                "type": "object"
+              },
+              "rated": {
+                "properties": {
+                  "featureId": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "featureId",
+                  "unit",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "receiptId": {
+                "type": "string"
+              },
+              "recordedAt": {
+                "type": "string"
+              },
+              "usage": {
+                "properties": {
+                  "featureId": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "featureId",
+                  "unit",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "usageEventId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "featureId",
+              "entityId",
+              "usage",
+              "rated",
+              "balance",
+              "operation",
+              "operationId",
+              "receiptId",
+              "usageEventId",
+              "recordedAt"
+            ],
+            "type": "object"
           },
           "success": {
             "enum": [
@@ -95222,6 +95669,7 @@
                         "operation": {
                           "enum": [
                             "consume",
+                            "track",
                             "confirm"
                           ],
                           "type": "string"
@@ -96477,6 +96925,164 @@
           "insights"
         ],
         "x-quotum-credential-access": "read_only"
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/usage/track": {
+      "post": {
+        "operationId": "postV1BillingAccountsByBillingAccountIdUsageTrack",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey2"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "dimensions": {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "maxLength": 120,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "type": "object"
+                  },
+                  "entityId": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                    "type": "string"
+                  },
+                  "featureId": {
+                    "maxLength": 120,
+                    "minLength": 1,
+                    "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                    "type": "string"
+                  },
+                  "occurredAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "value": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "pattern": "^\\d+(?:\\.\\d+)?$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "featureId",
+                  "value"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/postV1BillingAccountsByBillingAccountIdUsageTrackResponse200"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "RateLimit-Remaining": {
+                "description": "Requests remaining in the current rate-limit window.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Absolute ISO timestamp when the current rate-limit window resets.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "POST /v1/billing-accounts/{billingAccountId}/usage/track",
+        "tags": [
+          "metering"
+        ]
       }
     },
     "/v1/catalog": {

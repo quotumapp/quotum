@@ -214,7 +214,7 @@ export async function runUsageOperation<T extends StoredOutcome, P = undefined>(
 		);
 	}
 	const [customer] = await Promise.all([
-		operation === "consume" || operation === "reserve"
+		operation === "consume" || operation === "track" || operation === "reserve"
 			? resolveUsageCustomer(executor, projectId, scope.billingAccountId)
 			: executeOne<{ id: string }>(
 					executor,

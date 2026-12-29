@@ -124,6 +124,7 @@ describeLocalPostgres(describe, describe.skip)("meter-limit database clock", () 
 				const locked = await lockMeterLimitWindow(tx as unknown as QueryExecutor, input);
 				return applyMeterLimitConsumption(tx as unknown as QueryExecutor, locked, {
 					...input,
+					operation: "consume",
 					occurredAt: null,
 					metadata: {},
 					projectionKey: key,

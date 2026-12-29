@@ -36,6 +36,49 @@ localDescribe("spend controls over volume-priced overage", () => {
 		await context.sql.close();
 	});
 
+	it("seeds a new usage cap from tracked quantity and keeps the original receipt recoverable", async () => {
+		const account = "cap-after-track";
+		await seedOverageSubscriber(context.sql, {
+			account,
+			provider: "stripe",
+			pricingModel: "volume",
+		});
+		const input = {
+			billingAccountId: account,
+			featureId: overageFeatureKey(account),
+			value: "125",
+			operationId: "completed",
+		};
+		const { usageApi } = context.repository;
+		const original = await usageApi.track(project, input);
+		const limit = () =>
+			context.repository.controlsEnterprise.upsertControl(project, {
+				billingAccountId: account,
+				controlKind: "usage_limit",
+				featureKey: input.featureId,
+				limitValue: "300",
+				interval: "month",
+				actor: "test",
+			});
+		expect(await limit()).toMatchObject({ consumedValue: "125" });
+		expect(await usageApi.track(project, input)).toEqual(original);
+		await expect(
+			usageApi.track(project, { ...input, operationId: "later", value: "1" }),
+		).rejects.toMatchObject({ code: "FEATURE_OPERATION_UNSUPPORTED" });
+		// Open the control window so the correction also exercises its persisted count.
+		expect(await consume(account, "1", "authorized")).toMatchObject({ allowed: true });
+		await context.repository.correctUsage(project, {
+			billingAccountId: account,
+			originalUsageEventId: original.usageEventId,
+			originalRecordedAt: new Date(original.recordedAt),
+			quantity: "125",
+			actor: "test",
+			reason: "duplicate",
+			idempotencyKey: "reverse",
+		});
+		expect(await limit()).toMatchObject({ consumedValue: "1" });
+	});
+
 	it("enforces new controls when the API clock trails the database", async () => {
 		const account = "clock-skew";
 		await seedOverageSubscriber(context.sql, {
@@ -44,6 +87,15 @@ localDescribe("spend controls over volume-priced overage", () => {
 			pricingModel: "volume",
 		});
 		await upsertSpendLimit(account, "200");
+		// Even a unit inside the included allowance cannot opt out of the spend cap.
+		await expect(
+			context.repository.usageApi.track(project, {
+				billingAccountId: account,
+				featureId: overageFeatureKey(account),
+				value: "1",
+				operationId: "capped",
+			}),
+		).rejects.toMatchObject({ code: "FEATURE_OPERATION_UNSUPPORTED" });
 		setSystemTime(new Date(Date.now() - 60_000));
 		try {
 			expect(await consume(account, "125", "first")).toMatchObject({ allowed: true });

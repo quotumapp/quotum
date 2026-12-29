@@ -28,7 +28,7 @@ describe("the usage a limit's new window starts from", () => {
 		expect(probe).toContain("charged.window_start_at");
 	});
 
-	it("leaves a plain consumption out of the lookup and keeps it for the rest", () => {
+	it("skips hold lookups for consume and track only", () => {
 		const seed = renderDrizzleSql(
 			recordedControlConsumptionSql(
 				{ ...scope, windowEndAt: "2026-02-01T00:00:00.000Z" },
@@ -36,7 +36,7 @@ describe("the usage a limit's new window starts from", () => {
 			),
 		);
 		expect(seed).toContain(
-			"event.operation = 'consume' OR NOT (policy.interval <> 'lifetime' AND EXISTS (",
+			"event.operation IN ('consume', 'track') OR NOT (policy.interval <> 'lifetime' AND EXISTS (",
 		);
 		expect(seed).toContain("policy.control_kind = 'usage_limit'");
 	});

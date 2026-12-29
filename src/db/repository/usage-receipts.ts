@@ -7,6 +7,7 @@ import {
 	type UsageDeductionPage,
 	type UsageReceipt,
 	type UsageReceiptInput,
+	type UsageTrackResult,
 	usageContext,
 	usageVerdict,
 } from "../../billing/usage-api";
@@ -72,11 +73,15 @@ export async function persistUsageReceipt(
 	input: UsageConsumeInput,
 	unit: string,
 	result: ConsumeUsageResult,
-): Promise<UsageConsumeResult> {
+	operation: "consume" | "track",
+): Promise<UsageConsumeResult | UsageTrackResult> {
 	const context = usageContext(input, unit, result);
 	const verdict = usageVerdict(result);
-	const identity = { operation: "consume" as const, operationId: input.operationId };
-	if (!verdict.allowed) return { ...context, ...identity, ...verdict };
+	const operationId = input.operationId;
+	if (!verdict.allowed) {
+		if (operation === "track") throw new Error("A post-fact operation cannot be denied");
+		return { ...context, operation, operationId, ...verdict };
+	}
 	if (
 		result.usageEventId === null ||
 		result.recordedAt === null ||
@@ -87,7 +92,8 @@ export async function persistUsageReceipt(
 	const id = receiptId(result.usageEventId, result.recordedAtExact);
 	const receipt: UsageReceipt = {
 		...context,
-		...identity,
+		operation,
+		operationId,
 		receiptId: id,
 		usageEventId: result.usageEventId,
 		billingAccountId: input.billingAccountId,
@@ -106,14 +112,16 @@ export async function persistUsageReceipt(
 	`,
 	);
 	if (saved === null) throw new Error("Usage receipt could not be persisted");
-	return {
+	const accepted = {
 		...context,
-		...identity,
-		allowed: true,
+		operationId,
 		receiptId: id,
 		usageEventId: result.usageEventId,
 		recordedAt: result.recordedAt,
 	};
+	return operation === "track"
+		? { ...accepted, operation }
+		: { ...accepted, operation, allowed: true };
 }
 
 export class UsageReceiptRepository extends RepositoryModule {

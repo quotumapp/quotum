@@ -20,6 +20,8 @@ export interface MeterLimitRow {
 	plan_grant_id: string | null;
 	quantity: unknown;
 	overage_policy: "blocked" | "allowed";
+	/** A delinquent subscription must not qualify for track via an older unlimited add-on. */
+	overage_suspended: boolean;
 	reset_interval: CadenceUnit;
 	reset_interval_count: number;
 	billing_interval: CadenceUnit | null;
@@ -63,6 +65,7 @@ export function queryMeterLimitRows(
 				plan_grant_id,
 				quantity,
 				overage_policy,
+				(subscription_id IS NOT NULL AND source_plan.postpaid AND overage_policy = 'blocked') AS overage_suspended,
 				reset_interval,
 				reset_interval_count,
 				billing_interval,
@@ -172,6 +175,7 @@ export function queryMeterLimitRows(
 			) sources
 			CROSS JOIN LATERAL (
 				SELECT version.plan_kind, item.allocation_scope, plan.key AS plan_key,
+					item.overage_policy = 'allowed' AS postpaid,
 					version.version AS plan_version
 				FROM plan_items item
 				JOIN plan_versions version

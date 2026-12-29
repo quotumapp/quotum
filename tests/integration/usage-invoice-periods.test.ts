@@ -81,6 +81,14 @@ localDescribe("Usage invoice period materialization", () => {
 			});
 		await context.sql`INSERT INTO billing_invoices(project_id,customer_id,subscription_id,external_invoice_id,status,currency,provider_created_at,ar)
  SELECT project_id,customer_id,id,'in_overdue','open','usd',now(),'{"due":1,"remaining":25}' FROM subscriptions WHERE provider='stripe'`;
+		await expect(
+			context.repository.usageApi.track(project, {
+				billingAccountId: account,
+				featureId: overageFeatureKey(account),
+				value: "1",
+				operationId: "overdue",
+			}),
+		).rejects.toMatchObject({ code: "FEATURE_OPERATION_UNSUPPORTED" });
 		expect(await use("25", "included")).toMatchObject({ allowed: true });
 		expect(await use("1", "postpaid")).toMatchObject({ allowed: false });
 		await context.sql`UPDATE billing_invoices SET status='paid' WHERE external_invoice_id='in_overdue'`;
@@ -208,29 +216,31 @@ localDescribe("Usage invoice period materialization", () => {
 		).toBe(0);
 	});
 
-	it("reassigns the first 25 included units on a closed-period dimensional correction", async () => {
-		await context.sql`UPDATE price_components SET rating_policy='{"dimensions":[{"key":"spot","type":"boolean","values":[true,false]}],"multipliers":[{"key":"spot","when":{"spot":true},"factor":"0.3"}]}' WHERE component_kind='metered_overage'`;
-		const subject = { billingAccountId: account, featureKey: overageFeatureKey(account) };
-		const first = await context.repository.consumeUsage(project, {
-			...subject,
-			quantity: "25",
-			dimensions: { spot: false },
-			idempotencyKey: "first",
+	for (const operation of ["consume", "track"] as const)
+		it(`reassigns the first 25 included units on a closed-period dimensional ${operation} correction`, async () => {
+			await context.sql`UPDATE price_components SET rating_policy='{"dimensions":[{"key":"spot","type":"boolean","values":[true,false]}],"multipliers":[{"key":"spot","when":{"spot":true},"factor":"0.3"}]}' WHERE component_kind='metered_overage'`;
+			const subject = { billingAccountId: account, featureId: overageFeatureKey(account) };
+			const first = await context.repository.usageApi[operation](project, {
+				...subject,
+				value: "25",
+				dimensions: { spot: false },
+				operationId: "first",
+			});
+			if ("allowed" in first && !first.allowed) throw new Error("Expected metered usage");
+			const next = { ...subject, value: "100", dimensions: { spot: true }, operationId: "second" };
+			const second = await context.repository.usageApi[operation](project, next);
+			expect(second).toMatchObject({ operation, pricing: { dimensions: { spot: true } } });
+			await expect(
+				context.repository.usageApi[operation](project, { ...next, dimensions: { spot: false } }),
+			).rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+			await closeUsageWindows(context.sql);
+			const claim = await context.repository.materializeAndClaimUsageInvoicePeriods("worker", 10);
+			expect(claim.jobs).toHaveLength(1);
+			expect((await periodRows())[0]).toMatchObject({ amount_minor: "15" });
+			if (!first.usageEventId || !first.recordedAt) throw new Error("Missing receipt");
+			await correctTen({ usageEventId: first.usageEventId, recordedAt: first.recordedAt });
+			expect((await adjustmentRows())[0]).toMatchObject({ amount_minor: "-1" });
 		});
-		await context.repository.consumeUsage(project, {
-			...subject,
-			quantity: "100",
-			dimensions: { spot: true },
-			idempotencyKey: "second",
-		});
-		await closeUsageWindows(context.sql);
-		const claim = await context.repository.materializeAndClaimUsageInvoicePeriods("worker", 10);
-		expect(claim.jobs).toHaveLength(1);
-		expect((await periodRows())[0]).toMatchObject({ amount_minor: "15" });
-		if (!first.usageEventId || !first.recordedAt) throw new Error("Missing receipt");
-		await correctTen({ usageEventId: first.usageEventId, recordedAt: first.recordedAt });
-		expect((await adjustmentRows())[0]).toMatchObject({ amount_minor: "-1" });
-	});
 	it("adjusts the aggregate period when the worker materializes it before a correction", async () => {
 		const original = await consumeRegion("us");
 		await consumeRegion("eu");
