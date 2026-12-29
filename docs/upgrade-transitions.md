@@ -22,6 +22,12 @@ Stop all writers and workers and follow steps 1, 2, 4 and 6 of the
 [fresh baseline restore](#stored-job-provider-identity). Keep the original database and
 backup intact. No row conversion, new settings or historical usage replay is required.
 
+Upgrade readers before enabling the first tracking writer. Account and project history
+can return `operation: "track"`, including through merchant reads. Receipt and recovery
+responses also gain this operation. A strict client built against v0.48.0 can reject a
+whole page containing one tracked event. Update generated clients and exhaustive operation
+switches, then verify a mixed history page with both consumption and tracking.
+
 Before cutover compare accounts, subscriptions, plan versions, price components, usage
 events (including receipt snapshots), windows and idempotency claims. Verify the migration
 status and recover a known consumption result with its original key. Test a new tracking

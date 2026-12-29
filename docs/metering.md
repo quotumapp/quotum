@@ -102,7 +102,31 @@ Authorization: Bearer <full-project-key>
 Idempotency-Key: render-742
 Content-Type: application/json
 
-{"featureId":"gpu_seconds","value":"12.5","entityId":"team-a","dimensions":{"gpu":"H100"}}
+{"featureId":"gpu_seconds","value":"12.5","entityId":"team-a"}
+```
+
+For example, the first report on an unlimited meter can return the following result.
+The two opaque IDs are abbreviated.
+
+```json
+{
+  "success": true,
+  "data": {
+    "operation": "track",
+    "operationId": "render-742",
+    "featureId": "gpu_seconds",
+    "entityId": "team-a",
+    "usage": { "featureId": "gpu_seconds", "unit": "second", "value": "12.5" },
+    "rated": { "featureId": "gpu_seconds", "unit": "second", "value": "12.5" },
+    "balance": {
+      "featureId": "gpu_seconds", "unit": "second", "unlimited": true,
+      "granted": null, "consumed": "12.5", "held": "0", "available": null
+    },
+    "receiptId": "receipt-example",
+    "usageEventId": "event-example",
+    "recordedAt": "2026-12-30T00:01:00.000Z"
+  }
+}
 ```
 
 The account and optional entity must exist. Use a positive decimal string at the feature's
