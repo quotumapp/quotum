@@ -16,22 +16,31 @@ arrive as incremental migrations and this procedure is no longer part of an upgr
 
 ## Tracking completed usage
 
-The v0.49.0 candidate changes the operation and quantity checks on `usage_events` in
+From v0.49.0 the operation and quantity checks on `usage_events` change in
 `003_metering_and_pricing.sql`. A populated v0.48.0 database needs a backup and fresh restore.
-Stop all writers and workers and follow steps 1, 2, 4 and 6 of the
-[fresh baseline restore](#stored-job-provider-identity). Keep the original database and
-backup intact. No row conversion, new settings or historical usage replay is required.
+No row conversion, new settings or historical usage replay is required.
 
-Upgrade readers before enabling the first tracking writer. Account and project history
-can return `operation: "track"`, including through merchant reads. Receipt and recovery
-responses also gain this operation. A strict client built against v0.48.0 can reject a
-whole page containing one tracked event. Update generated clients and exhaustive operation
-switches, then verify a mixed history page with both consumption and tracking.
+1. Stop all writers and workers. Follow steps 1 and 2 of the
+   [fresh baseline restore](#stored-job-provider-identity) to take a backup and migrate an
+   empty database. Keep the original database and backup intact.
+2. Generate the restore list in step 4. Before loading data, compare the dump's
+   `usage_events_YYYY_MM` entries with the new database's partitions. Follow the
+   [calendar-month guidance](#upgrading-a-populated-deployment-to-v0220) to create missing
+   partitions for historical data. Omit only entries verified empty. Run the restore command
+   in step 4 using the checked list.
+3. Keep the service stopped. Compare table counts as in step 6, including accounts,
+   subscriptions, plan versions, price components, usage events, windows and idempotency
+   claims. Compare receipt snapshots and run `quotum migrate status`. On an isolated copy,
+   recover a known consumption result with its original key and verify one new tracking
+   operation and its replay.
+4. Upgrade readers before enabling tracking. Account and project history, including merchant
+   reads, can return `operation: "track"`. Receipt and recovery responses also gain this
+   operation. A strict v0.48.0 client can reject a whole page containing one tracked event.
+   Update generated clients and exhaustive operation switches and check a mixed history page
+   on the isolated copy.
+5. Only after these checks pass, start the matching API and workers and confirm `/ready`
+   before admitting traffic.
 
-Before cutover compare accounts, subscriptions, plan versions, price components, usage
-events (including receipt snapshots), windows and idempotency claims. Verify the migration
-status and recover a known consumption result with its original key. Test a new tracking
-key and its replay on an isolated copy. Start matching API and worker binaries together.
 To roll back, stop writes and restore the old backup with the old binaries. Reconcile
 every write and provider effect since backup before reopening. The old baseline cannot
 accept events with `operation = 'track'`.

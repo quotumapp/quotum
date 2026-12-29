@@ -105,7 +105,7 @@ Content-Type: application/json
 {"featureId":"gpu_seconds","value":"12.5","entityId":"team-a"}
 ```
 
-For example, the first report on an unlimited meter can return the following result.
+For example, the first report for a team on an unlimited account meter can return the following result.
 The two opaque IDs are abbreviated.
 
 ```json
@@ -119,7 +119,7 @@ The two opaque IDs are abbreviated.
     "usage": { "featureId": "gpu_seconds", "unit": "second", "value": "12.5" },
     "rated": { "featureId": "gpu_seconds", "unit": "second", "value": "12.5" },
     "balance": {
-      "featureId": "gpu_seconds", "unit": "second", "unlimited": true,
+      "featureId": "gpu_seconds", "unit": "second", "scope": "account", "unlimited": true,
       "granted": null, "consumed": "12.5", "held": "0", "available": null
     },
     "receiptId": "receipt-example",

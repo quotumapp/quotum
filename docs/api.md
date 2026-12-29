@@ -150,7 +150,7 @@ alert: a read-only key used for writes is either a misconfigured tool or a leake
 
 The separate public [`@quotumapp/sdk`](https://github.com/quotumapp/quotum-js) supports
 account and entity handles, metering, reservations and recovery. The analytics methods are
-`account.usage.series` and `account.usage.listEvents`. The local SDK rc.5 preview adds
+`account.usage.series` and `account.usage.listEvents`. SDK `0.1.0-rc.5` adds
 `account.track` and `account.entity(id).track` for [completed work](metering.md#recording-completed-work). Public SDK releases pin a merged
 API revision and pass packed conformance.
 
