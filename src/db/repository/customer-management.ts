@@ -284,6 +284,10 @@ export class CustomerManagement extends RepositoryModule {
  WHERE project_id=${pid} AND customer_id=${owner.id} AND id=${entity.id} RETURNING id::text,${entityFields}`,
 			);
 			if (!row) stale();
+			if (edit.action === "archive")
+				await tx.execute(
+					sql`UPDATE customer_sessions SET revoked_at=clock_timestamp() WHERE project_id=${pid} AND customer_id=${owner.id} AND entity_id=${entity.id} AND revoked_at IS NULL`,
+				);
 			await audit(tx, pid, owner.id, `entity.${edit.action}:${entity.id}`, actor, row.version);
 			return row;
 		});

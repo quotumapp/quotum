@@ -89,6 +89,7 @@ import { ControlsEnterpriseRepository } from "./repository/controls-enterprise";
 import { CoreBillingRepository } from "./repository/core";
 import { CustomerErasureRepository } from "./repository/customer-erasures";
 import { CustomerManagement } from "./repository/customer-management";
+import { CustomerSessionRepository } from "./repository/customer-sessions";
 import { DomainEventDeliveryRepository } from "./repository/domain-events";
 import { GoogleBillingRepository } from "./repository/google";
 import { BillingInsightsRepository } from "./repository/insights";
@@ -269,6 +270,7 @@ export class BillingRepository {
 	private readonly catalog: CatalogControlPlane;
 	readonly customers: CustomerManagement;
 	readonly controlsEnterprise: ControlsEnterpriseRepository;
+	readonly customerSessions: CustomerSessionRepository;
 	readonly usageApi: UsageApiRepository;
 	readonly promotions: PromotionRepository;
 	readonly applePromotions: ApplePromotionRepository;
@@ -310,6 +312,7 @@ export class BillingRepository {
 		this.catalog = new CatalogControlPlane(database);
 		this.customers = new CustomerManagement(database);
 		this.controlsEnterprise = new ControlsEnterpriseRepository(database);
+		this.customerSessions = new CustomerSessionRepository(database);
 		this.usageApi = new UsageApiRepository(database);
 		this.promotions = new PromotionRepository(database);
 		this.applePromotions = new ApplePromotionRepository(database);
@@ -1303,7 +1306,9 @@ export class BillingRepository {
 	}
 
 	async runMeteringMaintenance(limit: number, options?: { retentionBudgetMs?: number }) {
-		return await this.metering.runMaintenance(limit, options);
+		const result = await this.metering.runMaintenance(limit, options);
+		await this.customerSessions.purge(limit);
+		return result;
 	}
 
 	async ensureUsageEventPartitions(

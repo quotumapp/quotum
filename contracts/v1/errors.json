@@ -172,6 +172,7 @@
         "src/db/repository/controls-enterprise.ts",
         "src/db/repository/customer-erasures.ts",
         "src/db/repository/customer-management.ts",
+        "src/db/repository/customer-sessions.ts",
         "src/db/repository/identities.ts",
         "src/db/repository/insights.ts",
         "src/db/repository/invoicing.ts",
@@ -256,6 +257,7 @@
       "code": "BILLING_PROJECT_CONTEXT_UNAVAILABLE",
       "sources": [
         "src/app.ts",
+        "src/app/customer-session-routes.ts",
         "src/app/webhook-routes.ts"
       ]
     },
@@ -556,6 +558,18 @@
       ]
     },
     {
+      "code": "CUSTOMER_SESSION_INVALID",
+      "sources": [
+        "src/db/repository/customer-sessions.ts"
+      ]
+    },
+    {
+      "code": "CUSTOMER_SESSION_SCOPE",
+      "sources": [
+        "src/app/customer-session-routes.ts"
+      ]
+    },
+    {
       "code": "CUSTOMER_VERSION_CONFLICT",
       "sources": [
         "src/db/repository/customer-management.ts"
@@ -617,6 +631,7 @@
       "sources": [
         "src/db/repository/controls-enterprise.ts",
         "src/db/repository/customer-management.ts",
+        "src/db/repository/customer-sessions.ts",
         "src/db/repository/metering-persistence.ts"
       ]
     },

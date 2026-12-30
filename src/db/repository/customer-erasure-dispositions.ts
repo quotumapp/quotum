@@ -27,6 +27,7 @@ export const customerErasureDispositions = {
 		kind: "retain",
 		reason: "Currency decision and operator audit, without customer contact details",
 	},
+	customer_sessions: { kind: "delete" },
 	customer_changes: { kind: "delete" },
 	customer_erasures: { kind: "retain", reason: "the receipt of the erasure itself" },
 	provider_customers: { kind: "delete" },
@@ -174,6 +175,7 @@ const ofAccount = (context: CustomerErasureContext) =>
 const digestOfId = drizzleSql`encode(sha256(convert_to(target.id::text, 'UTF8')), 'hex')`;
 
 export const deleteBatches: CustomerErasureBatch[] = [
+	deleteBatch("customer_sessions", ofCustomer),
 	deleteBatch("customer_changes", ofCustomer),
 	deleteBatch("projection_sync_jobs", ofCustomer),
 	deleteBatch("domain_events", ofCustomer),

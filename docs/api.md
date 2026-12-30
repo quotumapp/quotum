@@ -146,6 +146,53 @@ level with the required `x-billing-credential-access` header (`full` or `read_on
 `Read-only project credential refused`, with the project instance, method and route. It is worth an
 alert: a read-only key used for writes is either a misconfigured tool or a leaked key being probed.
 
+## Customer sessions
+
+Use a customer session to show billing data in your own web app. Authenticate the user on
+your backend and authorize the account and optional entity there. Use a full project
+credential for all three operations under
+`/v1/billing-accounts/{billingAccountId}/customer-sessions`.
+
+| Method and suffix | Request and result |
+| --- | --- |
+| `POST` on the collection | Send `{"origin":"https://app.example.com"}` and optionally `entityId`. Requires an existing account and an active entity belonging to it when specified. |
+| `POST /{sessionId}/refresh` | Send `{"refreshToken":"<current refresh token>"}` to replace both tokens. |
+| `DELETE /{sessionId}` | Revoke on logout or loss of application access. Repeating the request returns `{"success":true,"data":{"revoked":true}}`. |
+
+Create and refresh return `sessionId`, `accessToken`, `accessExpiresAt`, `refreshToken` and
+`expiresAt` in `data`. Keep the refresh token on your backend. Return only the ID, access
+token and access expiry to the signed-in browser. Keep these in memory and out of URLs and
+logs. Use a canonical HTTPS origin including any nondefault port, without a path, trailing
+slash or wildcard. Choose it from trusted application configuration.
+
+Access lasts up to five minutes. Rotation invalidates the old access token immediately
+and never extends the 24-hour session lifetime. Serialize refreshes across tabs and backend
+instances. Reuse of a spent refresh token revokes the entire session, including its latest
+tokens. Never automatically retry creation or rotation. If a refresh response is lost,
+revoke by ID and obtain a fresh session after checking application authorization again.
+
+The browser sends `Authorization: Bearer <access token>` with its matching `Origin` on
+`/v1/customer-sessions/{sessionId}`. Use `credentials: "omit"`. CORS preflight allows
+`Authorization` and `Content-Type` for the specific method. The session binds the project,
+environment, account and optional entity. Callers cannot select a different scope.
+
+| Suffix | Account session | Entity session |
+| --- | --- | --- |
+| `GET /summary` | Subscriptions, balances and entitlements | Forbidden |
+| `GET /invoices` | Invoice numbers, dates, statuses and amounts in minor units | Forbidden |
+| `GET /usage/events` and `GET /usage/series` | Account usage | Only this entity's usage, filtered before aggregation |
+| `POST /usage/check` | Advisory feature check | Check for this entity only |
+
+For a check, send `{"featureId":"requests","value":"1"}`. The response contains
+`allowed`, `featureId` and `checkedAt`. Enforcement and all writes stay on the backend.
+Customer responses omit provider identifiers, raw metadata, pricing configuration and
+operation receipts. Never forward trusted backend responses to the browser as a substitute.
+
+Invalid or expired grants return `401 CUSTOMER_SESSION_INVALID`. An account-only read with
+an entity token returns `403 CUSTOMER_SESSION_SCOPE`. A disallowed preflight returns 403
+and the browser may report a network error. Archiving an entity revokes its sessions.
+Erasure blocks access and refresh. Suspended projects cannot serve customer reads.
+
 ## Backend SDK
 
 The separate public [`@quotumapp/sdk`](https://github.com/quotumapp/quotum-js) supports

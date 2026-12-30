@@ -14,6 +14,26 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Customer sessions
+
+The customer session change updates `003_metering_and_pricing.sql`. A populated v0.49.0
+deployment requires a backup and fresh restore. The new tables start empty. There is no
+account conversion, usage replay or new environment setting.
+
+1. Stop writers and workers. Keep the original database and backup intact. Follow steps
+   1–3 of [tracking completed usage](#tracking-completed-usage) for the new baseline,
+   including historical partitions, receipt checks and idempotency checks.
+2. If the source already has sessions, exclude the `TABLE DATA` entries for
+   `customer_sessions` and `customer_session_rotations` from the restore list before
+   loading data. Restoring an older set of token digests could reactivate revoked access.
+   Discard application-side grants and have customers sign in again.
+3. Verify both tables are empty. On an isolated copy, create a session on a restored
+   account, rotate it, revoke it and confirm the new token is refused. Verify existing
+   usage and invoices before admitting traffic.
+4. To roll back before writes resume, restore the untouched backup into the previous
+   baseline and restart the matching binaries. If writes have resumed, stop traffic and
+   reconcile those writes before switching back. Never load session data into v0.49.0.
+
 ## Tracking completed usage
 
 From v0.49.0 the operation and quantity checks on `usage_events` change in

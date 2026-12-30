@@ -339,6 +339,12 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		schema,
 	});
 	const headers: ParameterObject[] = [];
+	if (route.method === "options")
+		headers.push(
+			header("Access-Control-Request-Method", true),
+			header("Access-Control-Request-Headers", true),
+		);
+	if (route.path.startsWith("/v1/customer-sessions/")) headers.push(header("Origin", true));
 	if (route.path.startsWith("/api/platform/"))
 		headers.push(
 			header("X-CSRF-Token", mutation),
@@ -466,13 +472,18 @@ function operationObject(renderer: SchemaRenderer, route: DocumentedRoute): Oper
 	if (route.path.startsWith("/v1/") || route.path.startsWith("/api/"))
 		for (const status of STANDARD_ERROR_STATUSES) responses[status] = standardErrorResponse(status);
 	for (const [status, schema] of Object.entries(doc.responses))
-		responses[status] = {
-			description: Number(status) < 400 ? "Successful response" : "Error response",
-			headers: responseHeadersFor(route, Number(status)),
-			content: {
-				[doc.contentType ?? "application/json"]: { schema: renderer.render(schema, "output") },
-			},
-		};
+		responses[status] =
+			schema instanceof z.ZodVoid
+				? { description: Number(status) < 400 ? "Successful preflight" : "Preflight denied" }
+				: {
+						description: Number(status) < 400 ? "Successful response" : "Error response",
+						headers: responseHeadersFor(route, Number(status)),
+						content: {
+							[doc.contentType ?? "application/json"]: {
+								schema: renderer.render(schema, "output"),
+							},
+						},
+					};
 	const { [OPERATION_DOC]: _doc, ...operation } = detail;
 	return {
 		...operation,
@@ -537,6 +548,12 @@ export async function generateOpenApi(version: string) {
 		paths,
 		components: {
 			securitySchemes: {
+				customerSession: {
+					type: "http",
+					scheme: "bearer",
+					description:
+						"Customer access token bound to this session and the required Origin header.",
+				},
 				mcpBearer: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
 				projectKey: {
 					type: "http",
@@ -614,7 +631,7 @@ export async function generateOpenApi(version: string) {
 	];
 	const tags = new Set<string>();
 	for (const [path, item] of Object.entries(document.paths ?? {}))
-		for (const method of ["get", "post", "put", "delete", "patch"] as const) {
+		for (const method of ["get", "post", "put", "delete", "patch", "options"] as const) {
 			const operation = item?.[method];
 			if (!operation) continue;
 			operation.summary ??= `${method.toUpperCase()} ${path}`;
@@ -668,7 +685,7 @@ function addDocumentedResponseHeaders(document: OpenAPIObject): void {
 		const remoteMcp = !merchant && !path.startsWith("/v1/") && !operational;
 		const ingress = INGRESS_PATHS.has(path);
 		if (!merchant && !staff && !operational && !remoteMcp && !ingress) continue;
-		for (const method of ["get", "post", "put", "delete", "patch"] as const) {
+		for (const method of ["get", "post", "put", "delete", "patch", "options"] as const) {
 			const operation = item[method];
 			const responses = operation?.responses as Record<string, JsonObject> | undefined;
 			if (!responses) continue;

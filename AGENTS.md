@@ -50,7 +50,9 @@ How the runtime fits together, and the repository checks that most often reject 
   `loadOptionalMerchantConfig` returns `null` and `attachHeadlessRuntime` mounts only the ingress
   and the staff app: no `/api/*`, remote MCP or merchant settings. Set the flag to `true` to serve
   the merchant platform.
-- `/v1/*` is the trusted-backend API (`src/app/*-routes.ts`). The staff app's authentication
+- `/v1/customer-sessions/*` uses dedicated browser authorization and exact-origin preflights
+  before project authentication. Session management stays under trusted billing accounts.
+- Other `/v1/*` billing routes serve trusted backends (`src/app/*-routes.ts`). The staff app's authentication
   `derive` resolves a project credential (`BILLING_AUTH_MODE=api_key`) or the trusted gateway's
   project header (`gateway`) into `project`, a `ProjectInstanceContext` that every repository call
   takes first, plus `credentialAccess`. A read-only credential reaches only routes that opt in

@@ -95,6 +95,7 @@ export function createContractStore(directory: string): ContractStore {
 function indexOperations(document: OpenApiDocument): ApiOperationDetail[] {
 	const operations: ApiOperationDetail[] = [];
 	for (const [path, item] of Object.entries(document.paths ?? {})) {
+		if (path.startsWith("/v1/customer-sessions/")) continue;
 		if (!path.startsWith("/v1/") && path !== "/v1") continue;
 		for (const method of httpMethods) {
 			const operation = item[method] as { operationId?: string; tags?: string[] } | undefined;

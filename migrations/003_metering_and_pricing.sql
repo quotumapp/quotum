@@ -3211,3 +3211,34 @@ CREATE TABLE IF NOT EXISTS subscription_schedule_steps (
 );
 CREATE INDEX IF NOT EXISTS idx_schedule_account ON subscription_schedule_steps(project_id,billing_account_id,schedule_id,id DESC);
 CREATE INDEX IF NOT EXISTS idx_schedule_provider ON subscription_schedule_steps(project_id,provider_schedule_id);
+
+-- A non-secret random id routes CORS preflights. Only token verifiers are durable.
+ALTER TABLE entities ADD CONSTRAINT entities_session_owner_unique UNIQUE (project_id, customer_id, id);
+CREATE TABLE customer_sessions (
+ id UUID PRIMARY KEY,
+ project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+ customer_id UUID NOT NULL,
+ entity_id BIGINT,
+ origin TEXT NOT NULL,
+ access_digest TEXT NOT NULL,
+ refresh_digest TEXT NOT NULL,
+ access_expires_at TIMESTAMPTZ NOT NULL,
+ expires_at TIMESTAMPTZ NOT NULL,
+ revoked_at TIMESTAMPTZ,
+ CONSTRAINT customer_sessions_owner_fk FOREIGN KEY(project_id, customer_id)
+  REFERENCES customers(project_id, id) ON DELETE CASCADE,
+ CONSTRAINT customer_sessions_entity_fk FOREIGN KEY(project_id, customer_id, entity_id)
+  REFERENCES entities(project_id, customer_id, id) ON DELETE CASCADE,
+ CONSTRAINT customer_sessions_project_unique UNIQUE(project_id, id),
+ CONSTRAINT customer_sessions_expiry CHECK (access_expires_at <= expires_at)
+);
+CREATE INDEX idx_customer_sessions_expiry ON customer_sessions(expires_at);
+CREATE INDEX idx_customer_sessions_owner ON customer_sessions(project_id, customer_id, entity_id);
+CREATE TABLE customer_session_rotations (
+ project_id UUID NOT NULL,
+ session_id UUID NOT NULL,
+ digest TEXT NOT NULL,
+ PRIMARY KEY(project_id, session_id, digest),
+ CONSTRAINT customer_session_rotations_fk FOREIGN KEY(project_id, session_id)
+  REFERENCES customer_sessions(project_id,id) ON DELETE CASCADE
+);

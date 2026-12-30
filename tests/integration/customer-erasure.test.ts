@@ -220,6 +220,10 @@ localDescribe("customer erasure", () => {
 
 	it("previews, requires acknowledgement, erases and leaves nothing that names the account", async () => {
 		const seeded = await seedAccount();
+		const sessions = context.repository.customerSessions;
+		const origin = "https://app.example.test";
+		const start = await sessions.create(project, canary, { origin });
+		const active = await sessions.refresh(project, canary, start.sessionId, start.refreshToken);
 		const profile = await context.repository.customers.profile(project, canary);
 		await context.repository.customers.update(
 			project,
@@ -249,6 +253,12 @@ localDescribe("customer erasure", () => {
 			acknowledge: ["forfeit_paid_balances"],
 		});
 		expect(accepted.status).toBe(201);
+		await expect(
+			sessions.authorize(project, active.sessionId, origin, active.accessToken),
+		).rejects.toMatchObject({ code: "CUSTOMER_SESSION_INVALID" });
+		await expect(
+			sessions.refresh(project, canary, active.sessionId, active.refreshToken),
+		).rejects.toMatchObject({ code: "CUSTOMER_SESSION_INVALID" });
 		const { erasure } = (await accepted.json()).data;
 		expect(erasure).toMatchObject({ state: "running", basis: "data_subject_request" });
 		// Frozen at once: the id is gone from the account before any batch ran.
@@ -275,6 +285,10 @@ localDescribe("customer erasure", () => {
 
 		await work();
 
+		expect(await sessions.locate(active.sessionId, origin)).toBeNull();
+		expect(
+			await context.sql`SELECT 1 FROM customer_session_rotations WHERE project_id=${projectId} AND session_id=${active.sessionId}`,
+		).toHaveLength(0);
 		const finished = await (await seeded.receipt(erasure.id)).json();
 		expect(finished.data).toMatchObject({ state: "completed", step: null, lastError: null });
 		expect(JSON.stringify(finished)).not.toContain(canary);
