@@ -3183,6 +3183,7 @@ export const entities = pgTable(
 			columns: [table.projectId, table.customerId],
 			foreignColumns: [customers.projectId, customers.id],
 		}).onDelete("cascade"),
+		unique("entities_session_owner_unique").on(table.projectId, table.customerId, table.id),
 		unique("entities_project_id_id_unique").on(table.projectId, table.id),
 		unique("entities_project_customer_external_unique").on(
 			table.projectId,
@@ -6953,5 +6954,55 @@ export const subscriptionScheduleSteps = pgTable(
 		unique().on(t.projectId, t.operationId, t.position),
 		index("idx_schedule_account").on(t.projectId, t.billingAccountId, t.scheduleId, t.id.desc()),
 		index("idx_schedule_provider").on(t.projectId, t.providerScheduleId),
+	],
+);
+
+export const customerSessions = pgTable(
+	"customer_sessions",
+	{
+		id: uuid("id").primaryKey(),
+		projectId: uuid("project_id")
+			.notNull()
+			.references(() => projects.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		origin: text("origin").notNull(),
+		accessDigest: text("access_digest").notNull(),
+		refreshDigest: text("refresh_digest").notNull(),
+		accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }).notNull(),
+		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+		revokedAt: timestamp("revoked_at", { withTimezone: true }),
+	},
+	(t) => [
+		foreignKey({
+			name: "customer_sessions_owner_fk",
+			columns: [t.projectId, t.customerId],
+			foreignColumns: [customers.projectId, customers.id],
+		}).onDelete("cascade"),
+		foreignKey({
+			name: "customer_sessions_entity_fk",
+			columns: [t.projectId, t.customerId, t.entityId],
+			foreignColumns: [entities.projectId, entities.customerId, entities.id],
+		}).onDelete("cascade"),
+		unique("customer_sessions_project_unique").on(t.projectId, t.id),
+		check("customer_sessions_expiry", sql`access_expires_at <= expires_at`),
+		index("idx_customer_sessions_expiry").on(t.expiresAt),
+		index("idx_customer_sessions_owner").on(t.projectId, t.customerId, t.entityId),
+	],
+);
+export const customerSessionRotations = pgTable(
+	"customer_session_rotations",
+	{
+		projectId: uuid("project_id").notNull(),
+		sessionId: uuid("session_id").notNull(),
+		digest: text("digest").notNull(),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.sessionId, t.digest] }),
+		foreignKey({
+			name: "customer_session_rotations_fk",
+			columns: [t.projectId, t.sessionId],
+			foreignColumns: [customerSessions.projectId, customerSessions.id],
+		}).onDelete("cascade"),
 	],
 );

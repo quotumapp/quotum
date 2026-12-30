@@ -124,10 +124,15 @@ function testApp(
 	});
 }
 
-/** Every route behind the authentication derive; provider webhooks authenticate on their own. */
+/** Every route behind the authentication derive; provider webhooks and customer sessions authenticate on their own. */
 function gatedRoutes(app: ReturnType<typeof testApp>) {
 	return app.routes
-		.filter((route) => route.path.startsWith("/v1/") && !route.path.includes("/webhooks/"))
+		.filter(
+			(route) =>
+				route.path.startsWith("/v1/") &&
+				!route.path.includes("/webhooks/") &&
+				!route.path.startsWith("/v1/customer-sessions/"),
+		)
 		.map((route) => ({
 			method: route.method,
 			path: route.path,

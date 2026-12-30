@@ -10,6 +10,7 @@ import { createCredentialAccessGate } from "./app/credential-access";
 import { registerCustomerErasureRoutes } from "./app/customer-erasure-routes";
 import { registerCustomerManagementRoutes } from "./app/customer-management-routes";
 import { registerCustomerRoutes } from "./app/customer-routes";
+import { registerCustomerReads, registerSessionManagement } from "./app/customer-session-routes";
 import { registerInsightsRoutes } from "./app/insights-routes";
 import { registerInvoiceRoutes } from "./app/invoice-routes";
 import { registerMeteringRoutes } from "./app/metering-routes";
@@ -511,9 +512,17 @@ export function createApp({
 		aggregateV1RateLimitGate(createAggregateLimiter(), env.rateLimit.trustProxyHeaders),
 	);
 
+	// Dedicated browser routes authenticate a scoped session. They never receive project privileges.
+	registerCustomerReads(app, getRepository(), contextResolver, createMeteringLimiter());
 	const credentialAccessGate = createCredentialAccessGate(() => app.routes);
 
 	app.derive(async ({ request, path, route, server, set }) => {
+		// A customer bearer must never acquire project privileges from forwarded gateway headers.
+		if (
+			env.authMode === "gateway" &&
+			/^Bearer\s+qs[ar]_/iu.test(request.headers.get("authorization") ?? "")
+		)
+			throw new BillingError("Invalid billing API key", "UNAUTHORIZED", 401);
 		// Gateway mode reads no credential: the trusted gateway must state the access it granted.
 		const { project, credentialAccess } =
 			env.authMode === "api_key"
@@ -593,6 +602,7 @@ export function createApp({
 			),
 		registerPostAuthGuard,
 	});
+	registerSessionManagement(app, getRepository(), createMeteringLimiter());
 	registerInsightsRoutes({
 		app,
 		service: billingInsightsService ?? {

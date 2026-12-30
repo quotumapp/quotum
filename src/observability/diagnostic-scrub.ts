@@ -20,7 +20,7 @@ export const DEFAULT_MAX_STRING = 1024;
 
 const BEARER_BASIC_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 // Project API keys are a prefix plus base64url, so the secret itself can contain `-` and `_`.
-const PROJECT_API_KEY_PATTERN = /(?<![A-Za-z0-9])([sp]q[pr]k)_[A-Za-z0-9_-]+/g;
+const PROJECT_API_KEY_PATTERN = /(?<![A-Za-z0-9])([sp]q[pr]k|qs[ar])_[A-Za-z0-9_-]+/g;
 const PADDLE_SECRET_PATTERN = /\b(?:pdl_(?:live|sdbx|ntfset)_[A-Za-z0-9_]+|pga_[A-Za-z0-9._-]+)/g;
 const URL_USERINFO_PATTERN = /([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g;
@@ -45,6 +45,7 @@ const COLLECTIONS = new Set([
 	"billing-accounts",
 	"by-billing-account",
 	"checkout-sessions",
+	"customer-sessions",
 	"changes",
 	"codes",
 	"connections",

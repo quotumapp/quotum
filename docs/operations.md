@@ -477,6 +477,10 @@ Raw usage is partitioned monthly. Technical retention uses `metering_settings.ra
 (default 400); durable monthly rollups outlive deleted raw rows. This default is not a legal
 retention guarantee or an implemented versioned privacy policy.
 
+Metering maintenance also removes expired customer sessions in bounded batches. Their
+spent refresh digests are deleted by cascade. Authorization checks the expiry on every
+request even when maintenance is behind.
+
 The metering maintenance worker deletes expired raw usage per project, in batches of its batch
 size that each commit on their own, and by default keeps going for up to 20 seconds while batches come back
 full, so a backlog drains within a poll. Expired idempotency claims and stored outcomes, worker

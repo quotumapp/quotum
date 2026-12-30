@@ -281,6 +281,16 @@ localDescribe("billing auth and tenancy integration", () => {
 		});
 		expect(allowed.status).toBe(200);
 		expectEmptySnapshot((await allowed.json()).data, "gateway_user");
+		for (const prefix of ["qsa_", "qsr_"]) {
+			const rejected = await testRequest(app, "/v1/billing-accounts/gateway_user/entitlements", {
+				headers: {
+					"x-billing-project-key": "acme",
+					"x-billing-credential-access": "full",
+					authorization: `Bearer ${prefix}${"a".repeat(43)}`,
+				},
+			});
+			expect(rejected.status).toBe(401);
+		}
 	});
 
 	it("rejects unknown, suspended, and internal gateway projects", async () => {

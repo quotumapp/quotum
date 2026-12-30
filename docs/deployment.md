@@ -736,6 +736,9 @@ read it that way. Buckets never include a path value the caller chooses:
   route, after authentication. Identifiers in the path, such as a billing account, share their
   route's budget. On `/v1/admin/*` the limit counts before the operator key is checked, so
   requests with a wrong `X-Billing-Operator-Key` spend the same budget.
+- Customer session reads and session management each have a separate per-project bucket
+  using `BILLING_METERING_RATE_LIMIT_PER_WINDOW`. All sessions for a project share its
+  read budget. The preflight uses only the aggregate IP limit.
 - Every `/v1` request except provider webhooks also counts, before authentication, against a
   per-client-IP ceiling of the verify, metering and admin limits combined.
 - Provider webhooks are limited per project key in the URL, client IP and provider
@@ -854,7 +857,14 @@ missing or wrong operator key answers
 credential has already been accepted. Provider webhooks are outside project
 authentication and rely on provider signature or token verification.
 
-In `gateway` mode, billing-level key checks are disabled for non-webhook `/v1/*` routes only when
+Route [customer session reads](api.md#customer-sessions) under `/v1/customer-sessions/`
+directly to the service in both auth modes. Preserve `Origin`, `Authorization` and CORS
+preflights. Strip project and access headers and let Quotum validate the session.
+Do not cache responses, log bearer tokens or record bodies on session management routes.
+Keep `/v1/billing-accounts/{billingAccountId}/customer-sessions` and its children behind
+full backend authentication. Disable automatic retries on create and refresh.
+
+In `gateway` mode, project key checks on other non-webhook `/v1/*` routes are disabled only when
 `BILLING_TRUST_GATEWAY_PROJECT_HEADER=true`; the gateway must enforce access and send
 `x-billing-project-key`. No credential is read in this mode, so the gateway must also state the
 access it granted with `x-billing-credential-access: full` or `read_only`. The header is required:
