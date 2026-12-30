@@ -198,7 +198,7 @@ starter catalog with its optional defaults filled in. Catalog files must use can
 ## 9. Continue with the JavaScript SDK (optional)
 
 Keep the server running to try the
-[`@quotum/sdk` reservation example](https://github.com/quotumapp/quotum-js#ai-reservation-reference-application).
+[`@quotumapp/sdk` reservation example](https://github.com/quotumapp/quotum-js#ai-reservation-reference-application).
 In this shell, reuse the sandbox credential and choose a fresh account:
 
 ```sh
