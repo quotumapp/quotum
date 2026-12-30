@@ -162,7 +162,7 @@ and cursors are opaque, and a receipt ID that does not decode to a real instant 
 authentication and admit read-only credentials. The snapshot, event, deductions, billing effect and
 recovery result commit in one transaction.
 
-The independently versioned [`@quotum/sdk`](https://github.com/quotumapp/quotum-js) preview uses these
+The independently versioned [`@quotumapp/sdk`](https://github.com/quotumapp/quotum-js) preview uses these
 account/entity handles. Its release must pin the exact public API revision containing this contract.
 It is distinct from the internal `quotum-api/sdk` client. Both expose reserve/confirm/release and
 reservation reads with the compact contract below. Corrections and balance endpoints retain their
