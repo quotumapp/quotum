@@ -30,7 +30,7 @@ export class CustomerSessionRepository extends RepositoryModule {
 	async create(
 		project: ProjectInstanceContext,
 		account: string,
-		input: { origin: string; entityId?: string },
+		input: { origin: string; entityId?: string; includePrivatePlans?: boolean },
 	) {
 		const pid = project.projectInstanceId;
 		return this.transaction(async (tx) => {
@@ -54,8 +54,8 @@ export class CustomerSessionRepository extends RepositoryModule {
 				tokens = secrets();
 			const row = await executeOne<Dates>(
 				tx,
-				sql`INSERT INTO customer_sessions(id,project_id,customer_id,entity_id,origin,access_digest,refresh_digest,access_expires_at,expires_at)
- VALUES (${id},${pid},${customer.id},${entity?.id ?? null},${input.origin},${sha256Hex(tokens.accessToken)},${sha256Hex(tokens.refreshToken)},clock_timestamp()+interval '5 minutes',clock_timestamp()+interval '24 hours')
+				sql`INSERT INTO customer_sessions(id,project_id,customer_id,entity_id,origin,include_private_plans,access_digest,refresh_digest,access_expires_at,expires_at)
+ VALUES (${id},${pid},${customer.id},${entity?.id ?? null},${input.origin},${input.includePrivatePlans ?? false},${sha256Hex(tokens.accessToken)},${sha256Hex(tokens.refreshToken)},clock_timestamp()+interval '5 minutes',clock_timestamp()+interval '24 hours')
  RETURNING access_expires_at AS "accessExpiresAt",expires_at AS "expiresAt"`,
 			);
 			if (!row) throw new Error("Could not create customer session");
@@ -114,9 +114,13 @@ export class CustomerSessionRepository extends RepositoryModule {
 	}
 
 	async authorize(project: ProjectInstanceContext, id: string, origin: string, token: string) {
-		const row = await executeOne<{ billingAccountId: string; entityId: string | null }>(
+		const row = await executeOne<{
+			billingAccountId: string;
+			entityId: string | null;
+			includePrivatePlans: boolean;
+		}>(
 			this.database,
-			sql`SELECT c.billing_account_id AS "billingAccountId", e.external_id AS "entityId"
+			sql`SELECT c.billing_account_id AS "billingAccountId", e.external_id AS "entityId", s.include_private_plans AS "includePrivatePlans"
  FROM customer_sessions s JOIN customers c ON c.project_id=s.project_id AND c.id=s.customer_id
  LEFT JOIN entities e ON e.project_id=s.project_id AND e.customer_id=c.id AND e.id=s.entity_id
  WHERE s.project_id=${project.projectInstanceId} AND s.id=${id} AND s.origin=${origin}
@@ -124,7 +128,11 @@ export class CustomerSessionRepository extends RepositoryModule {
  AND c.erased_at IS NULL AND (s.entity_id IS NULL OR (e.id IS NOT NULL AND e.archived_at IS NULL))`,
 		);
 		if (!row) throw unauthorized();
-		return { billingAccountId: row.billingAccountId, entityId: row.entityId ?? undefined };
+		return {
+			billingAccountId: row.billingAccountId,
+			entityId: row.entityId ?? undefined,
+			includePrivatePlans: row.includePrivatePlans,
+		};
 	}
 
 	async purge(limit: number) {

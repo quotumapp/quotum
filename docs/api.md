@@ -132,7 +132,9 @@ credential is for tools that inspect billing state without authority to change i
 that write nothing and call no provider, plus `POST .../usage/check`. Everything else answers
 `403 READ_ONLY_CREDENTIAL` before validation, rate limiting or any handler runs:
 
-- every mutation, including the previews, which persist a draft or a token;
+- every mutation, including previews that persist a draft or a token,
+- `POST .../plans/preview`, which can request a Stripe invoice estimate even though it
+  writes no billing state,
 - `GET .../providers/apple/account-token` and `GET .../providers/google/account-link`, which create
   state on first read, and `GET .../providers/stripe/checkout-sessions/:sessionId`, which calls
   Stripe;
@@ -159,6 +161,11 @@ credential for all three operations under
 | `POST /{sessionId}/refresh` | Send `{"refreshToken":"<current refresh token>"}` to replace both tokens. |
 | `DELETE /{sessionId}` | Revoke on logout or loss of application access. Repeating the request returns `{"success":true,"data":{"revoked":true}}`. |
 
+By default an account session sees public plans. Set `includePrivatePlans: true` at
+creation only after authorizing access to that account's private offers. Rotation
+preserves that choice. Revoke and create a new session to change it. An entity session
+cannot opt in. Never take this setting from the browser.
+
 Create and refresh return `sessionId`, `accessToken`, `accessExpiresAt`, `refreshToken` and
 `expiresAt` in `data`. Keep the refresh token on your backend. Return only the ID, access
 token and access expiry to the signed-in browser. Keep these in memory and out of URLs and
@@ -179,13 +186,15 @@ environment, account and optional entity. Callers cannot select a different scop
 | Suffix | Account session | Entity session |
 | --- | --- | --- |
 | `GET /summary` | Subscriptions, balances and entitlements | Forbidden |
+| `GET /plans` | [Compare plans](subscriptions.md#customer-plan-comparisons) and see eligible actions | Forbidden |
+| `POST /plans/preview` | Estimate one eligible plan and its licensed quantities | Forbidden |
 | `GET /invoices` | Invoice numbers, dates, statuses and amounts in minor units | Forbidden |
 | `GET /usage/events` and `GET /usage/series` | Account usage | Only this entity's usage, filtered before aggregation |
 | `POST /usage/check` | Advisory feature check | Check for this entity only |
 
 For a check, send `{"featureId":"requests","value":"1"}`. The response contains
 `allowed`, `featureId` and `checkedAt`. Enforcement and all writes stay on the backend.
-Customer responses omit provider identifiers, raw metadata, pricing configuration and
+Customer responses omit provider identifiers, raw metadata, raw pricing configuration and
 operation receipts. Never forward trusted backend responses to the browser as a substitute.
 
 Invalid or expired grants return `401 CUSTOMER_SESSION_INVALID`. An account-only read with

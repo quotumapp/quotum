@@ -33,6 +33,7 @@ function documentedRoutes(): DocumentedRoute[] {
 // Reviewed list. A read-only credential reaches exactly these operations; adding one is a decision
 // that the route writes nothing, calls no provider and returns nothing bearer-like.
 const readOnlyOperations = [
+	"listAccountPlans",
 	"getV1BillingAccountsByBillingAccountId",
 	"getV1BillingAccountsByBillingAccountIdEntitiesByEntityId",
 	"getV1BillingAccountsByBillingAccountIdUsageReceiptsByReceiptId",

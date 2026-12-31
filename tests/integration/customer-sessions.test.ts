@@ -62,6 +62,7 @@ localDescribe("customer sessions", () => {
 	});
 	it("reads safe summaries, invoices, checks and current usage, enforcing browser and backend boundaries", async () => {
 		const s = await mint();
+		expect((await read(s, "plans?includePrivatePlans=true")).status).toBe(400);
 		const response = await read(s);
 		expect(response.status).toBe(200);
 		expect(response.headers.get("access-control-allow-origin")).toBe(origin);
@@ -148,7 +149,9 @@ localDescribe("customer sessions", () => {
 			});
 		}
 		const s = await mint("team");
-		for (const url of ["summary", "invoices"]) expect((await read(s, url)).status).toBe(403);
+		expect((await read(s, "plans/preview", { planKey: "plan", version: 1 })).status).toBe(403);
+		for (const url of ["summary", "invoices", "plans"])
+			expect((await read(s, url)).status).toBe(403);
 		const check = await read(s, "usage/check", { featureId, value: "1" });
 		expect(check.status).toBe(200);
 		expect(Object.keys((await check.json()).data).sort()).toEqual([

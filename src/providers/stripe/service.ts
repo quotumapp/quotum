@@ -22,6 +22,7 @@ import type {
 	SubscriptionCancellationExecution,
 } from "../../billing/commercial";
 import { priceCommercialLines, recurringCadenceOf } from "../../billing/commercial-pricing";
+import type { PlanQuote, PlanQuoteRequest } from "../../billing/customer-plans";
 import { sha256Hex, stableJson } from "../../billing/decimal";
 import {
 	BillingError,
@@ -121,6 +122,7 @@ import {
 	paymentSetupPreviewFacts,
 	reconcilePaymentSetup,
 } from "./payment-setup";
+import { estimatePlanChange } from "./plan-estimate";
 import { type StripePromotionClient, syncPromotionStripeObject } from "./promotions";
 import {
 	issueRefund,
@@ -164,6 +166,7 @@ export interface StripeBillingServiceConfig {
 export interface StripeBillingClientDependency
 	extends PaymentSetupClientDependency,
 		RefundClientDependency {
+	previewPlanInvoice?(params: Stripe.InvoiceCreatePreviewParams): Promise<Stripe.Invoice>;
 	prices?: Pick<Stripe["prices"], "retrieve"> | undefined;
 	schedules?:
 		| Pick<Stripe["subscriptionSchedules"], "create" | "update" | "retrieve" | "release" | "list">
@@ -873,6 +876,24 @@ export class StripeBillingService
 	async processSchedule(job: ScheduleJob) {
 		await applySchedule(this.dependencies, job);
 	}
+	/** Advisory only. Do not persist a commercial token or bind a future execution. */
+	async previewCustomerPlan(input: PlanQuoteRequest): Promise<PlanQuote> {
+		const { preview } = await this.commercialPreviewDraft(input.billingAccountId, input.intent);
+		if (
+			preview.toPlanVersionId !== input.targetVersion ||
+			preview.fromPlanVersionId !== input.sourceVersion
+		)
+			throw new BillingError("Plan changed", "PLAN_NOT_AVAILABLE", 409);
+		const client = this.dependencies.client;
+		const estimate = await estimatePlanChange(
+			client.previewPlanInvoice?.bind(client),
+			input,
+			preview,
+			stripeChangeItems(input.items),
+		);
+		return { preview, estimate };
+	}
+
 	async previewCommercialAction(input: {
 		billingAccountId: string;
 		intent: CommercialActionIntent;
@@ -2082,15 +2103,7 @@ export class StripeBillingService
 		if (this.dependencies.client.updateSubscription === undefined) {
 			throw new Error("Stripe subscription updates are unavailable");
 		}
-		const items: Stripe.SubscriptionUpdateParams.Item[] = operation.items.map((item) =>
-			item.deleted === true
-				? { id: item.providerSubscriptionItemId, deleted: true }
-				: {
-						id: item.providerSubscriptionItemId,
-						price: item.externalPriceId,
-						quantity: item.quantity,
-					},
-		);
+		const items = stripeChangeItems(operation.items);
 		let discounts: Stripe.SubscriptionUpdateParams.Discount[] | undefined;
 		if (operation.discountCouponId !== null) {
 			if (this.dependencies.client.retrieveSubscriptionDiscounts === undefined) {
@@ -4239,4 +4252,18 @@ function paidCheckoutProductKey(
 
 function safeEventCreated(value: unknown): number {
 	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+function stripeChangeItems(
+	items: SubscriptionChangeOperation["items"],
+): Stripe.SubscriptionUpdateParams.Item[] {
+	return items.map((item) =>
+		item.deleted === true
+			? { id: item.providerSubscriptionItemId, deleted: true }
+			: {
+					id: item.providerSubscriptionItemId,
+					price: item.externalPriceId,
+					quantity: item.quantity,
+				},
+	);
 }

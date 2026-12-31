@@ -14,6 +14,7 @@ import { registerCustomerReads, registerSessionManagement } from "./app/customer
 import { registerInsightsRoutes } from "./app/insights-routes";
 import { registerInvoiceRoutes } from "./app/invoice-routes";
 import { registerMeteringRoutes } from "./app/metering-routes";
+import { registerPlanRoutes } from "./app/plan-routes";
 import { registerPromotionRoutes } from "./app/promotion-routes";
 import { registerProviderCustomerUnlinkRoutes } from "./app/provider-customer-unlink-routes";
 import { registerProviderOperationRoutes } from "./app/provider-operation-routes";
@@ -513,7 +514,13 @@ export function createApp({
 	);
 
 	// Dedicated browser routes authenticate a scoped session. They never receive project privileges.
-	registerCustomerReads(app, getRepository(), contextResolver, createMeteringLimiter());
+	registerCustomerReads(
+		app,
+		getRepository(),
+		contextResolver,
+		createMeteringLimiter(),
+		providerRegistry,
+	);
 	const credentialAccessGate = createCredentialAccessGate(() => app.routes);
 
 	app.derive(async ({ request, path, route, server, set }) => {
@@ -602,6 +609,7 @@ export function createApp({
 			),
 		registerPostAuthGuard,
 	});
+	registerPlanRoutes(app, getRepository(), providerRegistry);
 	registerSessionManagement(app, getRepository(), createMeteringLimiter());
 	registerInsightsRoutes({
 		app,

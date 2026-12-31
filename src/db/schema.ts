@@ -6967,6 +6967,7 @@ export const customerSessions = pgTable(
 		customerId: uuid("customer_id").notNull(),
 		entityId: bigint("entity_id", { mode: "number" }),
 		origin: text("origin").notNull(),
+		includePrivatePlans: boolean("include_private_plans").notNull().default(false),
 		accessDigest: text("access_digest").notNull(),
 		refreshDigest: text("refresh_digest").notNull(),
 		accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }).notNull(),
@@ -6985,6 +6986,10 @@ export const customerSessions = pgTable(
 			foreignColumns: [entities.projectId, entities.customerId, entities.id],
 		}).onDelete("cascade"),
 		unique("customer_sessions_project_unique").on(t.projectId, t.id),
+		check(
+			"customer_sessions_private_scope",
+			sql`NOT ${t.includePrivatePlans} OR ${t.entityId} IS NULL`,
+		),
 		check("customer_sessions_expiry", sql`access_expires_at <= expires_at`),
 		index("idx_customer_sessions_expiry").on(t.expiresAt),
 		index("idx_customer_sessions_owner").on(t.projectId, t.customerId, t.entityId),

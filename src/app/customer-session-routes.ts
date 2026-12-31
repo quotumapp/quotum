@@ -9,6 +9,7 @@ import {
 	type ProjectInstanceContext,
 	type ProjectInstanceContextResolver,
 } from "../projects/context";
+import type { ProviderRegistry } from "../providers/registry";
 import { LENIENT_JSON_PARSE, operationDetail } from "../shared/http";
 import * as insights from "./contracts/insights-responses";
 import { accountParamsSchema, checkBodySchema, publicIdSchema } from "./contracts/usage-api";
@@ -20,6 +21,7 @@ import {
 	usageEventsQuerySchema,
 	usageSeriesQuerySchema,
 } from "./insights-routes";
+import { planBody, planPreviewResponse, planQuery, planReads, plansResponse } from "./plan-routes";
 import { privateProject, rejectCallerProjectSelectorBody } from "./request-context";
 import type { BillingElysia } from "./types";
 import { seriesResponse } from "./usage-analytics";
@@ -76,7 +78,16 @@ export function registerSessionManagement(
 			query: empty,
 			parse: [LENIENT_JSON_PARSE],
 			transform: rejectCallerProjectSelectorBody,
-			body: z.strictObject({ origin, entityId: publicIdSchema.optional() }),
+			body: z
+				.strictObject({
+					origin,
+					entityId: publicIdSchema.optional(),
+					includePrivatePlans: z.boolean().optional(),
+				})
+				.refine(
+					(v) => !v.includePrivatePlans || v.entityId === undefined,
+					"Private plans require an account session",
+				),
 			detail: operationDetail({
 				operationId: "createCustomerSession",
 				path: management,
@@ -260,6 +271,7 @@ async function sessionPreflight(
 }
 
 interface Scope {
+	includePrivatePlans: boolean;
 	billingAccountId: string;
 	entityId?: string;
 }
@@ -273,18 +285,19 @@ export function registerCustomerReads(
 	repo: BillingRepository,
 	resolver: ProjectInstanceContextResolver,
 	limiter: RateLimiter,
+	registry: ProviderRegistry,
 ) {
-	function detail(suffix: string, operationId: string, schema: z.ZodType) {
+	const plans = planReads(repo, registry);
+	function detail(
+		suffix: string,
+		operationId: string,
+		schema: z.ZodType,
+		method: "GET" | "POST" = "GET",
+	) {
 		const path = browser + suffix;
 		app.options(
 			path,
-			({ request, params }) =>
-				sessionPreflight(
-					repo,
-					params.sessionId,
-					suffix === "/usage/check" ? "POST" : "GET",
-					request,
-				),
+			({ request, params }) => sessionPreflight(repo, params.sessionId, method, request),
 			{
 				params,
 				parse: "none",
@@ -347,6 +360,34 @@ export function registerCustomerReads(
 		return response;
 	}
 
+	app.get(
+		`${browser}/plans`,
+		(ctx) =>
+			read({ request: ctx.request, params: ctx.params, set: ctx.set }, true, (p, s) =>
+				plans.list(p, s.billingAccountId, s.includePrivatePlans, ctx.query),
+			),
+		{
+			params,
+			query: planQuery,
+			parse: "none",
+			detail: detail("/plans", "listCustomerSessionPlans", plansResponse),
+		},
+	);
+	app.post(
+		`${browser}/plans/preview`,
+		(ctx) =>
+			read({ request: ctx.request, params: ctx.params, set: ctx.set }, true, (p, s) =>
+				plans.preview(p, s.billingAccountId, s.includePrivatePlans, ctx.body),
+			),
+		{
+			params,
+			query: empty,
+			body: planBody,
+			parse: [LENIENT_JSON_PARSE],
+			transform: rejectCallerProjectSelectorBody,
+			detail: detail("/plans/preview", "previewCustomerSessionPlan", planPreviewResponse, "POST"),
+		},
+	);
 	app.get(
 		`${browser}/summary`,
 		(ctx) =>
@@ -433,7 +474,11 @@ export function registerCustomerReads(
 		`${browser}/usage/check`,
 		(ctx) =>
 			read({ request: ctx.request, params: ctx.params, set: ctx.set }, false, async (p, s) => {
-				const result = await repo.usageApi.check(p, { ...ctx.body, ...s });
+				const result = await repo.usageApi.check(p, {
+					...ctx.body,
+					billingAccountId: s.billingAccountId,
+					entityId: s.entityId,
+				});
 				return check.parse({ success: true, data: result });
 			}),
 		{
@@ -442,7 +487,7 @@ export function registerCustomerReads(
 			parse: [LENIENT_JSON_PARSE],
 			transform: rejectCallerProjectSelectorBody,
 			body: checkBodySchema.pick({ featureId: true, value: true, dimensions: true }),
-			detail: detail("/usage/check", "checkCustomerSessionUsage", check),
+			detail: detail("/usage/check", "checkCustomerSessionUsage", check, "POST"),
 		},
 	);
 }

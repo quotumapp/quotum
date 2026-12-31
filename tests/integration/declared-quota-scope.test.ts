@@ -692,6 +692,22 @@ localDescribe("declared meter-limit scope across plan changes", () => {
 		await context.sql.close();
 	});
 
+	it("blocks an offer whose scope conflicts with a live add-on before preview", async () => {
+		const { app, authHeaders } = createIntegrationApp(context);
+		const response = await testRequest(app, "/v1/billing-accounts/migration-stripe/plans", {
+			method: "GET",
+			headers: authHeaders(),
+		});
+		expect(response.status).toBe(200);
+		expect((await response.json()).data.plans).toContainEqual(
+			expect.objectContaining({
+				planKey: "migration-plan",
+				action: "none",
+				reason: "meter_limit_conflict",
+			}),
+		);
+	});
+
 	it("refuses a plan change to a version with another scope than the account's add-on", async () => {
 		const project = integrationProjectContext();
 		const input = {

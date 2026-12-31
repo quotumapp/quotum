@@ -222,6 +222,14 @@ localDescribe("catalog preview and publish parity", () => {
 		expect(race.filter((s) => s.status === "fulfilled")).toHaveLength(1);
 		const current = await r.customers.pricing(project, actor, { billingAccountId: account });
 		expect(current.pending).toHaveLength(1);
+		const lockedPlans = await r.customerPlans.snapshot(project, account, false);
+		expect(lockedPlans.plans[0]?.prices[0]).toMatchObject({
+			currency: current.pending[0],
+			amount: current.pending[0] === "EUR" ? 888 : 1350,
+		});
+		await expect(r.customerPlans.snapshot(project, account, false, "USD")).rejects.toMatchObject({
+			code: "CURRENCY_MISMATCH",
+		});
 		expect((await plan()).components[0]?.currency).toBe(current.pending[0]);
 		await expect(plan("USD")).rejects.toThrow("Currency");
 		await r.customers.releaseCurrency(project, account, current.pending[0] ?? "");
