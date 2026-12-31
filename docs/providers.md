@@ -494,6 +494,10 @@ through later. A cancellation that shares a second with the subscription's earli
 and so does a reconciliation read that finds the subscription ended; see
 [event order](subscriptions.md#which-plan-version-a-stripe-update-applies).
 
+Live Stripe subscription reads have no webhook event ID. Quotum fingerprints the same JSON it
+stores, preserving decimal prices as exact strings. Repeated reads of an identical subscription
+share one store event.
+
 A subscription event resolves its product and price to a store mapping that is on sale, except for
 a subscription Quotum already recorded: that one keeps following its recorded product and price
 after the mapping or the product is retired, for example when `catalog:provision` replaces a

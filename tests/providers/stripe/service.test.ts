@@ -1,5 +1,5 @@
 import { describe, expect, it, setSystemTime } from "bun:test";
-import type Stripe from "stripe";
+import Stripe from "stripe";
 import type { AutoTopupJob } from "../../../src/billing/auto-topup";
 import type { UsageInvoiceJob } from "../../../src/billing/recurring";
 import type {
@@ -2593,6 +2593,33 @@ describe("StripeBillingService", () => {
 			eventType: "provider_reconciliation",
 			externalEventId: null,
 			projectionReason: "provider_reconciliation",
+		});
+	});
+
+	it("records Stripe SDK decimal prices as exact JSON strings for reconciliation", async () => {
+		const decimal = "123456.123456789012";
+		const { repositoryInputs, service } = serviceFixture({
+			retrievedSubscription: subscriptionObject({
+				items: {
+					data: [
+						{
+							id: "si_123",
+							current_period_end: 1_782_777_600,
+							price: {
+								id: "price_premium_monthly",
+								product: "prod_premium",
+								unit_amount_decimal: Stripe.Decimal.from(decimal),
+							},
+						},
+					],
+				},
+			}),
+		});
+
+		await service.reconcileSubscription(reconciliationSubscription());
+
+		expect(repositoryInputs[0]).toMatchObject({
+			rawPayload: { items: { data: [{ price: { unit_amount_decimal: decimal } }] } },
 		});
 	});
 

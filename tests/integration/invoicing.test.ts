@@ -117,7 +117,7 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 					items: {
 						data: [
 							stripeSubscriptionItemObject({
-								price,
+								price: { ...price, unit_amount_decimal: Stripe.Decimal.from("1200") },
 								quantity: 1,
 								current_period_start: Math.floor(Date.now() / 1000) - 3600,
 								current_period_end: Math.floor(Date.now() / 1000) + 3600,
