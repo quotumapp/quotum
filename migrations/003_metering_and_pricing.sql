@@ -3220,6 +3220,8 @@ CREATE TABLE customer_sessions (
  customer_id UUID NOT NULL,
  entity_id BIGINT,
  origin TEXT NOT NULL,
+ include_private_plans BOOLEAN NOT NULL DEFAULT false,
+ CONSTRAINT customer_sessions_private_scope CHECK (NOT include_private_plans OR entity_id IS NULL),
  access_digest TEXT NOT NULL,
  refresh_digest TEXT NOT NULL,
  access_expires_at TIMESTAMPTZ NOT NULL,

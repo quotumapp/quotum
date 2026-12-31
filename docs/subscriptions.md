@@ -16,6 +16,50 @@ Execution accepts only the `previewToken` with an `Idempotency-Key` and
 rejects expired previews, catalog or customer drift, or a changed target. A durable
 subscription-change result is HTTP 202; every other result, including a cancellation, is HTTP 200.
 
+## Customer plan comparisons
+
+Use these routes to display Stripe web base plans for one customer. No call creates a
+draft, an execution token, a Checkout session or a subscription change. To make a purchase,
+authorize the request on your backend and use the commercial preview and execution flow above.
+
+| Caller | Route prefix | Private offers |
+| --- | --- | --- |
+| Backend | `/v1/billing-accounts/{billingAccountId}` | Opt in per request with `includePrivatePlans=true` in the list query or `"includePrivatePlans":true` in the preview body. |
+| Browser | `/v1/customer-sessions/{sessionId}` | The backend decides at [session creation](api.md#customer-sessions). Only account sessions have access. |
+
+1. Append `GET /plans`. The response includes `data.externallyManaged` and `data.plans`.
+   Use `current`, `scheduledAt`, `action` and `reason` to display the available choices.
+   A current plan or a blocked change has `action: "none"`. Multiple subscriptions,
+   external management, pending changes and active schedules can all block a change.
+   Check `trialAvailable` before advertising a trial. A previous trial can remove eligibility.
+   A read-only project key can list plans. Listing makes no invoice preview calls.
+2. Append `POST /plans/preview` for a selected offer. Use a full project key on the backend
+   or the account session in the browser. Echo the listed version and supply one quantity
+   per licensed `featureKey` within its bounds. Omit `quantities` for a fixed base price.
+   Where web price books are enabled, pass the same optional `currency` in the list query
+   and preview body. Existing account currency locks still apply.
+
+```json
+{
+  "planKey": "team",
+  "version": 2,
+  "quantities": { "licensed_seats": 8 }
+}
+```
+
+Activations and upgrades default to immediate. Downgrades default to period end.
+Show `effectiveMode` and `effectiveAt` from the preview. Use `recurringMinor` and its
+interval for recurring charges. This excludes future metered usage. Tiered prices
+have no single `unitAmountMinor`, so use the estimate for the selected quantity.
+
+For an immediate change, Quotum can request a Stripe invoice preview. The signed
+`prorationMinor` can include a credit. It is separate from `dueNowMinor`. When Stripe
+cannot isolate an immediate amount, including on timeout or deferred invoicing,
+`amountStatus` is `unavailable` and `dueNowMinor` is `null`. Do not display that as zero.
+An eligible trial or a period-end change returns `no_charge` with zero due now.
+An `estimate` is advisory. Clear it when the selection changes. Refresh the list
+after `409 PLAN_NOT_AVAILABLE` or `404 BILLING_PLAN_NOT_FOUND`.
+
 ## Subscription schedules and composite changes
 
 Use `subscription_schedule` for one subscription. To review several separately billed

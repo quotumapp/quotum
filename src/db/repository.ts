@@ -89,6 +89,7 @@ import { ControlsEnterpriseRepository } from "./repository/controls-enterprise";
 import { CoreBillingRepository } from "./repository/core";
 import { CustomerErasureRepository } from "./repository/customer-erasures";
 import { CustomerManagement } from "./repository/customer-management";
+import { CustomerPlanRepository } from "./repository/customer-plans";
 import { CustomerSessionRepository } from "./repository/customer-sessions";
 import { DomainEventDeliveryRepository } from "./repository/domain-events";
 import { GoogleBillingRepository } from "./repository/google";
@@ -270,6 +271,7 @@ export class BillingRepository {
 	private readonly catalog: CatalogControlPlane;
 	readonly customers: CustomerManagement;
 	readonly controlsEnterprise: ControlsEnterpriseRepository;
+	readonly customerPlans: CustomerPlanRepository;
 	readonly customerSessions: CustomerSessionRepository;
 	readonly usageApi: UsageApiRepository;
 	readonly promotions: PromotionRepository;
@@ -312,6 +314,7 @@ export class BillingRepository {
 		this.catalog = new CatalogControlPlane(database);
 		this.customers = new CustomerManagement(database);
 		this.controlsEnterprise = new ControlsEnterpriseRepository(database);
+		this.customerPlans = new CustomerPlanRepository(database);
 		this.customerSessions = new CustomerSessionRepository(database);
 		this.usageApi = new UsageApiRepository(database);
 		this.promotions = new PromotionRepository(database);

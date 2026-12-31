@@ -25,6 +25,7 @@ import {
 	type SubscriptionChangeInput,
 	type SubscriptionChangeOperation,
 	type SubscriptionChangePreview,
+	subscriptionItemChanges,
 	USAGE_INVOICE_IDEMPOTENCY_RETENTION_MS,
 	type UsageInvoiceJob,
 } from "../../billing/recurring";
@@ -2115,40 +2116,7 @@ async function buildChangeOperation(
 	);
 	if (target.length === 0) throw new Error("Target plan has no Stripe recurring prices");
 	if (target[0]?.component_count !== target.length) unavailable();
-	const usedProviderItems = new Set<string>();
-	const items: SubscriptionChangeOperation["items"] = target.map((targetItem) => {
-		const slot = current.find(
-			(item) =>
-				item.component_kind === targetItem.component_kind &&
-				item.feature_key === targetItem.feature_key,
-		);
-		if (slot !== undefined) usedProviderItems.add(slot.provider_subscription_item_id);
-		const quantity =
-			targetItem.component_kind === "base"
-				? 1
-				: targetItem.feature_key === null
-					? undefined
-					: change.requested_quantities[targetItem.feature_key];
-		if (
-			quantity === undefined ||
-			quantity < targetItem.minimum_quantity ||
-			(targetItem.maximum_quantity !== null && quantity > targetItem.maximum_quantity)
-		) {
-			throw new InvalidRequestError(
-				`Explicit licensed quantity is missing or outside range for ${targetItem.feature_key ?? "base"}`,
-			);
-		}
-		return {
-			providerSubscriptionItemId: slot?.provider_subscription_item_id,
-			externalPriceId: targetItem.external_price_id,
-			quantity,
-		};
-	});
-	for (const item of current) {
-		if (!usedProviderItems.has(item.provider_subscription_item_id)) {
-			items.push({ providerSubscriptionItemId: item.provider_subscription_item_id, deleted: true });
-		}
-	}
+	const items = subscriptionItemChanges(current, target, change.requested_quantities);
 	return {
 		changeId: change.id,
 		projectInstanceId: change.project_id,

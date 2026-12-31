@@ -14,6 +14,20 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Customer plan visibility
+
+Upgrading a populated v0.50.1 deployment for customer plan previews requires a backup and
+fresh restore. The `003_metering_and_pricing.sql` baseline adds
+`customer_sessions.include_private_plans` with a default of false and a constraint
+restricting private plan access to account sessions.
+
+Follow steps 1–4 of [Customer sessions](#customer-sessions) below. Exclude the table data
+for **both** session tables on upgrade and rollback. Discard old application grants and
+require fresh sign-in. On the isolated copy, also verify that a default session sees
+public plans only, that an explicitly authorized account session retains private plan
+access across rotation and that revocation ends access. No usage replay or new service
+setting is required.
+
 ## Customer sessions
 
 The customer session change updates `003_metering_and_pricing.sql`. A populated v0.49.0

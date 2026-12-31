@@ -87,6 +87,23 @@ function stripeFixture(options: { asyncWebhook?: boolean } = {}) {
 }
 
 describe("StripeBillingClient", () => {
+	it("requests only a bounded invoice preview", async () => {
+		const { stripe, client } = stripeFixture();
+		await expect(client.previewPlanInvoice({})).rejects.toThrow("unavailable");
+		const calls: unknown[] = [];
+		Object.assign(stripe, {
+			invoices: {
+				createPreview: async (...args: unknown[]) => {
+					calls.push(args);
+					return { amount_due: 50 };
+				},
+			},
+		});
+		const params = { customer: "cus_test", subscription: "sub_test" };
+		expect((await client.previewPlanInvoice(params)).amount_due).toBe(50);
+		expect(calls).toEqual([[params, { timeout: 5000, maxNetworkRetries: 0 }]]);
+	});
+
 	it("constructs a project invoice client and delivers with an explicit idempotency key", async () => {
 		const sdk = invoiceClient(stripeEnv);
 		expect(sdk.invoices.createPreview).toBeFunction();

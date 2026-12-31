@@ -172,6 +172,7 @@
         "src/db/repository/controls-enterprise.ts",
         "src/db/repository/customer-erasures.ts",
         "src/db/repository/customer-management.ts",
+        "src/db/repository/customer-plans.ts",
         "src/db/repository/customer-sessions.ts",
         "src/db/repository/identities.ts",
         "src/db/repository/insights.ts",
@@ -237,6 +238,7 @@
     {
       "code": "BILLING_PLAN_NOT_FOUND",
       "sources": [
+        "src/billing/customer-plans.ts",
         "src/db/repository/controls-enterprise.ts",
         "src/db/repository/paddle-plans.ts",
         "src/db/repository/plan-grants.ts",
@@ -1476,6 +1478,14 @@
       "code": "PERSISTENCE_CONFLICT",
       "sources": [
         "src/billing/errors.ts"
+      ]
+    },
+    {
+      "code": "PLAN_NOT_AVAILABLE",
+      "sources": [
+        "src/app/plan-routes.ts",
+        "src/billing/customer-plans.ts",
+        "src/providers/stripe/service.ts"
       ]
     },
     {

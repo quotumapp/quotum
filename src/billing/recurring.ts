@@ -1,5 +1,6 @@
 import type { BillingCadenceUnit } from "../shared/cadence";
 import type { CommercialCarryOver } from "./commercial";
+import { InvalidRequestError } from "./errors";
 import type { StripeProrationBehavior } from "./pricing";
 import type { BillingProvider, SubscriptionStatus } from "./types";
 
@@ -150,4 +151,57 @@ export interface RecurringBillingRunResult {
 	usageInvoicesCreated: number;
 	usageAdjustmentsCreated: number;
 	failed: number;
+}
+
+// Both the invoice estimate and the queued change must replace and delete the same Stripe items.
+export function subscriptionItemChanges(
+	current: readonly {
+		component_kind: string;
+		feature_key: string | null;
+		provider_subscription_item_id: string;
+	}[],
+	target: readonly {
+		component_kind: string;
+		feature_key: string | null;
+		minimum_quantity: number;
+		maximum_quantity: number | null;
+		external_price_id: string;
+	}[],
+	quantities: Record<string, number>,
+) {
+	const usedProviderItems = new Set<string>();
+	const items: SubscriptionChangeOperation["items"] = target.map((targetItem) => {
+		const slot = current.find(
+			(item) =>
+				item.component_kind === targetItem.component_kind &&
+				item.feature_key === targetItem.feature_key,
+		);
+		if (slot !== undefined) usedProviderItems.add(slot.provider_subscription_item_id);
+		const quantity =
+			targetItem.component_kind === "base"
+				? 1
+				: targetItem.feature_key === null
+					? undefined
+					: quantities[targetItem.feature_key];
+		if (
+			quantity === undefined ||
+			quantity < targetItem.minimum_quantity ||
+			(targetItem.maximum_quantity !== null && quantity > targetItem.maximum_quantity)
+		) {
+			throw new InvalidRequestError(
+				`Explicit licensed quantity is missing or outside range for ${targetItem.feature_key ?? "base"}`,
+			);
+		}
+		return {
+			providerSubscriptionItemId: slot?.provider_subscription_item_id,
+			externalPriceId: targetItem.external_price_id,
+			quantity,
+		};
+	});
+	for (const item of current) {
+		if (!usedProviderItems.has(item.provider_subscription_item_id)) {
+			items.push({ providerSubscriptionItemId: item.provider_subscription_item_id, deleted: true });
+		}
+	}
+	return items;
 }
