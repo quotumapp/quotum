@@ -554,6 +554,7 @@ describe("module boundaries", () => {
 		expect(platformTablePrefix).toBe("platform_");
 	});
 
+	// The full TypeScript project can take over five seconds to analyze on shared CI runners.
 	it("passes against the repository source and migration graph", async () => {
 		const [sourceFiles, migrationFiles, options] = await Promise.all([
 			readBoundarySourceFiles(process.cwd()),
@@ -561,5 +562,5 @@ describe("module boundaries", () => {
 			readBoundaryAnalysisOptions(process.cwd()),
 		]);
 		expect(await analyzeRepositoryBoundaries(sourceFiles, migrationFiles, options)).toEqual([]);
-	});
+	}, 30_000);
 });
