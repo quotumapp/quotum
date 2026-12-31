@@ -3259,7 +3259,12 @@ export function toStripeSubscriptionRepositoryInput(
 		invoicePaidAt: command.invoicePaidAt,
 		autoRenew: command.autoRenew,
 		...(command.billingChangeId === undefined ? {} : { billingChangeId: command.billingChangeId }),
-		rawPayload: command.rawPayload,
+		// Live reads have no event ID. Fingerprint the same JSON we store, letting Stripe
+		// serialize its bigint-backed decimals as exact strings.
+		rawPayload:
+			externalEventId === null
+				? JSON.parse(JSON.stringify(command.rawPayload))
+				: command.rawPayload,
 		eventType: command.eventType,
 		externalEventId,
 		projectionReason: command.projectionReason,

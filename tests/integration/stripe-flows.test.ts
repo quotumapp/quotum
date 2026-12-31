@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type { SQL } from "bun";
-import type Stripe from "stripe";
+import Stripe from "stripe";
 import type {
 	EntitlementSnapshot,
 	ProjectionPayload,
@@ -3860,9 +3860,12 @@ localDescribe("Stripe route flows integration", () => {
 			expect(await recordedExpiry()).toMatchObject({ status: "active" });
 
 			// The deletion never arrived; Stripe's own record is the only fact left.
-			const { service: reconciler, row } = await reconcilerFor(() =>
-				cancelledSubscription(created, periodEnd, endedAt),
-			);
+			const cancelled = cancelledSubscription(created, periodEnd, endedAt);
+			const price = cancelled.items.data?.[0]?.price;
+			if (!price) throw new Error("Missing subscription price");
+			const amount = "123456.123456789012";
+			price.unit_amount_decimal = Stripe.Decimal.from(amount);
+			const { service: reconciler, row } = await reconcilerFor(() => cancelled);
 			expect(await reconciler.reconcileSubscription(row)).toEqual({ status: "processed" });
 
 			expect(await stripeSubscriptionLifecycle(context.sql)).toMatchObject({
@@ -3890,6 +3893,13 @@ localDescribe("Stripe route flows integration", () => {
 				status: "expired",
 				expires_at: new Date(endedAt * 1000),
 			});
+			const events = await context.sql`
+				SELECT raw_payload #> '{items,data,0,price,unit_amount_decimal}' AS amount
+				FROM store_events
+				WHERE provider = 'stripe' AND event_type = 'provider_reconciliation'
+				  AND external_event_id IS NULL AND event_fingerprint IS NOT NULL
+			`;
+			expect(events).toEqual([{ amount }]);
 		});
 
 		// capability: subscription.reconcile
