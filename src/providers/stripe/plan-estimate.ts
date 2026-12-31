@@ -54,6 +54,10 @@ export async function estimatePlanChange(
 		if (!Number.isSafeInteger(Number(amount))) return null;
 		const immediate =
 			mode === "always_invoice" &&
+			invoice.collection_method === "charge_automatically" &&
+			invoice.due_date === null &&
+			Number.isSafeInteger(invoice.starting_balance) &&
+			invoice.starting_balance <= 0 &&
 			adjustments.length === invoice.lines.data.length &&
 			Number.isSafeInteger(invoice.amount_due) &&
 			invoice.amount_due >= 0;

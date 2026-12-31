@@ -41,6 +41,7 @@ function blocked(state: PlanSnapshot, plan: Plan, connected: boolean) {
 	if (sub?.pending) return "pending_change";
 	if (state.controlled) return "schedule_managed";
 	if (sub && (sub.cancelling || sub.state !== "active")) return "subscription_unavailable";
+	if (plan.scopeConflict) return "meter_limit_conflict";
 	if (!connected) return "provider_unavailable";
 	if (!hasPrices(plan)) return state.selected ? "currency_unavailable" : "price_unavailable";
 	return null;

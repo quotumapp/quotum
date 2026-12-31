@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import type Stripe from "stripe";
+import { planReads } from "../../src/app/plan-routes";
+import { BillingError } from "../../src/billing/errors";
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
@@ -64,6 +66,24 @@ localDescribe("customer plans", () => {
 		await linkStripeCustomer(ctx.sql, account);
 		fixture = createIntegrationApp(ctx);
 	});
+	it("keeps the list readable without resolving credentials when connection metadata is unavailable", async () => {
+		let failure: Error = new BillingError("Unavailable", "CONNECTION_UNAVAILABLE", 503);
+		const reads = planReads(ctx.repository, {
+			async describe() {
+				throw failure;
+			},
+			async service() {
+				throw new Error("list must never resolve OAuth credentials");
+			},
+		});
+		const list = () => reads.list(integrationProjectContext(), account, false, {});
+		expect((await list()).data.plans[0]).toMatchObject({
+			reason: "provider_unavailable",
+			action: "none",
+		});
+		failure = new Error("unexpected");
+		await expect(list()).rejects.toThrow("unexpected");
+	});
 	it("compares public plans and estimates an immediate upgrade with no executable draft", async () => {
 		const calls: Stripe.InvoiceCreatePreviewParams[] = [];
 		Object.assign(fixture.stripe.client, {
@@ -71,6 +91,9 @@ localDescribe("customer plans", () => {
 				calls.push(input);
 				return {
 					amount_due: 425,
+					collection_method: "charge_automatically",
+					due_date: null,
+					starting_balance: 0,
 					automatic_tax: { enabled: false },
 					currency: "usd",
 					customer: input.customer,

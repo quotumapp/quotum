@@ -31,6 +31,8 @@ authorize the request on your backend and use the commercial preview and executi
    Use `current`, `scheduledAt`, `action` and `reason` to display the available choices.
    A current plan or a blocked change has `action: "none"`. Multiple subscriptions,
    external management, pending changes and active schedules can all block a change.
+   `meter_limit_conflict` means a held add-on uses a conflicting usage limit scope.
+   If connection metadata is unavailable, plans remain visible with changes disabled.
    Check `trialAvailable` before advertising a trial. A previous trial can remove eligibility.
    A read-only project key can list plans. Listing makes no invoice preview calls.
 2. Append `POST /plans/preview` for a selected offer. Use a full project key on the backend
@@ -54,7 +56,8 @@ have no single `unitAmountMinor`, so use the estimate for the selected quantity.
 
 For an immediate change, Quotum can request a Stripe invoice preview. The signed
 `prorationMinor` can include a credit. It is separate from `dueNowMinor`. When Stripe
-cannot isolate an immediate amount, including on timeout or deferred invoicing,
+cannot isolate an immediate amount, including on timeout, deferred invoicing or
+when the invoice includes an outstanding balance from earlier charges,
 `amountStatus` is `unavailable` and `dueNowMinor` is `null`. Do not display that as zero.
 An eligible trial or a period-end change returns `no_charge` with zero due now.
 An `estimate` is advisory. Clear it when the selection changes. Refresh the list

@@ -1,4 +1,4 @@
-import { sql as drizzleSql } from "drizzle-orm";
+import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import { BillingError } from "../../billing/errors";
 import { executeRows } from "./query";
 import type { QueryExecutor } from "./types";
@@ -23,6 +23,23 @@ export async function meterLimitScopeConflicts(
 		excludeSubscriptionId?: string | null;
 	},
 ): Promise<string[]> {
+	const rows = await executeRows<{ key: string }>(
+		executor,
+		meterLimitScopeConflictQuery({
+			...input,
+			planVersionId: drizzleSql`${input.planVersionId}::bigint`,
+		}),
+	);
+	return rows.map((row) => row.key);
+}
+
+/** Also usable as a correlated EXISTS when listing the entire catalog in one read. */
+export function meterLimitScopeConflictQuery(input: {
+	projectId: string;
+	customer: { customerId: string } | { billingAccountId: string };
+	planVersionId: SQL;
+	excludeSubscriptionId?: string | null;
+}) {
 	const customer =
 		"customerId" in input.customer
 			? drizzleSql`subscription.customer_id = ${input.customer.customerId}::uuid`
@@ -31,9 +48,7 @@ export async function meterLimitScopeConflicts(
 					WHERE customer.project_id = ${input.projectId}
 						AND customer.billing_account_id = ${input.customer.billingAccountId}
 				)`;
-	const rows = await executeRows<{ key: string }>(
-		executor,
-		drizzleSql`
+	return drizzleSql`
 			SELECT DISTINCT feature.key
 			FROM plan_items target
 			JOIN plan_versions target_version
@@ -59,7 +74,7 @@ export async function meterLimitScopeConflicts(
 				AND held.feature_id = target.feature_id
 				AND held.item_kind IN ('meter_limit', 'unlimited_usage')
 			WHERE target.project_id = ${input.projectId}
-				AND target.plan_version_id = ${input.planVersionId}::bigint
+				AND target.plan_version_id = ${input.planVersionId}
 				AND target.item_kind IN ('meter_limit', 'unlimited_usage')
 				-- Two unlimited sources have no cap to combine; a pair with a meter limit does.
 				AND NOT (held.item_kind = 'unlimited_usage' AND target.item_kind = 'unlimited_usage')
@@ -67,9 +82,7 @@ export async function meterLimitScopeConflicts(
 				AND held_version.plan_id <> target_version.plan_id
 				AND NOT (target_version.plan_kind = 'base' AND held_version.plan_kind = 'base')
 			ORDER BY feature.key
-		`,
-	);
-	return rows.map((row) => row.key);
+		`;
 }
 
 /** The refusal for a purchase or plan change whose meter limits would mix declared scopes. */

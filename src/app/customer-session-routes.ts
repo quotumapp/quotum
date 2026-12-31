@@ -9,6 +9,7 @@ import {
 	type ProjectInstanceContext,
 	type ProjectInstanceContextResolver,
 } from "../projects/context";
+import type { ProviderRegistry } from "../providers/registry";
 import { LENIENT_JSON_PARSE, operationDetail } from "../shared/http";
 import * as insights from "./contracts/insights-responses";
 import { accountParamsSchema, checkBodySchema, publicIdSchema } from "./contracts/usage-api";
@@ -22,7 +23,7 @@ import {
 } from "./insights-routes";
 import { planBody, planPreviewResponse, planQuery, planReads, plansResponse } from "./plan-routes";
 import { privateProject, rejectCallerProjectSelectorBody } from "./request-context";
-import type { BillingElysia, ProjectProviderServiceResolver } from "./types";
+import type { BillingElysia } from "./types";
 import { seriesResponse } from "./usage-analytics";
 
 const management = "/v1/billing-accounts/:billingAccountId/customer-sessions";
@@ -284,9 +285,9 @@ export function registerCustomerReads(
 	repo: BillingRepository,
 	resolver: ProjectInstanceContextResolver,
 	limiter: RateLimiter,
-	services: ProjectProviderServiceResolver,
+	registry: ProviderRegistry,
 ) {
-	const plans = planReads(repo, services);
+	const plans = planReads(repo, registry);
 	function detail(
 		suffix: string,
 		operationId: string,

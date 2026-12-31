@@ -4,11 +4,12 @@ import { BillingError } from "../billing/errors";
 import { currencyCode } from "../billing/price-books";
 import type { BillingRepository } from "../db/repository";
 import type { ProjectInstanceContext } from "../projects/context";
+import type { ProviderRegistry } from "../providers/registry";
 import { LENIENT_JSON_PARSE, operationDetail } from "../shared/http";
 import { accountParamsSchema, publicIdSchema } from "./contracts/usage-api";
 import { stripeNotConfigured } from "./provider-services";
 import { privateProject, rejectCallerProjectSelectorBody } from "./request-context";
-import type { BillingElysia, ProjectProviderServiceResolver } from "./types";
+import type { BillingElysia } from "./types";
 
 export const planQuery = z.strictObject({ currency: currencyCode.optional() });
 export const planBody = planQuery.extend({
@@ -29,6 +30,7 @@ const plan = z.object({
 	reason: z
 		.enum([
 			"multiple_subscriptions",
+			"meter_limit_conflict",
 			"externally_managed",
 			"pending_change",
 			"schedule_managed",
@@ -85,7 +87,24 @@ export const planPreviewResponse = z.object({
 	}),
 });
 
-export function planReads(repo: BillingRepository, services: ProjectProviderServiceResolver) {
+async function stripeAvailable(
+	registry: Pick<ProviderRegistry, "describe">,
+	project: ProjectInstanceContext,
+) {
+	// Listing plans is read-only. Resolving a service can refresh OAuth credentials.
+	try {
+		const { connection } = await registry.describe(project, "stripe");
+		return Boolean(connection?.configured && connection.enabled && connection.validated);
+	} catch (error) {
+		if (error instanceof BillingError && error.code === "CONNECTION_UNAVAILABLE") return false;
+		throw error;
+	}
+}
+
+export function planReads(
+	repo: BillingRepository,
+	registry: Pick<ProviderRegistry, "describe" | "service">,
+) {
 	return {
 		async list(
 			p: ProjectInstanceContext,
@@ -94,7 +113,7 @@ export function planReads(repo: BillingRepository, services: ProjectProviderServ
 			query: z.infer<typeof planQuery>,
 		) {
 			const state = await repo.customerPlans.snapshot(p, account, includePrivate, query.currency);
-			const connected = Boolean((await services.stripeBillingService(p))?.previewCustomerPlan);
+			const connected = await stripeAvailable(registry, p);
 			return plansResponse.parse({
 				success: true,
 				data: {
@@ -122,7 +141,7 @@ export function planReads(repo: BillingRepository, services: ProjectProviderServ
 					input,
 				);
 			const before = await resolve();
-			const stripe = await services.stripeBillingService(p);
+			const stripe = await registry.service(p, "stripe", "new");
 			if (!stripe?.previewCustomerPlan) throw stripeNotConfigured();
 			const quote = await stripe.previewCustomerPlan(before.request);
 			// A publication, reassignment, scheduled change or loss of eligibility can race provider I/O.
@@ -136,9 +155,9 @@ export function planReads(repo: BillingRepository, services: ProjectProviderServ
 export function registerPlanRoutes(
 	app: BillingElysia,
 	repo: BillingRepository,
-	services: ProjectProviderServiceResolver,
+	registry: ProviderRegistry,
 ) {
-	const reads = planReads(repo, services);
+	const reads = planReads(repo, registry);
 	const path = "/v1/billing-accounts/:billingAccountId/plans";
 	const tags = ["customer"];
 	app.get(

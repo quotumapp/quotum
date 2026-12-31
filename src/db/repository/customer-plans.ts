@@ -3,6 +3,7 @@ import { NotFoundBillingError } from "../../billing/errors";
 import type { ScheduleQuote } from "../../billing/schedules";
 import type { ProjectInstanceContext } from "../../projects/context";
 import { RepositoryModule } from "./base";
+import { meterLimitScopeConflictQuery } from "./meter-limit-scope-guards";
 import { planTrialUsedSql } from "./plan-grants";
 import { executeOne, executeRows } from "./query";
 import { selectWebCurrency } from "./web-currency";
@@ -31,6 +32,7 @@ interface Plan {
 	days: number | null;
 	card: boolean;
 	used: boolean;
+	scopeConflict: boolean;
 	prices: Array<{
 		component_kind: "base" | "licensed" | "metered_overage";
 		feature_key: string | null;
@@ -134,6 +136,12 @@ export class CustomerPlanRepository extends RepositoryModule {
 					SELECT p.key, p.name, v.id::text AS id, v.version, v.tier_rank AS rank,
 						v.trial_days AS days, v.trial_requires_payment_method AS card,
 						${planTrialUsedSql(pid, sql`${owner.id}::uuid`, sql`p.id`)} AS used,
+            EXISTS (${meterLimitScopeConflictQuery({
+							projectId: pid,
+							customer: { customerId: owner.id },
+							planVersionId: sql`v.id`,
+							excludeSubscriptionId: subscriptions[0]?.id,
+						})}) AS "scopeConflict",
 						coalesce((
 							SELECT jsonb_agg(jsonb_build_object(
 								'component_kind', pc.component_kind, 'feature_key', f.key,

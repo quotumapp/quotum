@@ -27,6 +27,9 @@ const invoice = {
 	customer: "cus_a",
 	currency: "usd",
 	amount_due: 0,
+	collection_method: "charge_automatically",
+	due_date: null as number | null,
+	starting_balance: 0,
 	automatic_tax: { enabled: false },
 	lines: { has_more: false, data: [line] },
 };
@@ -51,6 +54,25 @@ describe("upgrade estimates", () => {
 				},
 			}),
 		).toEqual({ prorationMinor: -600, dueNowMinor: null });
+	});
+	it("keeps the signed adjustment separate from payment terms and prior debt", async () => {
+		const change = {
+			amount_due: 500,
+			lines: { has_more: false, data: [{ ...line, amount: 500 }] },
+		};
+		for (const extra of [
+			{ collection_method: "send_invoice", due_date: at + 30 * 86400 },
+			{ collection_method: "send_invoice" },
+			{ starting_balance: 1200, amount_due: 1700 },
+		])
+			expect(await quote({ ...change, ...extra })).toEqual({
+				prorationMinor: 500,
+				dueNowMinor: null,
+			});
+		expect(await quote({ ...change, starting_balance: -500, amount_due: 0 })).toEqual({
+			prorationMinor: 500,
+			dueNowMinor: 0,
+		});
 	});
 	it("does not present a deferred invoice as an immediate charge", async () => {
 		const result = await estimatePlanChange(

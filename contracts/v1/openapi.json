@@ -90065,6 +90065,7 @@
                               "reason": {
                                 "enum": [
                                   "multiple_subscriptions",
+                                  "meter_limit_conflict",
                                   "externally_managed",
                                   "pending_change",
                                   "schedule_managed",
@@ -98562,6 +98563,7 @@
                               "reason": {
                                 "enum": [
                                   "multiple_subscriptions",
+                                  "meter_limit_conflict",
                                   "externally_managed",
                                   "pending_change",
                                   "schedule_managed",

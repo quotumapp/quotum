@@ -519,7 +519,7 @@ export function createApp({
 		getRepository(),
 		contextResolver,
 		createMeteringLimiter(),
-		providerServices,
+		providerRegistry,
 	);
 	const credentialAccessGate = createCredentialAccessGate(() => app.routes);
 
@@ -609,7 +609,7 @@ export function createApp({
 			),
 		registerPostAuthGuard,
 	});
-	registerPlanRoutes(app, getRepository(), providerServices);
+	registerPlanRoutes(app, getRepository(), providerRegistry);
 	registerSessionManagement(app, getRepository(), createMeteringLimiter());
 	registerInsightsRoutes({
 		app,
