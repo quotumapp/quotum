@@ -442,6 +442,7 @@ async function reconcile(c: Context, row: Change, cmd: ChangeCommand) {
 	if (
 		live.schedule ||
 		(live.metadata?.quotum_plan_change !== row.id &&
+			live.pending_update?.metadata?.quotum_plan_change !== row.id &&
 			(!row.invoice_id || row.invoice_id !== id(live.latest_invoice)))
 	)
 		return changeReceipt(await waiting(c, row));

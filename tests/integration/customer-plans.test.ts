@@ -849,6 +849,49 @@ localDescribe("self-service plan changes", () => {
 		});
 		await success(await enable(2));
 	});
+	it("serializes subscription discount reservations with change confirmation in both orders", async () => {
+		await success(await enable(1));
+		const project = integrationProjectContext();
+		const promotions = ctx.repository.promotions;
+		const q = await quote();
+		await promotions.createPromotion(project, {
+			key: "referral-discount",
+			name: "Referral",
+			actor: "backend",
+			codes: [{ code: "REFERRAL" }],
+			effect: {
+				kind: "discount",
+				discount: { type: "percent", percentOffBps: 1000, duration: "once", durationMonths: null },
+			},
+			targets: [{ kind: "plan", key: planKey }],
+		});
+		const codes = await promotions.listPromotionCodes(project, "referral-discount", { limit: 100 });
+		const [row] = await ctx.sql`SELECT customer_id FROM plan_changes WHERE id=${q.id}`;
+		const reserve = (key: string) =>
+			promotions.reservePromotionRedemption(project, {
+				customerId: String(row.customer_id),
+				billingAccountId: account,
+				promotionCodeId: String(codes.items[0]?.id),
+				channel: "web",
+				provider: "stripe",
+				source: "commercial_action",
+				idempotencyKey: key,
+				requestHash: "a".repeat(64),
+				reservedUntil: new Date(Date.now() + 60000),
+				effectSnapshot: { kind: "discount" },
+				actor: "backend",
+				externalSubscriptionId: external,
+			});
+		const { redemption } = await reserve("discount-before");
+		expect((await confirm(q.id)).status).toBe(409);
+		expect(calls).toHaveLength(0);
+		await promotions.releasePromotionRedemption(project, redemption.id);
+		const next = await quote();
+		expect((await success(await confirm(next.id))).status).toBe("payment_required");
+		await expect(reserve("discount-after")).rejects.toMatchObject({
+			code: "SUBSCRIPTION_CHANGE_PENDING",
+		});
+	});
 	it("requires both permissions, preserved seats and a fresh quote", async () => {
 		expect((await send(`${base}/preview`, select, actor())).status).toBe(409);
 		expect(await success(await send(admin, undefined, operator()))).toContainEqual({
@@ -876,7 +919,84 @@ localDescribe("self-service plan changes", () => {
 		expect((await confirm(q.id)).status).toBe(409);
 		expect(calls).toHaveLength(0);
 	});
+	it("recovers a lost response when only pending update metadata identifies the quote", async () => {
+		await success(await enable(1));
+		const q = await quote();
+		fixture.stripe.client.updateSubscription = async () => {
+			Object.assign(sub, {
+				pending_update: { metadata: { quotum_plan_change: q.id }, subscription_items: lines(2) },
+				latest_invoice: invoice("open"),
+			});
+			throw Error("Lost after dispatch");
+		};
+		expect(await success(await confirm(q.id))).toMatchObject({
+			status: "payment_required",
+			canResume: true,
+		});
+		expect((await success(await send(`${base}/${q.id}/resume`, {}, actor()))).url).toBe(
+			"https://invoice.stripe.com/i/pay",
+		);
+	});
+	it("applies source renewals while an undispatched change awaits review", async () => {
+		await success(await enable(1));
+		const q = await quote();
+		fixture.stripe.client.updateSubscription = async () => {
+			throw Error("No response");
+		};
+		await success(await confirm(q.id));
+		await ctx.sql`UPDATE plan_changes SET status='requires_review',reason='provider_outcome_unknown' WHERE id=${q.id}`;
+		const event = stripeEvent(
+			"invoice.paid",
+			{
+				...invoice("paid"),
+				id: "in_renewal",
+				billing_reason: "subscription_cycle",
+				period_start: renewal,
+				period_end: renewal + 2592000,
+				metadata: {
+					billingAccountId: account,
+					externalProductId: "prod_migrate_v1_base",
+					externalPriceId: "price_migrate_v1_base",
+				},
+			},
+			"evt_renewal",
+			renewal + 1,
+		);
+		fixture.stripe.setWebhookEvent(event);
+		expect(
+			(
+				await testRequest(fixture.app, "/v1/projects/acme/webhooks/stripe", {
+					method: "POST",
+					headers: { "content-type": "application/json", "stripe-signature": "t=1,v1=test" },
+					body: JSON.stringify(event),
+				})
+			).status,
+		).toBe(200);
+		await runStoreEventReplayWorkerOnce({
+			env: ctx.env,
+			repository: ctx.repository,
+			providers: {
+				stripe: fixture.projectProviderServices.acme?.stripeBillingService ?? null,
+				apple: null,
+				google: null,
+			},
+		});
+		expect(
+			await ctx.sql`SELECT id FROM billing_invoices WHERE external_invoice_id='in_renewal' AND status='paid'`,
+		).toHaveLength(1);
+	});
 	it("recovers a lost update response, keeps old access until payment, and pins exactly once", async () => {
+		await ctx.sql`INSERT INTO plan_items(project_id, plan_version_id, feature_id, item_kind, quantity)
+			SELECT s.project_id,s.plan_version_id,f.id,'allocation',100
+			FROM subscriptions s JOIN features f ON f.project_id=s.project_id AND f.key='ai_credits'
+			WHERE s.external_subscription_id='sub_migrate_stripe'`;
+		await ctx.sql`INSERT INTO balance_allocations(project_id,customer_id,feature_id,plan_item_id,subscription_id,source_kind,source_key,quantity,period_start_at,period_end_at)
+			SELECT s.project_id,s.customer_id,i.feature_id,i.id,s.id,'subscription','old-allowance',100,s.current_period_start,s.current_period_end
+			FROM subscriptions s JOIN plan_items i ON i.project_id=s.project_id AND i.plan_version_id=s.plan_version_id
+			WHERE s.external_subscription_id='sub_migrate_stripe' AND i.item_kind='allocation'`;
+		expect(
+			await ctx.sql`SELECT id FROM balance_allocations WHERE source_key='old-allowance'`,
+		).toHaveLength(1);
 		await success(await enable(1));
 		const q = await quote();
 		const r = await success(await confirm(q.id));
@@ -909,6 +1029,12 @@ localDescribe("self-service plan changes", () => {
 		const applied = await success(await send(path, {}, actor()));
 		expect(applied.status).toBe("applied");
 		expect(await version()).toBe(2);
+		expect(
+			await ctx.sql`SELECT id FROM balance_allocations WHERE source_key='old-allowance' AND expires_at<=now() AND rollover_processed_at IS NOT NULL`,
+		).toHaveLength(1);
+		expect(
+			await ctx.sql`SELECT id FROM billing_invoices WHERE external_invoice_id='in_switch' AND provider_created_at=to_timestamp(${(sub.latest_invoice as Stripe.Invoice).created})`,
+		).toHaveLength(1);
 		expect(
 			await ctx.sql`SELECT 1 FROM billing_invoices WHERE raw_payload::text LIKE '%invoice.stripe.com%'`,
 		).toHaveLength(0);

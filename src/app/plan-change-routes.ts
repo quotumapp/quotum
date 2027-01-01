@@ -2,7 +2,7 @@ import { z } from "zod";
 import { requireIdempotencyKey } from "../billing/idempotency-key";
 import type { BillingRepository } from "../db/repository";
 import { changeStates } from "../db/repository/plan-changes";
-import type { BillingMetrics } from "../observability/metrics";
+import { type BillingMetrics, safelyIncrementBillingMetric } from "../observability/metrics";
 import type { ProjectInstanceContext } from "../projects/context";
 import type { ProviderRegistry } from "../providers/registry";
 import { type ChangeCommand, changeReceipt } from "../providers/stripe/plan-changes";
@@ -69,7 +69,10 @@ export function registerPlanChangeRoutes(
 		);
 		if (!stripe?.planChange) throw stripeNotConfigured();
 		const data = await stripe.planChange(cmd);
-		metrics.increment("billing_plan_changes_total", { operation: cmd.kind, result: data.status });
+		safelyIncrementBillingMetric(metrics, "billing_plan_changes_total", {
+			operation: cmd.kind,
+			result: data.status,
+		});
 		return { success: true, data };
 	};
 	app.get(

@@ -7,7 +7,7 @@ import {
 	stableJson,
 	unitsToDecimal,
 } from "../../billing/decimal";
-import { PersistenceConflictError } from "../../billing/errors";
+import { BillingError, PersistenceConflictError } from "../../billing/errors";
 import type { PlanGrantStatus } from "../../billing/plan-grants";
 import {
 	type CommercialPromotion,
@@ -1561,6 +1561,25 @@ export async function reservePromotionRedemptionInTx(
 			};
 		}
 	}
+
+	// Serialize with plan-change acceptance under the same customer lock. The
+	// earlier referral eligibility read alone cannot prevent a concurrent change.
+	if (
+		input.externalSubscriptionId &&
+		input.provider === "stripe" &&
+		input.effectSnapshot.kind === "discount" &&
+		(await executeOne(
+			tx,
+			drizzleSql`
+				SELECT 1 FROM plan_changes
+				WHERE project_id=${projectId} AND customer_id=${input.customerId}
+				  AND terms->>'external'=${input.externalSubscriptionId}
+				  AND status IN ('processing','payment_required','scheduled','requires_review')
+				LIMIT 1
+			`,
+		))
+	)
+		throw new BillingError("Subscription change pending", "SUBSCRIPTION_CHANGE_PENDING", 409);
 
 	await releaseCustomerExpiredReservations(tx, projectId, input.customerId, input.promotionCodeId);
 	const state = await readCodeAvailability(tx, projectId, input.promotionCodeId);

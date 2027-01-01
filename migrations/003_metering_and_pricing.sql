@@ -3292,5 +3292,6 @@ CREATE TABLE plan_changes (
  FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id),
  UNIQUE(project_id,customer_id,confirm_key), UNIQUE(project_id,customer_id,undo_key)
 );
+CREATE INDEX plan_changes_invoice ON plan_changes(project_id,invoice_id) WHERE invoice_id IS NOT NULL;
 CREATE UNIQUE INDEX plan_changes_unresolved ON plan_changes(project_id,customer_id)
  WHERE status IN ('processing','payment_required','scheduled','requires_review');

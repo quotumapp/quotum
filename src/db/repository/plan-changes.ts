@@ -190,6 +190,7 @@ export class PlanChangeRepository extends RepositoryModule {
 						    to_timestamp(${Math.min(terms.at + 900, terms.renewal)})
 						FROM customers
 						WHERE project_id=${pid} AND billing_account_id=${account} AND erased_at IS NULL
+						FOR SHARE
 						RETURNING id
 					`,
 				);
@@ -219,6 +220,22 @@ export class PlanChangeRepository extends RepositoryModule {
 						tx,
 						sql`SELECT id FROM subscriptions WHERE project_id=${pid} AND customer_id=${row.customer_id} ORDER BY id FOR UPDATE`,
 					);
+					// A reserved referral can still modify Stripe after the live price
+					// check. Refuse a new quote if the discount was applied during review.
+					if (
+						await executeOne(
+							tx,
+							sql`
+								SELECT 1 FROM promotion_redemptions r
+								JOIN promotions p ON p.project_id=r.project_id AND p.id=r.promotion_id
+								WHERE r.project_id=${pid} AND r.customer_id=${row.customer_id}
+								  AND r.external_subscription_id=${t.external} AND p.effect_kind='discount'
+								  AND (r.status='reserved' OR (r.status='applied' AND r.applied_at>=to_timestamp(${t.at})))
+								LIMIT 1
+							`,
+						)
+					)
+						staleChange();
 					if (
 						(await snapshot(row.account, t.input, joinTransaction(tx))).reviewFingerprint !==
 						t.fingerprint
@@ -373,7 +390,10 @@ export async function changeGate(
 				(row.terms.action === "upgrade" &&
 					input.invoiceId &&
 					(row.invoice_id === input.invoiceId ||
-						(!row.invoice_id && row.terms.previousInvoice !== input.invoiceId))))
+						(!row.invoice_id &&
+							row.terms.previousInvoice !== input.invoiceId &&
+							(input.rawPayload.billing_reason === "subscription_update" ||
+								input.rawPayload.pending_update != null)))))
 		)
 			return "hold";
 		return null;
@@ -428,41 +448,41 @@ export async function applyChange(
 	subscription: string,
 	id: string,
 ) {
-	const pinned = await executeOne(
+	// Keep the source version on the subscription until the allocator retires
+	// its allowances. Use the validated target even if product bindings moved.
+	const transition = await executeOne<{
+		planVersionId: string;
+		catalogRevisionId: string;
+		previousPlanVersionId: string;
+	}>(
 		tx,
 		sql`
-			UPDATE subscriptions s
-			SET plan_version_id=v.id,catalog_revision_id=v.catalog_revision_id
-			FROM plan_changes o
-			JOIN plan_versions v ON v.project_id=o.project_id AND v.id=o.plan_version_id
-			WHERE o.project_id=${pid} AND o.id=${id} AND s.project_id=o.project_id AND s.id=o.subscription_id
-			    AND s.id=${subscription} AND s.customer_id=o.customer_id
-			RETURNING s.id
+			UPDATE plan_changes o SET status='applied',reason=NULL,revision=o.revision+1,updated_at=now()
+			FROM plan_versions v, subscriptions s
+			WHERE o.project_id=${pid} AND o.id=${id} AND o.subscription_id=${subscription}
+			  AND v.project_id=o.project_id AND v.id=o.plan_version_id
+			  AND s.project_id=o.project_id AND s.id=o.subscription_id AND s.customer_id=o.customer_id
+			  AND s.plan_version_id=(o.terms->>'source')::bigint
+			RETURNING v.id::text AS "planVersionId",v.catalog_revision_id::text AS "catalogRevisionId",
+			  s.plan_version_id::text AS "previousPlanVersionId"
 		`,
 	);
-	if (!pinned) throw new Error("Missing plan change");
-	await executeRows(
-		tx,
-		sql`
-			UPDATE plan_changes
-			SET status='applied',reason=NULL,revision=revision+1,updated_at=now()
-			WHERE project_id=${pid} AND id=${id}
-		`,
-	);
+	if (!transition) throw new Error("Missing plan change");
 	await executeRows(
 		tx,
 		sql`
 			INSERT INTO subscription_changes(id,project_id,customer_id,subscription_id,provider,provider_account_id,
 			    from_plan_version_id,to_plan_version_id,requested_quantities,change_kind,effective_mode,effective_at,
-			    proration_behavior,status,idempotency_key,request_hash,applied_at,synchronized_at)
+			    proration_behavior,status,idempotency_key,request_hash,applied_at)
 			SELECT id,project_id,customer_id,subscription_id,'stripe',terms->>'identity',(terms->>'source')::bigint,
 			    plan_version_id,coalesce(terms->'input'->'quantities','{}'::jsonb),terms->>'action',
 			    CASE WHEN schedule_id IS NULL THEN 'immediate' ELSE 'period_end' END,
 			    CASE WHEN schedule_id IS NULL THEN now() ELSE to_timestamp((terms->>'renewal')::bigint) END,
 			    CASE WHEN schedule_id IS NULL THEN 'always_invoice' ELSE 'none' END,'applied','plan-change:'||id,
-			    terms->>'fingerprint',now(),now()
+			    terms->>'fingerprint',now()
 			FROM plan_changes
 			WHERE project_id=${pid} AND id=${id}
 		`,
 	);
+	return { ...transition, changeId: id, changed: true, providerSwitch: false, carryOver: null };
 }

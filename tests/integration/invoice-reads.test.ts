@@ -121,7 +121,12 @@ localDescribe("invoice reads", () => {
 		await service.handleVerifiedAppEvent(
 			event(
 				"invoice.payment_failed",
-				invoice("in_c", start + 200, { status: "open", amount_paid: 0, amount_due: 999 }),
+				invoice("in_c", start + 200, {
+					billing_reason: "subscription_update",
+					status: "open",
+					amount_paid: 0,
+					amount_due: 999,
+				}),
 				start + 200,
 				"evt_in_c",
 			),

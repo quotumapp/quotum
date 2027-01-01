@@ -2381,6 +2381,7 @@
     {
       "code": "SUBSCRIPTION_CHANGE_PENDING",
       "sources": [
+        "src/db/repository/promotions.ts",
         "src/db/repository/recurring-pricing.ts",
         "src/providers/stripe/service.ts"
       ]

@@ -7134,6 +7134,9 @@ export const planChanges = pgTable(
 		}),
 		unique().on(t.projectId, t.customerId, t.confirmKey),
 		unique().on(t.projectId, t.customerId, t.undoKey),
+		index("plan_changes_invoice")
+			.on(t.projectId, t.invoiceId)
+			.where(sql`${t.invoiceId} IS NOT NULL`),
 		uniqueIndex("plan_changes_unresolved")
 			.on(t.projectId, t.customerId)
 			.where(sql`${t.status} IN ('processing','payment_required','scheduled','requires_review')`),

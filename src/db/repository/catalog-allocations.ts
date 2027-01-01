@@ -383,9 +383,11 @@ export async function materializeSubscriptionAllocations(
 		snapshot?: ProviderSnapshotContext;
 		/** A durable checkout intent already supplied the authoritative fixed plan version. */
 		preservePlanVersion?: boolean;
+		/** Transition verified under the subscription lock, independent of any newer binding. */
+		verifiedChange?: NonNullable<Awaited<ReturnType<typeof resolveSubscriptionPlanVersion>>>;
 	},
 ): Promise<number> {
-	const version = await resolveSubscriptionPlanVersion(executor, input);
+	const version = input.verifiedChange ?? (await resolveSubscriptionPlanVersion(executor, input));
 	if (version === null) return 0;
 
 	if (version.providerSwitch) {

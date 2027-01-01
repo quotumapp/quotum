@@ -469,13 +469,13 @@ export const domainEventExamples: DomainEventExample[] = [
 	{
 		description: "A plan change needs operator review.",
 		event: event(
-			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e65",
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9ea3",
 			"plan_change.requires_review",
 			"2026-10-21T08:10:00.000Z",
 			{
 				changeId: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e56",
 				planKey: "pro",
-				reason: "conflicting_subscription",
+				reason: "payment_unverified",
 			},
 		),
 	},

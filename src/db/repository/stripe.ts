@@ -1217,7 +1217,12 @@ p.key AS plan_key,
 	): Promise<StripeRecordingResult> {
 		const input = {
 			...raw,
-			rawPayload: withoutChangeLink(raw.rawPayload, !!raw.verifiedPlanChangeId),
+			rawPayload: await withoutChangeLink(
+				this.database,
+				project.projectInstanceId,
+				raw.rawPayload,
+				!!raw.verifiedPlanChangeId,
+			),
 		};
 
 		return await this.skipOnIdentityConflict(
@@ -1525,10 +1530,14 @@ p.key AS plan_key,
 				updateProduct: true,
 				identityError: `Stripe subscription identity mismatch for subscription ${input.stripeSubscriptionId}`,
 			});
-			if (change) await applyChange(tx, projectId, subscriptionRecordId, change.id);
-			else if (activation) await pinActivation(tx, projectId, subscriptionRecordId, activation.id);
+			const verifiedChange = change
+				? await applyChange(tx, projectId, subscriptionRecordId, change.id)
+				: undefined;
+			if (!change && activation)
+				await pinActivation(tx, projectId, subscriptionRecordId, activation.id);
 			await materializeSubscriptionAllocations(tx, {
-				preservePlanVersion: !!activation,
+				preservePlanVersion: !!activation && !change,
+				verifiedChange,
 				projectId,
 				customerId: resolved.id,
 				storeProductId: effectiveProduct.store_product_id,
@@ -2516,7 +2525,7 @@ async function upsertSubscriptionInvoiceFact(
 		amountPaid: input.invoiceAmountPaid ?? 0,
 		currency: input.invoiceCurrency ?? "usd",
 		paidAt: input.invoicePaidAt ?? null,
-		providerCreatedAt: input.purchasedAt,
+		providerCreatedAt: input.invoiceCreatedAt ?? input.purchasedAt,
 		lastProviderEventCreated: input.providerEventCreated ?? 0,
 		rawPayload: input.rawPayload,
 	});

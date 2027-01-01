@@ -105,6 +105,7 @@ import { requireNonBlank } from "../validation";
 import { assertAddOnMeterLimitsCombine, assertMeterLimitScopesAgree } from "./add-on-meter-limits";
 import { stripeCapabilities } from "./capabilities";
 import {
+	dateFromStripeSeconds,
 	invoiceSubscriptionId,
 	normalizeStripeCheckoutSession,
 	normalizeStripeCheckoutSessionTermination,
@@ -2895,6 +2896,14 @@ export class StripeBillingService
 						invoiceCurrency: String(subscription.latest_invoice.currency),
 						invoiceAmountPaid: Number(subscription.latest_invoice.amount_paid ?? 0),
 						invoicePaidAt: stripeInvoicePaidAt(subscription.latest_invoice),
+						...(verifiedPlanChangeId
+							? {
+									invoiceCreatedAt: dateFromStripeSeconds(
+										subscription.latest_invoice.created,
+										"Stripe invoice created time",
+									),
+								}
+							: {}),
 					}
 				: {}),
 			...this.providerAccount(),
