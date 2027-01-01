@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 import { planReads } from "../../src/app/plan-routes";
 import { BillingError } from "../../src/billing/errors";
 import { configureErasureKeyring } from "../../src/db/erasure-keyring";
+import { queueSchedules } from "../../src/db/repository/schedules";
 import { erasureKeyFromBase64 } from "../../src/shared/erasure-digest";
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
@@ -733,6 +734,70 @@ localDescribe("self-service plan checkout", () => {
 		expect(result.id).toBe(data.id);
 		expect(stripe.checkoutSessionParams).toHaveLength(1);
 	});
+	it("dismisses a stuck requires_review checkout idempotently and unblocks a new checkout", async () => {
+		await enable();
+		const data = await success(await send(path, await select(), actor()));
+		session.customer = "cus_another";
+		expect((await success(await send(`${path}/${data.id}/resume`, {}, actor()))).status).toBe(
+			"requires_review",
+		);
+		const admin = `/v1/admin/billing-accounts/first/plan-checkouts/${data.id}`;
+		const headers = { ...actor(), "x-billing-operator-key": "billing-integration-operator-key" };
+		session.status = "expired";
+		for (let i = 0; i < 2; i++)
+			expect((await success(await send(`${admin}/dismiss`, {}, headers))).status).toBe("failed");
+		expect([...(await ctx.sql`SELECT reason FROM plan_checkouts WHERE id=${data.id}`)]).toEqual([
+			{ reason: "operator_dismissed" },
+		]);
+		session.customer = "cus_first";
+		session.status = "open";
+		session.id = "cs_test_after_dismiss";
+		const originalCreate = fixture.stripe.client.createCheckoutSession;
+		Object.assign(fixture.stripe.client, {
+			createCheckoutSession: async (
+				params: Stripe.Checkout.SessionCreateParams,
+				idempotencyKey?: string,
+			) => {
+				const created = await originalCreate(params, idempotencyKey);
+				return { ...created, id: "cs_test_after_dismiss" };
+			},
+			retrieveCheckoutSession: async () => ({
+				...session,
+				metadata: fixture.stripe.checkoutSessionParams.at(-1)?.metadata,
+			}),
+		});
+		const next = await success(
+			await send(path, await select(), { ...actor(), "idempotency-key": "after-dismiss" }),
+		);
+		expect(next.id).not.toBe(data.id);
+		expect(next.status).toBe("open");
+	});
+	it("caps alternate_keys at 32 entries on an open checkout", async () => {
+		await enable();
+		const selection = await select();
+		const data = await success(
+			await send(path, selection, { ...actor(), "idempotency-key": "k-0" }),
+		);
+		for (let i = 1; i <= 32; i++) {
+			const res = await success(
+				await send(path, selection, { ...actor(), "idempotency-key": `k-${i}` }),
+			);
+			expect(res.id).toBe(data.id);
+		}
+		const replay = await success(
+			await send(path, selection, { ...actor(), "idempotency-key": "k-32" }),
+		);
+		expect(replay.id).toBe(data.id);
+		const overflow = await send(path, selection, { ...actor(), "idempotency-key": "k-33" });
+		expect(overflow.status).toBe(409);
+		expect((await overflow.json()).error.code).toBe("PLAN_CHECKOUT_PENDING");
+	});
+	it("rejects unknown query parameters on query-less plan checkout routes", async () => {
+		await enable();
+		const res = await send(`${path}/current?extra=1`, undefined, actor());
+		expect(res.status).toBe(400);
+		expect((await res.json()).error.code).toBe("INVALID_REQUEST");
+	});
 });
 
 localDescribe("self-service plan changes", () => {
@@ -1000,7 +1065,11 @@ localDescribe("self-service plan changes", () => {
 		await success(await enable(1));
 		const q = await quote();
 		const r = await success(await confirm(q.id));
-		expect(r).toMatchObject({ status: "payment_required", canResume: true, url: null });
+		expect(r).toMatchObject({
+			status: "payment_required",
+			canResume: true,
+			url: "https://invoice.stripe.com/i/pay",
+		});
 		expect(calls[0]).toMatchObject({
 			proration_date: Date.parse(q.effectiveAt) / 1000,
 			payment_behavior: "pending_if_incomplete",
@@ -1255,6 +1324,9 @@ localDescribe("self-service plan changes", () => {
 			);
 			if (outcome === "renewal") {
 				const clock = spyOn(Date, "now").mockReturnValue((renewal + 1) * 1000);
+				const stripeClock = spyOn(ctx.repository, "readStripeClock").mockResolvedValue(
+					new Date((renewal + 1) * 1000),
+				);
 				try {
 					const next = {
 						...invoice("paid"),
@@ -1284,6 +1356,7 @@ localDescribe("self-service plan changes", () => {
 					).toHaveLength(1);
 					expect(releases).toBe(1);
 				} finally {
+					stripeClock.mockRestore();
 					clock.mockRestore();
 				}
 				return;
@@ -1296,4 +1369,338 @@ localDescribe("self-service plan changes", () => {
 			expect(calls).toHaveLength(0);
 		},
 	);
+	it("reconciles a downgrade renewal paid with customer credit balance", async () => {
+		await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
+		await success(await enable(1));
+		let releases = 0;
+		const remote = {
+			id: "sub_sched_credit",
+			status: "active",
+			customer,
+			subscription: external,
+			metadata: { quotum_schedule: "" },
+			current_phase: { start_date: renewal - 2592000, end_date: renewal },
+			phases: [{ start_date: renewal - 2592000, end_date: renewal, items: lines(1) }],
+			end_behavior: "release",
+		};
+		Object.assign(fixture.stripe.client, {
+			schedules: {
+				create: async () => {
+					sub.schedule = remote.id;
+					return remote;
+				},
+				update: async (_id: string, params: Stripe.SubscriptionScheduleUpdateParams) =>
+					Object.assign(remote, params),
+				retrieve: async () => remote,
+				release: async () => {
+					releases++;
+					sub.schedule = null;
+					return { ...remote, status: "released", released_subscription: external };
+				},
+			},
+		});
+		const q = await quote();
+		await success(await confirm(q.id));
+		const [job] = await ctx.repository.schedules.claim(1);
+		if (!job) throw Error("Missing schedule");
+		await fixture.projectProviderServices.acme?.stripeBillingService?.processSchedule?.(job);
+		const inspect = `/v1/admin/billing-accounts/${account}/plan-changes/${q.id}`;
+		const clock = spyOn(Date, "now").mockReturnValue((renewal + 1) * 1000);
+		const stripeClock = spyOn(ctx.repository, "readStripeClock").mockResolvedValue(
+			new Date((renewal + 1) * 1000),
+		);
+		try {
+			sub.items = {
+				data: lines(2).map((i) => ({
+					...i,
+					current_period_start: renewal,
+					current_period_end: renewal + 2592000,
+				})),
+			};
+			sub.latest_invoice = {
+				...invoice("paid"),
+				billing_reason: "subscription_cycle",
+				starting_balance: -1000,
+				subtotal: 2550,
+				total: 2550,
+				amount_due: 1550,
+				amount_paid: 1550,
+				amount_remaining: 0,
+				created: renewal,
+			};
+			expect((await success(await send(`${inspect}/reconcile`, {}, operator()))).status).toBe(
+				"applied",
+			);
+			expect(releases).toBe(1);
+		} finally {
+			stripeClock.mockRestore();
+			clock.mockRestore();
+		}
+	});
+	it("immediately releases local schedule state on downgrade undo so follow-up changes work", async () => {
+		await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
+		await success(await enable(1));
+		const remote = {
+			id: "sub_sched_undo_clean",
+			status: "active",
+			customer,
+			subscription: external,
+			metadata: { quotum_schedule: "" },
+			current_phase: { start_date: renewal - 2592000, end_date: renewal },
+			phases: [{ start_date: renewal - 2592000, end_date: renewal, items: lines(1) }],
+			end_behavior: "release",
+		};
+		Object.assign(fixture.stripe.client, {
+			schedules: {
+				create: async () => {
+					sub.schedule = remote.id;
+					return remote;
+				},
+				update: async (_id: string, params: Stripe.SubscriptionScheduleUpdateParams) =>
+					Object.assign(remote, params),
+				retrieve: async () => remote,
+				release: async () => {
+					sub.schedule = null;
+					return { ...remote, status: "released", released_subscription: external };
+				},
+			},
+		});
+		const q = await quote();
+		await success(await confirm(q.id));
+		const [job] = await ctx.repository.schedules.claim(1);
+		if (!job) throw Error("Missing schedule");
+		await fixture.projectProviderServices.acme?.stripeBillingService?.processSchedule?.(job);
+		const inspect = `/v1/admin/billing-accounts/${account}/plan-changes/${q.id}`;
+		expect((await success(await send(`${inspect}/reconcile`, {}, operator()))).status).toBe(
+			"scheduled",
+		);
+		expect(
+			(await success(await send(`${base}/${q.id}/undo`, {}, actor("manager", "undo-now")))).status,
+		).toBe("cancelled");
+		expect([
+			...(await ctx.sql`SELECT status FROM subscription_schedule_steps WHERE schedule_id=${job.schedule_id} ORDER BY id DESC LIMIT 1`),
+		]).toEqual([{ status: "released" }]);
+		expect([
+			...(await ctx.sql`SELECT provider_schedule_id FROM subscriptions WHERE external_subscription_id=${external}`),
+		]).toEqual([{ provider_schedule_id: null }]);
+		const plans = (await success(await send(`${trusted(account)}/plans`))).plans;
+		expect(plans.some((p: { changeEligible: boolean }) => p.changeEligible)).toBe(true);
+		expect((await quote()).status).toBe("quoted");
+	});
+	it("resets dispatched_at on downgrade undo so transient Stripe errors stay processing", async () => {
+		await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
+		await success(await enable(1));
+		const remote = {
+			id: "sub_sched_transient",
+			status: "active",
+			customer,
+			subscription: external,
+			metadata: { quotum_schedule: "" },
+			current_phase: { start_date: renewal - 2592000, end_date: renewal },
+			phases: [{ start_date: renewal - 2592000, end_date: renewal, items: lines(1) }],
+			end_behavior: "release",
+		};
+		let failRetrieve = false;
+		Object.assign(fixture.stripe.client, {
+			schedules: {
+				create: async () => {
+					sub.schedule = remote.id;
+					return remote;
+				},
+				update: async (_id: string, params: Stripe.SubscriptionScheduleUpdateParams) =>
+					Object.assign(remote, params),
+				retrieve: async () => {
+					if (failRetrieve) throw new Error("transient network error");
+					return remote;
+				},
+				release: async () => {
+					sub.schedule = null;
+					return { ...remote, status: "released", released_subscription: external };
+				},
+			},
+		});
+		const q = await quote();
+		await success(await confirm(q.id));
+		const [job] = await ctx.repository.schedules.claim(1);
+		if (!job) throw Error("Missing schedule");
+		await fixture.projectProviderServices.acme?.stripeBillingService?.processSchedule?.(job);
+		const inspect = `/v1/admin/billing-accounts/${account}/plan-changes/${q.id}`;
+		expect((await success(await send(`${inspect}/reconcile`, {}, operator()))).status).toBe(
+			"scheduled",
+		);
+		await ctx.sql`UPDATE plan_changes SET dispatched_at = now() - interval '10 minutes' WHERE id=${q.id}`;
+		failRetrieve = true;
+		const res = await success(
+			await send(`${base}/${q.id}/undo`, {}, actor("manager", "undo-transient")),
+		);
+		expect(res.status).toBe("processing");
+	});
+	it("returns IDEMPOTENCY_CONFLICT when reusing a confirm key across quotes even if expired", async () => {
+		await success(await enable(1));
+		const first = await quote();
+		const second = await quote();
+		await success(await confirm(first.id));
+		await ctx.sql`UPDATE plan_changes SET expires_at = now() - interval '1 minute' WHERE id=${second.id}`;
+		const reused = await confirm(second.id);
+		expect(reused.status).toBe(409);
+		expect((await reused.json()).error.code).toBe("IDEMPOTENCY_CONFLICT");
+	});
+	it("refuses downgrade quotes within the 300-second renewal lead-time window", async () => {
+		await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
+		await success(await enable(1));
+		const soon = Math.floor(Date.now() / 1000) + 120;
+		await ctx.sql`UPDATE subscriptions SET current_period_end=to_timestamp(${soon}) WHERE external_subscription_id=${external}`;
+		sub.items = {
+			data: lines(1).map((i) => ({ ...i, current_period_end: soon })),
+		};
+		const res = await send(`${base}/preview`, select, actor());
+		expect(res.status).toBe(409);
+		expect((await res.json()).error.code).toBe("PLAN_CHANGE_UNAVAILABLE");
+	});
+	it("dismisses a stuck requires_review downgrade change and clears its schedule step", async () => {
+		await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
+		await success(await enable(1));
+		const remote = {
+			id: "sub_sched_dismiss",
+			status: "active",
+			customer,
+			subscription: external,
+			metadata: { quotum_schedule: "" },
+			current_phase: { start_date: renewal - 2592000, end_date: renewal },
+			phases: [{ start_date: renewal - 2592000, end_date: renewal, items: lines(1) }],
+			end_behavior: "release",
+		};
+		Object.assign(fixture.stripe.client, {
+			schedules: {
+				create: async () => {
+					sub.schedule = remote.id;
+					return remote;
+				},
+				update: async (_id: string, params: Stripe.SubscriptionScheduleUpdateParams) =>
+					Object.assign(remote, params),
+				retrieve: async () => remote,
+				release: async () => {
+					sub.schedule = null;
+					return { ...remote, status: "released", released_subscription: external };
+				},
+			},
+		});
+		const q = await quote();
+		await success(await confirm(q.id));
+		const [job] = await ctx.repository.schedules.claim(1);
+		if (!job) throw Error("Missing schedule");
+		await fixture.projectProviderServices.acme?.stripeBillingService?.processSchedule?.(job);
+		await ctx.sql`UPDATE plan_changes SET status='requires_review', reason='schedule_unverified' WHERE id=${q.id}`;
+		await ctx.sql`UPDATE subscription_schedule_steps SET status='requires_review' WHERE schedule_id=${job.schedule_id}`;
+		remote.status = "released";
+		sub.schedule = null;
+		const inspect = `/v1/admin/billing-accounts/${account}/plan-changes/${q.id}`;
+		for (let i = 0; i < 2; i++)
+			expect((await success(await send(`${inspect}/dismiss`, {}, operator()))).status).toBe(
+				"failed",
+			);
+		expect([
+			...(await ctx.sql`SELECT status, reason, jsonb_array_length(reviews) > 0 AS audited FROM plan_changes WHERE id=${q.id}`),
+		]).toEqual([{ status: "failed", reason: "operator_dismissed", audited: true }]);
+		expect([
+			...(await ctx.sql`SELECT status FROM subscription_schedule_steps WHERE schedule_id=${job.schedule_id} ORDER BY id DESC LIMIT 1`),
+		]).toEqual([{ status: "cancelled" }]);
+		expect([
+			...(await ctx.sql`SELECT provider_schedule_id FROM subscriptions WHERE external_subscription_id=${external}`),
+		]).toEqual([{ provider_schedule_id: null }]);
+		expect((await quote()).status).toBe("quoted");
+	});
+	it("serializes concurrent reserve/accept with queueSchedules without deadlocking", async () => {
+		await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
+		await success(await enable(1));
+		Object.assign(fixture.stripe.client, {
+			schedules: {
+				create: async () => ({ id: "sub_sched_race" }),
+				update: async () => ({ id: "sub_sched_race" }),
+				retrieve: async () => ({ id: "sub_sched_race", status: "active" }),
+				release: async () => ({ id: "sub_sched_race", status: "released" }),
+			},
+		});
+		const project = integrationProjectContext();
+		const q = await quote();
+		const changeRow = await ctx.repository.planChanges.scope(project).get(q.id, account, true);
+		const scheduleCtx = {
+			reference: Math.floor(Date.now() / 1000),
+			revision: "stale-revision",
+			requests: [
+				{
+					quote: {
+						scheduleId: crypto.randomUUID(),
+						externalSubscriptionId: external,
+						planKind: "base" as const,
+						currency: "USD",
+					} as unknown as Parameters<typeof queueSchedules>[3]["requests"][number]["quote"],
+					customer,
+					identity: null,
+					providerScheduleId: null,
+					phases: [],
+					snapshot: null,
+					scheduleSnapshot: null,
+				},
+			],
+		};
+		const outcomes = await Promise.allSettled([
+			ctx.repository.planChanges.scope(project).accept(changeRow, "race-confirm", scheduleCtx),
+			ctx.db.transaction((tx) =>
+				queueSchedules(
+					tx as unknown as Parameters<typeof queueSchedules>[0],
+					project.projectInstanceId,
+					account,
+					scheduleCtx,
+				),
+			),
+			ctx.repository.planCheckouts.scope(project).reserve(
+				account,
+				"buyer",
+				"race-checkout",
+				{
+					planKey,
+					version: 1,
+					currency: "USD",
+					includePrivatePlans: false,
+					quantities: { licensed_seats: 7 },
+					reviewFingerprint: "a".repeat(64),
+				},
+				{
+					success: "https://example.test/ok",
+					cancel: "https://example.test/cancel",
+					tax: false,
+					identity: null,
+				},
+			),
+		]);
+		for (const outcome of outcomes) {
+			if (outcome.status === "rejected") {
+				const err = outcome.reason as { code?: string; cause?: { code?: string } };
+				expect(err?.code).not.toBe("40P01");
+				expect(err?.cause?.code).not.toBe("40P01");
+			}
+		}
+	});
+	it("purges expired quoted plan_changes during runMeteringMaintenance", async () => {
+		await success(await enable(1));
+		const expired = await quote();
+		const fresh = await quote();
+		const active = await quote();
+		await ctx.sql`UPDATE plan_changes SET expires_at = now() - interval '5 minutes' WHERE id=${expired.id}`;
+		await ctx.sql`UPDATE plan_changes SET status='failed', expires_at = now() - interval '5 minutes' WHERE id=${active.id}`;
+		await ctx.repository.runMeteringMaintenance(50);
+		const remaining =
+			await ctx.sql`SELECT id FROM plan_changes WHERE id IN (${expired.id}, ${fresh.id}, ${active.id})`;
+		const ids = remaining.map((r: { id: unknown }) => String(r.id));
+		expect(ids).not.toContain(expired.id);
+		expect(ids).toContain(fresh.id);
+		expect(ids).toContain(active.id);
+	});
+	it("rejects unknown query parameters on query-less plan change routes", async () => {
+		await success(await enable(1));
+		const res = await send(`${base}/current?extra=1`, undefined, actor());
+		expect(res.status).toBe(400);
+		expect((await res.json()).error.code).toBe("INVALID_REQUEST");
+	});
 });

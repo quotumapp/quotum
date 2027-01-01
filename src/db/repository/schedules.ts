@@ -150,6 +150,27 @@ export class ScheduleRepository extends RepositoryModule {
 					sql`UPDATE subscription_schedule_steps s SET updated_at=now(), next_sync=now() WHERE project_id=${p} AND provider_schedule_id=${id} AND status IN ('active','scheduled') AND ${current}`,
 				);
 			},
+			async markReleased(account: string, scheduleId: string, providerScheduleId: string) {
+				await executeRows(
+					db,
+					sql`UPDATE subscription_schedule_steps s
+ SET status='released', lease=NULL, issue=NULL, updated_at=now()
+ WHERE s.project_id=${p} AND s.billing_account_id=${account}
+   AND s.schedule_id=${scheduleId} AND s.provider_schedule_id=${providerScheduleId}
+   AND s.status IN ('active','scheduled') AND ${current}`,
+				);
+			},
+			async dismissStep(account: string, scheduleId: string, actor: string) {
+				const entryKey = `dismiss:${Date.now()}`;
+				await executeRows(
+					db,
+					sql`UPDATE subscription_schedule_steps s
+ SET status='cancelled', lease=NULL, updated_at=now(),
+   recovery_log=recovery_log||jsonb_build_object(${entryKey}::text, jsonb_build_object('actor',${actor}::text,'at',now(),'previous',status))
+ WHERE s.project_id=${p} AND s.billing_account_id=${account}
+   AND s.schedule_id=${scheduleId} AND s.status NOT IN ('completed','released','cancelled') AND ${current}`,
+				);
+			},
 			async checkpoint(job: Step, providerId: string) {
 				const held = await executeOne(
 					db,

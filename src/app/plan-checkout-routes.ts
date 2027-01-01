@@ -26,6 +26,7 @@ export const planCheckoutPermission = z.strictObject({
 	version: z.number().int().positive(),
 	enabled: z.boolean(),
 });
+const empty = z.strictObject({});
 const params = accountParamsSchema.extend({ checkoutId: z.uuid() });
 const base = "/v1/billing-accounts/:billingAccountId/plan-checkouts";
 const item = `${base}/:checkoutId`;
@@ -59,6 +60,7 @@ export function registerPlanCheckoutRoutes(
 			data: await repo.planCheckouts.scope(privateProject(project)).permissions(),
 		}),
 		{
+			query: empty,
 			parse: "none",
 			detail: detail(admin, "listPlanCheckoutPermissions", z.array(planCheckoutPermission)),
 		},
@@ -72,6 +74,7 @@ export function registerPlanCheckoutRoutes(
 				.permission(body, requireActor(request.headers)),
 		}),
 		{
+			query: empty,
 			body: planCheckoutPermission,
 			parse: [LENIENT_JSON_PARSE],
 			transform: rejectCallerProjectSelectorBody,
@@ -90,6 +93,7 @@ export function registerPlanCheckoutRoutes(
 			}),
 		{
 			params: accountParamsSchema,
+			query: empty,
 			body: planBody.extend({
 				includePrivatePlans: z.boolean().optional(),
 				reviewFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
@@ -110,6 +114,7 @@ export function registerPlanCheckoutRoutes(
 		},
 		{
 			params: accountParamsSchema,
+			query: empty,
 			parse: "none",
 			detail: detail(`${base}/current`, "currentPlanCheckout", result.nullable()),
 		},
@@ -128,12 +133,13 @@ export function registerPlanCheckoutRoutes(
 				),
 			};
 		},
-		{ params, parse: "none", detail: detail(item, "getPlanCheckout") },
+		{ params, query: empty, parse: "none", detail: detail(item, "getPlanCheckout") },
 	);
 	for (const [path, kind, operation] of [
 		[`${item}/resume`, "resume", "resumePlanCheckout"],
 		[`${item}/expire`, "expire", "expirePlanCheckout"],
 		[`${review}/reconcile`, "reconcile", "reconcilePlanCheckout"],
+		[`${review}/dismiss`, "dismiss", "dismissPlanCheckout"],
 	] as const) {
 		app.post(
 			path,
@@ -144,7 +150,7 @@ export function registerPlanCheckoutRoutes(
 					account: params.billingAccountId,
 					actor: requireActor(request.headers),
 				}),
-			{ params, parse: "none", detail: detail(path, operation) },
+			{ params, query: empty, parse: "none", detail: detail(path, operation) },
 		);
 	}
 	app.get(
@@ -166,6 +172,7 @@ export function registerPlanCheckoutRoutes(
 		},
 		{
 			params,
+			query: empty,
 			parse: "none",
 			detail: detail(
 				review,
