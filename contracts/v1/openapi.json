@@ -55344,6 +55344,314 @@
         ]
       }
     },
+    "/api/billing/admin/catalog/seat-changes": {
+      "get": {
+        "description": "Requires billing.read in sandbox and billing.read in production.  ",
+        "operationId": "merchantListSeatChangePermissions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumOrganization"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumProject"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumEnvironment"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "kind": {
+                            "enum": [
+                              "base"
+                            ],
+                            "type": "string"
+                          },
+                          "planKey": {
+                            "maxLength": 200,
+                            "minLength": 1,
+                            "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                            "type": "string"
+                          },
+                          "sourceOnly": {
+                            "type": "boolean"
+                          },
+                          "version": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "planKey",
+                          "version",
+                          "enabled",
+                          "sourceOnly",
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "GET /api/billing/admin/catalog/seat-changes",
+        "tags": [
+          "merchant-billing"
+        ]
+      },
+      "post": {
+        "description": "Requires catalog.publish.sandbox in sandbox and catalog.publish.production in production. Production requires an action-bound step-up grant. ",
+        "operationId": "merchantSetSeatChangePermission",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumOrganization"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumProject"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumEnvironment"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXCSRFToken"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXQuotumStepUpGrant"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderOrigin"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "planKey": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                    "type": "string"
+                  },
+                  "version": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "planKey",
+                  "version",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "planKey": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                          "type": "string"
+                        },
+                        "version": {
+                          "exclusiveMinimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "planKey",
+                        "version",
+                        "enabled"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "merchantSession": [],
+            "serviceToken": []
+          }
+        ],
+        "summary": "POST /api/billing/admin/catalog/seat-changes",
+        "tags": [
+          "merchant-billing"
+        ]
+      }
+    },
     "/api/billing/admin/catalog/self-service": {
       "get": {
         "description": "Requires billing.read in sandbox and billing.read in production.  ",
@@ -75408,6 +75716,557 @@
         ]
       }
     },
+    "/v1/admin/billing-accounts/{billingAccountId}/seat-changes/{changeId}": {
+      "get": {
+        "operationId": "inspectSeatChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathChangeId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "increase",
+                            "decrease"
+                          ],
+                          "type": "string"
+                        },
+                        "allowanceEffect": {
+                          "enum": [
+                            "preserve"
+                          ],
+                          "type": "string"
+                        },
+                        "assigned": {
+                          "type": "number"
+                        },
+                        "canResume": {
+                          "type": "boolean"
+                        },
+                        "canUndo": {
+                          "type": "boolean"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "dueNowMinor": {
+                          "type": "number"
+                        },
+                        "effectiveAt": {
+                          "type": "string"
+                        },
+                        "effectiveMode": {
+                          "enum": [
+                            "immediate",
+                            "period_end"
+                          ],
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "featureKey": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string"
+                        },
+                        "intervalCount": {
+                          "type": "number"
+                        },
+                        "invoiceId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "planKey": {
+                          "type": "string"
+                        },
+                        "previousQuantity": {
+                          "type": "number"
+                        },
+                        "prorationMinor": {
+                          "type": "number"
+                        },
+                        "quantities": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "type": "object"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "quoteId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "recurringMinor": {
+                          "type": "number"
+                        },
+                        "renewalAt": {
+                          "type": "string"
+                        },
+                        "scheduleId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "sourcePlanKey": {
+                          "type": "string"
+                        },
+                        "sourceVersion": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "enum": [
+                            "quoted",
+                            "processing",
+                            "payment_required",
+                            "scheduled",
+                            "applied",
+                            "expired",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "subscriptionId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "quoteId",
+                        "status",
+                        "action",
+                        "sourcePlanKey",
+                        "sourceVersion",
+                        "planKey",
+                        "version",
+                        "quantities",
+                        "currency",
+                        "prorationMinor",
+                        "dueNowMinor",
+                        "recurringMinor",
+                        "interval",
+                        "intervalCount",
+                        "effectiveMode",
+                        "effectiveAt",
+                        "renewalAt",
+                        "expiresAt",
+                        "allowanceEffect",
+                        "canResume",
+                        "canUndo",
+                        "url",
+                        "featureKey",
+                        "quantity",
+                        "previousQuantity",
+                        "assigned",
+                        "reason",
+                        "scheduleId",
+                        "subscriptionId",
+                        "invoiceId"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "RateLimit-Remaining": {
+                "description": "Requests remaining in the current rate-limit window.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Absolute ISO timestamp when the current rate-limit window resets.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "operatorKey": [],
+            "projectKey": []
+          },
+          {
+            "gatewayProject": [],
+            "operatorKey": []
+          }
+        ],
+        "summary": "GET /v1/admin/billing-accounts/{billingAccountId}/seat-changes/{changeId}",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/billing-accounts/{billingAccountId}/seat-changes/{changeId}/reconcile": {
+      "post": {
+        "operationId": "reconcileSeatChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathChangeId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "increase",
+                            "decrease"
+                          ],
+                          "type": "string"
+                        },
+                        "allowanceEffect": {
+                          "enum": [
+                            "preserve"
+                          ],
+                          "type": "string"
+                        },
+                        "assigned": {
+                          "type": "number"
+                        },
+                        "canResume": {
+                          "type": "boolean"
+                        },
+                        "canUndo": {
+                          "type": "boolean"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "dueNowMinor": {
+                          "type": "number"
+                        },
+                        "effectiveAt": {
+                          "type": "string"
+                        },
+                        "effectiveMode": {
+                          "enum": [
+                            "immediate",
+                            "period_end"
+                          ],
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "featureKey": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string"
+                        },
+                        "intervalCount": {
+                          "type": "number"
+                        },
+                        "planKey": {
+                          "type": "string"
+                        },
+                        "previousQuantity": {
+                          "type": "number"
+                        },
+                        "prorationMinor": {
+                          "type": "number"
+                        },
+                        "quantities": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "type": "object"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "quoteId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "recurringMinor": {
+                          "type": "number"
+                        },
+                        "renewalAt": {
+                          "type": "string"
+                        },
+                        "sourcePlanKey": {
+                          "type": "string"
+                        },
+                        "sourceVersion": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "enum": [
+                            "quoted",
+                            "processing",
+                            "payment_required",
+                            "scheduled",
+                            "applied",
+                            "expired",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "quoteId",
+                        "status",
+                        "action",
+                        "sourcePlanKey",
+                        "sourceVersion",
+                        "planKey",
+                        "version",
+                        "quantities",
+                        "currency",
+                        "prorationMinor",
+                        "dueNowMinor",
+                        "recurringMinor",
+                        "interval",
+                        "intervalCount",
+                        "effectiveMode",
+                        "effectiveAt",
+                        "renewalAt",
+                        "expiresAt",
+                        "allowanceEffect",
+                        "canResume",
+                        "canUndo",
+                        "url",
+                        "featureKey",
+                        "quantity",
+                        "previousQuantity",
+                        "assigned"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "RateLimit-Remaining": {
+                "description": "Requests remaining in the current rate-limit window.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Absolute ISO timestamp when the current rate-limit window resets.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "operatorKey": [],
+            "projectKey": []
+          },
+          {
+            "gatewayProject": [],
+            "operatorKey": []
+          }
+        ],
+        "summary": "POST /v1/admin/billing-accounts/{billingAccountId}/seat-changes/{changeId}/reconcile",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/v1/admin/catalog": {
       "get": {
         "operationId": "getV1AdminCatalog",
@@ -77701,6 +78560,316 @@
           }
         ],
         "summary": "POST /v1/admin/catalog/renewal-changes",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/v1/admin/catalog/seat-changes": {
+      "get": {
+        "operationId": "listSeatChangePermissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "kind": {
+                            "enum": [
+                              "base"
+                            ],
+                            "type": "string"
+                          },
+                          "planKey": {
+                            "maxLength": 200,
+                            "minLength": 1,
+                            "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                            "type": "string"
+                          },
+                          "sourceOnly": {
+                            "type": "boolean"
+                          },
+                          "version": {
+                            "exclusiveMinimum": 0,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "planKey",
+                          "version",
+                          "enabled",
+                          "sourceOnly",
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "RateLimit-Remaining": {
+                "description": "Requests remaining in the current rate-limit window.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Absolute ISO timestamp when the current rate-limit window resets.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "operatorKey": [],
+            "projectKey": []
+          },
+          {
+            "gatewayProject": [],
+            "operatorKey": []
+          }
+        ],
+        "summary": "GET /v1/admin/catalog/seat-changes",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "setSeatChangePermission",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "planKey": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                    "type": "string"
+                  },
+                  "version": {
+                    "exclusiveMinimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "planKey",
+                  "version",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "planKey": {
+                          "maxLength": 200,
+                          "minLength": 1,
+                          "pattern": "^\\S(?:[\\s\\S]*\\S)?$",
+                          "type": "string"
+                        },
+                        "version": {
+                          "exclusiveMinimum": 0,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "planKey",
+                        "version",
+                        "enabled"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "RateLimit-Remaining": {
+                "description": "Requests remaining in the current rate-limit window.",
+                "schema": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Absolute ISO timestamp when the current rate-limit window resets.",
+                "schema": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "operatorKey": [],
+            "projectKey": []
+          },
+          {
+            "gatewayProject": [],
+            "operatorKey": []
+          }
+        ],
+        "summary": "POST /v1/admin/catalog/seat-changes",
         "tags": [
           "admin"
         ]
@@ -100018,6 +101187,1707 @@
           "billing"
         ],
         "x-quotum-credential-access": "read_only"
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/seat-changes": {
+      "get": {
+        "description": "Trusted backend only. Supply X-Billing-Actor from the authenticated billing user. Confirming or undoing a change also requires Idempotency-Key.",
+        "operationId": "listSeatOptions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "properties": {
+                          "assigned": {
+                            "type": "number"
+                          },
+                          "blockedReason": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "currency": {
+                            "type": "string"
+                          },
+                          "featureKey": {
+                            "type": "string"
+                          },
+                          "interval": {
+                            "type": "string"
+                          },
+                          "intervalCount": {
+                            "type": "number"
+                          },
+                          "maximumQuantity": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "minimumQuantity": {
+                            "type": "number"
+                          },
+                          "planKey": {
+                            "type": "string"
+                          },
+                          "quantity": {
+                            "type": "number"
+                          },
+                          "renewalAt": {
+                            "type": "string"
+                          },
+                          "unitAmountMinor": {
+                            "type": "number"
+                          },
+                          "version": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "planKey",
+                          "version",
+                          "featureKey",
+                          "quantity",
+                          "assigned",
+                          "minimumQuantity",
+                          "maximumQuantity",
+                          "currency",
+                          "unitAmountMinor",
+                          "interval",
+                          "intervalCount",
+                          "renewalAt",
+                          "blockedReason"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "GET /v1/billing-accounts/{billingAccountId}/seat-changes",
+        "tags": [
+          "customer"
+        ]
+      },
+      "post": {
+        "description": "Trusted backend only. Supply X-Billing-Actor from the authenticated billing user. Confirming or undoing a change also requires Idempotency-Key.",
+        "operationId": "confirmSeatChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey2"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "quoteId": {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "quoteId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "increase",
+                            "decrease"
+                          ],
+                          "type": "string"
+                        },
+                        "allowanceEffect": {
+                          "enum": [
+                            "preserve"
+                          ],
+                          "type": "string"
+                        },
+                        "assigned": {
+                          "type": "number"
+                        },
+                        "canResume": {
+                          "type": "boolean"
+                        },
+                        "canUndo": {
+                          "type": "boolean"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "dueNowMinor": {
+                          "type": "number"
+                        },
+                        "effectiveAt": {
+                          "type": "string"
+                        },
+                        "effectiveMode": {
+                          "enum": [
+                            "immediate",
+                            "period_end"
+                          ],
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "featureKey": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string"
+                        },
+                        "intervalCount": {
+                          "type": "number"
+                        },
+                        "planKey": {
+                          "type": "string"
+                        },
+                        "previousQuantity": {
+                          "type": "number"
+                        },
+                        "prorationMinor": {
+                          "type": "number"
+                        },
+                        "quantities": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "type": "object"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "quoteId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "recurringMinor": {
+                          "type": "number"
+                        },
+                        "renewalAt": {
+                          "type": "string"
+                        },
+                        "sourcePlanKey": {
+                          "type": "string"
+                        },
+                        "sourceVersion": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "enum": [
+                            "quoted",
+                            "processing",
+                            "payment_required",
+                            "scheduled",
+                            "applied",
+                            "expired",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "quoteId",
+                        "status",
+                        "action",
+                        "sourcePlanKey",
+                        "sourceVersion",
+                        "planKey",
+                        "version",
+                        "quantities",
+                        "currency",
+                        "prorationMinor",
+                        "dueNowMinor",
+                        "recurringMinor",
+                        "interval",
+                        "intervalCount",
+                        "effectiveMode",
+                        "effectiveAt",
+                        "renewalAt",
+                        "expiresAt",
+                        "allowanceEffect",
+                        "canResume",
+                        "canUndo",
+                        "url",
+                        "featureKey",
+                        "quantity",
+                        "previousQuantity",
+                        "assigned"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "POST /v1/billing-accounts/{billingAccountId}/seat-changes",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/seat-changes/{changeId}": {
+      "get": {
+        "description": "Trusted backend only. Supply X-Billing-Actor from the authenticated billing user. Confirming or undoing a change also requires Idempotency-Key.",
+        "operationId": "getSeatChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathChangeId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "increase",
+                            "decrease"
+                          ],
+                          "type": "string"
+                        },
+                        "allowanceEffect": {
+                          "enum": [
+                            "preserve"
+                          ],
+                          "type": "string"
+                        },
+                        "assigned": {
+                          "type": "number"
+                        },
+                        "canResume": {
+                          "type": "boolean"
+                        },
+                        "canUndo": {
+                          "type": "boolean"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "dueNowMinor": {
+                          "type": "number"
+                        },
+                        "effectiveAt": {
+                          "type": "string"
+                        },
+                        "effectiveMode": {
+                          "enum": [
+                            "immediate",
+                            "period_end"
+                          ],
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "featureKey": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string"
+                        },
+                        "intervalCount": {
+                          "type": "number"
+                        },
+                        "planKey": {
+                          "type": "string"
+                        },
+                        "previousQuantity": {
+                          "type": "number"
+                        },
+                        "prorationMinor": {
+                          "type": "number"
+                        },
+                        "quantities": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "type": "object"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "quoteId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "recurringMinor": {
+                          "type": "number"
+                        },
+                        "renewalAt": {
+                          "type": "string"
+                        },
+                        "sourcePlanKey": {
+                          "type": "string"
+                        },
+                        "sourceVersion": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "enum": [
+                            "quoted",
+                            "processing",
+                            "payment_required",
+                            "scheduled",
+                            "applied",
+                            "expired",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "quoteId",
+                        "status",
+                        "action",
+                        "sourcePlanKey",
+                        "sourceVersion",
+                        "planKey",
+                        "version",
+                        "quantities",
+                        "currency",
+                        "prorationMinor",
+                        "dueNowMinor",
+                        "recurringMinor",
+                        "interval",
+                        "intervalCount",
+                        "effectiveMode",
+                        "effectiveAt",
+                        "renewalAt",
+                        "expiresAt",
+                        "allowanceEffect",
+                        "canResume",
+                        "canUndo",
+                        "url",
+                        "featureKey",
+                        "quantity",
+                        "previousQuantity",
+                        "assigned"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "GET /v1/billing-accounts/{billingAccountId}/seat-changes/{changeId}",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/seat-changes/{changeId}/resume": {
+      "post": {
+        "description": "Trusted backend only. Supply X-Billing-Actor from the authenticated billing user. Confirming or undoing a change also requires Idempotency-Key.",
+        "operationId": "resumeSeatChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathChangeId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "increase",
+                            "decrease"
+                          ],
+                          "type": "string"
+                        },
+                        "allowanceEffect": {
+                          "enum": [
+                            "preserve"
+                          ],
+                          "type": "string"
+                        },
+                        "assigned": {
+                          "type": "number"
+                        },
+                        "canResume": {
+                          "type": "boolean"
+                        },
+                        "canUndo": {
+                          "type": "boolean"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "dueNowMinor": {
+                          "type": "number"
+                        },
+                        "effectiveAt": {
+                          "type": "string"
+                        },
+                        "effectiveMode": {
+                          "enum": [
+                            "immediate",
+                            "period_end"
+                          ],
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "featureKey": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string"
+                        },
+                        "intervalCount": {
+                          "type": "number"
+                        },
+                        "planKey": {
+                          "type": "string"
+                        },
+                        "previousQuantity": {
+                          "type": "number"
+                        },
+                        "prorationMinor": {
+                          "type": "number"
+                        },
+                        "quantities": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "type": "object"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "quoteId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "recurringMinor": {
+                          "type": "number"
+                        },
+                        "renewalAt": {
+                          "type": "string"
+                        },
+                        "sourcePlanKey": {
+                          "type": "string"
+                        },
+                        "sourceVersion": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "enum": [
+                            "quoted",
+                            "processing",
+                            "payment_required",
+                            "scheduled",
+                            "applied",
+                            "expired",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "quoteId",
+                        "status",
+                        "action",
+                        "sourcePlanKey",
+                        "sourceVersion",
+                        "planKey",
+                        "version",
+                        "quantities",
+                        "currency",
+                        "prorationMinor",
+                        "dueNowMinor",
+                        "recurringMinor",
+                        "interval",
+                        "intervalCount",
+                        "effectiveMode",
+                        "effectiveAt",
+                        "renewalAt",
+                        "expiresAt",
+                        "allowanceEffect",
+                        "canResume",
+                        "canUndo",
+                        "url",
+                        "featureKey",
+                        "quantity",
+                        "previousQuantity",
+                        "assigned"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "POST /v1/billing-accounts/{billingAccountId}/seat-changes/{changeId}/resume",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/seat-changes/{changeId}/undo": {
+      "post": {
+        "description": "Trusted backend only. Supply X-Billing-Actor from the authenticated billing user. Confirming or undoing a change also requires Idempotency-Key.",
+        "operationId": "undoSeatChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathChangeId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderIdempotencyKey2"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "increase",
+                            "decrease"
+                          ],
+                          "type": "string"
+                        },
+                        "allowanceEffect": {
+                          "enum": [
+                            "preserve"
+                          ],
+                          "type": "string"
+                        },
+                        "assigned": {
+                          "type": "number"
+                        },
+                        "canResume": {
+                          "type": "boolean"
+                        },
+                        "canUndo": {
+                          "type": "boolean"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "dueNowMinor": {
+                          "type": "number"
+                        },
+                        "effectiveAt": {
+                          "type": "string"
+                        },
+                        "effectiveMode": {
+                          "enum": [
+                            "immediate",
+                            "period_end"
+                          ],
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "featureKey": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string"
+                        },
+                        "intervalCount": {
+                          "type": "number"
+                        },
+                        "planKey": {
+                          "type": "string"
+                        },
+                        "previousQuantity": {
+                          "type": "number"
+                        },
+                        "prorationMinor": {
+                          "type": "number"
+                        },
+                        "quantities": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "type": "object"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "quoteId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "recurringMinor": {
+                          "type": "number"
+                        },
+                        "renewalAt": {
+                          "type": "string"
+                        },
+                        "sourcePlanKey": {
+                          "type": "string"
+                        },
+                        "sourceVersion": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "enum": [
+                            "quoted",
+                            "processing",
+                            "payment_required",
+                            "scheduled",
+                            "applied",
+                            "expired",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "quoteId",
+                        "status",
+                        "action",
+                        "sourcePlanKey",
+                        "sourceVersion",
+                        "planKey",
+                        "version",
+                        "quantities",
+                        "currency",
+                        "prorationMinor",
+                        "dueNowMinor",
+                        "recurringMinor",
+                        "interval",
+                        "intervalCount",
+                        "effectiveMode",
+                        "effectiveAt",
+                        "renewalAt",
+                        "expiresAt",
+                        "allowanceEffect",
+                        "canResume",
+                        "canUndo",
+                        "url",
+                        "featureKey",
+                        "quantity",
+                        "previousQuantity",
+                        "assigned"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "POST /v1/billing-accounts/{billingAccountId}/seat-changes/{changeId}/undo",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/seat-changes/current": {
+      "get": {
+        "description": "Trusted backend only. Supply X-Billing-Actor from the authenticated billing user. Confirming or undoing a change also requires Idempotency-Key.",
+        "operationId": "currentSeatChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "increase",
+                            "decrease"
+                          ],
+                          "type": "string"
+                        },
+                        "allowanceEffect": {
+                          "enum": [
+                            "preserve"
+                          ],
+                          "type": "string"
+                        },
+                        "assigned": {
+                          "type": "number"
+                        },
+                        "canResume": {
+                          "type": "boolean"
+                        },
+                        "canUndo": {
+                          "type": "boolean"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "dueNowMinor": {
+                          "type": "number"
+                        },
+                        "effectiveAt": {
+                          "type": "string"
+                        },
+                        "effectiveMode": {
+                          "enum": [
+                            "immediate",
+                            "period_end"
+                          ],
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "featureKey": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string"
+                        },
+                        "intervalCount": {
+                          "type": "number"
+                        },
+                        "planKey": {
+                          "type": "string"
+                        },
+                        "previousQuantity": {
+                          "type": "number"
+                        },
+                        "prorationMinor": {
+                          "type": "number"
+                        },
+                        "quantities": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "type": "object"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "quoteId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "recurringMinor": {
+                          "type": "number"
+                        },
+                        "renewalAt": {
+                          "type": "string"
+                        },
+                        "sourcePlanKey": {
+                          "type": "string"
+                        },
+                        "sourceVersion": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "enum": [
+                            "quoted",
+                            "processing",
+                            "payment_required",
+                            "scheduled",
+                            "applied",
+                            "expired",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "quoteId",
+                        "status",
+                        "action",
+                        "sourcePlanKey",
+                        "sourceVersion",
+                        "planKey",
+                        "version",
+                        "quantities",
+                        "currency",
+                        "prorationMinor",
+                        "dueNowMinor",
+                        "recurringMinor",
+                        "interval",
+                        "intervalCount",
+                        "effectiveMode",
+                        "effectiveAt",
+                        "renewalAt",
+                        "expiresAt",
+                        "allowanceEffect",
+                        "canResume",
+                        "canUndo",
+                        "url",
+                        "featureKey",
+                        "quantity",
+                        "previousQuantity",
+                        "assigned"
+                      ],
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "GET /v1/billing-accounts/{billingAccountId}/seat-changes/current",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/seat-changes/preview": {
+      "post": {
+        "description": "Trusted backend only. Supply X-Billing-Actor from the authenticated billing user. Confirming or undoing a change also requires Idempotency-Key.",
+        "operationId": "previewSeatChange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "featureKey": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "quantity": {
+                    "maximum": 1000000,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "featureKey",
+                  "quantity"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "action": {
+                          "enum": [
+                            "increase",
+                            "decrease"
+                          ],
+                          "type": "string"
+                        },
+                        "allowanceEffect": {
+                          "enum": [
+                            "preserve"
+                          ],
+                          "type": "string"
+                        },
+                        "assigned": {
+                          "type": "number"
+                        },
+                        "canResume": {
+                          "type": "boolean"
+                        },
+                        "canUndo": {
+                          "type": "boolean"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "dueNowMinor": {
+                          "type": "number"
+                        },
+                        "effectiveAt": {
+                          "type": "string"
+                        },
+                        "effectiveMode": {
+                          "enum": [
+                            "immediate",
+                            "period_end"
+                          ],
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "string"
+                        },
+                        "featureKey": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "interval": {
+                          "type": "string"
+                        },
+                        "intervalCount": {
+                          "type": "number"
+                        },
+                        "planKey": {
+                          "type": "string"
+                        },
+                        "previousQuantity": {
+                          "type": "number"
+                        },
+                        "prorationMinor": {
+                          "type": "number"
+                        },
+                        "quantities": {
+                          "additionalProperties": {
+                            "type": "number"
+                          },
+                          "type": "object"
+                        },
+                        "quantity": {
+                          "type": "number"
+                        },
+                        "quoteId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "recurringMinor": {
+                          "type": "number"
+                        },
+                        "renewalAt": {
+                          "type": "string"
+                        },
+                        "sourcePlanKey": {
+                          "type": "string"
+                        },
+                        "sourceVersion": {
+                          "type": "number"
+                        },
+                        "status": {
+                          "enum": [
+                            "quoted",
+                            "processing",
+                            "payment_required",
+                            "scheduled",
+                            "applied",
+                            "expired",
+                            "cancelled",
+                            "failed",
+                            "requires_review"
+                          ],
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "quoteId",
+                        "status",
+                        "action",
+                        "sourcePlanKey",
+                        "sourceVersion",
+                        "planKey",
+                        "version",
+                        "quantities",
+                        "currency",
+                        "prorationMinor",
+                        "dueNowMinor",
+                        "recurringMinor",
+                        "interval",
+                        "intervalCount",
+                        "effectiveMode",
+                        "effectiveAt",
+                        "renewalAt",
+                        "expiresAt",
+                        "allowanceEffect",
+                        "canResume",
+                        "canUndo",
+                        "url",
+                        "featureKey",
+                        "quantity",
+                        "previousQuantity",
+                        "assigned"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "POST /v1/billing-accounts/{billingAccountId}/seat-changes/preview",
+        "tags": [
+          "customer"
+        ]
       }
     },
     "/v1/billing-accounts/{billingAccountId}/subscription-schedules": {

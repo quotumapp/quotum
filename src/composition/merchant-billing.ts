@@ -297,6 +297,14 @@ export function createMerchantBillingPort(
 						.scope(project)
 						.permission(parse(planCheckoutPermission, command.body), actor),
 				);
+			case "catalog.seat-changes":
+				return ok(await repo.planChanges.scope(project).seatPermissions());
+			case "catalog.seat-changes.set":
+				return ok(
+					await repo.planChanges
+						.scope(project)
+						.seatPermission(parse(planCheckoutPermission, command.body), actor),
+				);
 			case "catalog.renewal-changes":
 				return ok(await repo.renewalChanges.scope(project).permissions());
 			case "catalog.renewal-changes.set":

@@ -4,13 +4,22 @@ import { executeOne, executeRows } from "./query";
 import type { QueryExecutor } from "./types";
 
 export type PlanPermission = { planKey: string; version: number; enabled: boolean };
-type Operation = "renewal";
+type Operation = "renewal" | "seat";
 
 // Publishers can manage already sold versions without putting them back on sale.
 export function planPermissions(operation: Operation, pid: string) {
 	const eligible = sql`
 		FROM plans p JOIN plan_versions v ON v.project_id=p.project_id AND v.plan_id=p.id
-		WHERE p.project_id=${pid} AND v.plan_kind IN ('base','addon') AND (
+		WHERE p.project_id=${pid} AND v.plan_kind IN ('base','addon')
+			${
+				operation === "seat"
+					? sql`AND v.plan_kind='base' AND EXISTS (
+				SELECT 1 FROM price_components pc JOIN plan_items pi ON pi.project_id=pc.project_id AND pi.id=pc.plan_item_id
+				WHERE pc.project_id=v.project_id AND pc.plan_version_id=v.id AND pc.component_kind='licensed'
+					AND pi.allocation_scope='license_pool'
+			)`
+					: sql``
+			} AND (
 		 (p.active AND v.id=p.active_version_id AND v.status='published') OR EXISTS(
 		  SELECT 1 FROM subscriptions s WHERE s.project_id=p.project_id AND s.plan_version_id=v.id
 		  AND s.provider='stripe' AND s.channel='web' AND s.status='active'

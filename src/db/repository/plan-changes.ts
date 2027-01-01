@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { quoteRequest } from "../../billing/customer-plans";
 import { BillingError } from "../../billing/errors";
+import { type SeatInput, seatOptions, seatQuote } from "../../billing/seat-changes";
 import type { ProjectInstanceContext } from "../../projects/context";
 import { joinTransaction, RepositoryModule } from "./base";
 import { CustomerPlanRepository } from "./customer-plans";
@@ -9,6 +10,7 @@ import { meterLimitScopeConflictQuery } from "./meter-limit-scope-guards";
 import type { CheckoutTerms, Selection } from "./plan-checkouts";
 import { executeOne, executeRows, jsonb } from "./query";
 import { queueSchedules, type ScheduleContext } from "./schedules";
+import { type PlanPermission, planPermissions } from "./self-service";
 import { changeTask, enqueueStoreEventForReplay } from "./store-events";
 import type { QueryExecutor, RecordStripeSubscriptionProjectionInput } from "./types";
 
@@ -24,6 +26,7 @@ export const changeStates = [
 ] as const;
 export type ChangeSelection = Omit<Selection, "reviewFingerprint">;
 export interface ChangeTerms {
+	seat?: ReturnType<typeof seatQuote>["seat"];
 	input: ChangeSelection;
 	fingerprint: string;
 	source: string;
@@ -69,7 +72,8 @@ export function staleChange(): never {
 export function conflict(): never {
 	throw new BillingError("A different plan change was requested", "IDEMPOTENCY_CONFLICT", 409);
 }
-function missing(): never {
+function missing(seats = false): never {
+	if (seats) throw new BillingError("Seat change not found", "SEAT_CHANGE_NOT_FOUND", 404);
 	throw new BillingError("Plan change not found", "PLAN_CHANGE_NOT_FOUND", 404);
 }
 const unresolved = sql`status IN ('processing','payment_required','scheduled','requires_review')`;
@@ -96,19 +100,29 @@ export type ChangeStore = ReturnType<PlanChangeRepository["scope"]>;
 export class PlanChangeRepository extends RepositoryModule {
 	scope(project: ProjectInstanceContext) {
 		const pid = project.projectInstanceId;
+		const seats = planPermissions("seat", pid);
+		const seatState = (account: string, db = this.database) =>
+			new CustomerPlanRepository(db).snapshot(project, account, true, undefined, undefined, true);
 		const select = sql`
 			SELECT o.*,c.billing_account_id AS account
 			FROM plan_changes o JOIN customers c ON c.project_id=o.project_id AND c.id=o.customer_id
 			WHERE o.project_id=${pid} AND c.erased_at IS NULL
 		`;
-		const get = async (id: string, account?: string, quote = false) =>
+		const get = async (id: string, account?: string, quote = false, seat = false) =>
 			(await executeOne<Change>(
 				this.database,
 				sql`
-					${select} AND o.id=${id} AND (${account ?? null}::text IS NULL OR c.billing_account_id=${account ?? null}) AND (${quote} OR o.status<>'quoted')
+					${select} AND o.id=${id}
+					AND (${account === undefined} OR (o.terms->'seat' IS NOT NULL)=${seat})
+					AND (${account ?? null}::text IS NULL OR c.billing_account_id=${account ?? null}) AND (${quote} OR o.status<>'quoted')
 				`,
-			)) ?? missing();
-		const snapshot = async (account: string, input: ChangeSelection, db = this.database) => {
+			)) ?? missing(seat);
+		const snapshot = async (
+			account: string,
+			input: ChangeSelection | SeatInput,
+			db = this.database,
+		) => {
+			if ("featureKey" in input) return seatQuote(await seatState(account, db), account, input);
 			const state = await new CustomerPlanRepository(db).snapshot(
 				project,
 				account,
@@ -120,15 +134,19 @@ export class PlanChangeRepository extends RepositoryModule {
 			const sub = state.current,
 				plan = state.plans[0];
 			if (!sub || !plan || !q.offer.changeEligible) staleChange();
-			return { ...q, sub, plan, items: state.items };
+			return { ...q, sub, plan, items: state.items, input, seat: undefined };
 		};
 		return {
 			get,
 			snapshot,
-			current: (account: string) =>
+			seatOptions: async (account: string) => seatOptions(await seatState(account)),
+			seatPermissions: () => seats.list(this.database),
+			seatPermission: (input: PlanPermission, actor: string) =>
+				this.transaction((tx) => seats.set(tx, input, actor)),
+			current: (account: string, seat = false) =>
 				executeOne<Change>(
 					this.database,
-					sql`${select} AND c.billing_account_id=${account} AND o.${unresolved}`,
+					sql`${select} AND c.billing_account_id=${account} AND o.${unresolved} AND (o.terms->'seat' IS NOT NULL)=${seat}`,
 				),
 			expiredInvoice: async (subscription: string, invoice: string) =>
 				!!(await executeOne(
@@ -195,7 +213,7 @@ export class PlanChangeRepository extends RepositoryModule {
 					`,
 				);
 				if (!q) staleChange();
-				return get(q.id, account, true);
+				return get(q.id, account, true, !!terms.seat);
 			},
 			accept: async (row: Change, key: string, schedule?: ScheduleContext) =>
 				this.transaction(async (tx) => {
@@ -237,8 +255,8 @@ export class PlanChangeRepository extends RepositoryModule {
 					)
 						staleChange();
 					if (
-						(await snapshot(row.account, t.input, joinTransaction(tx))).reviewFingerprint !==
-						t.fingerprint
+						(await snapshot(row.account, t.seat ?? t.input, joinTransaction(tx)))
+							.reviewFingerprint !== t.fingerprint
 					)
 						staleChange();
 					const scheduleId = schedule
@@ -326,8 +344,8 @@ export class PlanChangeRepository extends RepositoryModule {
 					if (!changed) return;
 					if (status === "requires_review" && row.status !== status)
 						await recordBillingEvent(tx, pid, {
-							type: "plan_change.requires_review",
-							sourceKey: `plan_change:${row.id}:${row.revision}`,
+							type: row.terms.seat ? "seat_change.requires_review" : "plan_change.requires_review",
+							sourceKey: `${row.terms.seat ? "seat_change" : "plan_change"}:${row.id}:${row.revision}`,
 							customerId: row.customer_id,
 							data: {
 								changeId: row.id,
@@ -386,7 +404,26 @@ export async function changeGate(
 			input.eventType !== "customer.subscription.deleted" &&
 			input.subscriptionStatus !== "expired" &&
 			input.subscriptionStatus !== "cancelled" &&
-			(row.terms.lines.some((l) => l.price === input.externalPriceId) ||
+			((row.terms.seat
+				? // Seat changes keep the same prices. A renewal at the original quantity
+					// must continue through the ordinary lifecycle while verification runs.
+					(input.items?.length &&
+						(input.items.length !== row.terms.original.length ||
+							input.items.some(
+								(i) =>
+									!row.terms.original.some(
+										(o) =>
+											o.id === i.providerSubscriptionItemId &&
+											o.price === i.externalPriceId &&
+											o.quantity === i.quantity,
+									),
+							))) ||
+					(row.terms.action === "downgrade" &&
+						(input.currentPeriodStart?.getTime() ?? 0) >= row.terms.renewal * 1000) ||
+					(input.rawPayload.pending_update != null &&
+						(input.rawPayload.metadata as { quotum_plan_change?: string } | undefined)
+							?.quotum_plan_change === row.id)
+				: row.terms.lines.some((l) => l.price === input.externalPriceId)) ||
 				(row.terms.action === "upgrade" &&
 					input.invoiceId &&
 					(row.invoice_id === input.invoiceId ||
@@ -454,6 +491,7 @@ export async function applyChange(
 		planVersionId: string;
 		catalogRevisionId: string;
 		previousPlanVersionId: string;
+		preserveAllowances: boolean;
 	}>(
 		tx,
 		sql`
@@ -464,7 +502,8 @@ export async function applyChange(
 			  AND s.project_id=o.project_id AND s.id=o.subscription_id AND s.customer_id=o.customer_id
 			  AND s.plan_version_id=(o.terms->>'source')::bigint
 			RETURNING v.id::text AS "planVersionId",v.catalog_revision_id::text AS "catalogRevisionId",
-			  s.plan_version_id::text AS "previousPlanVersionId"
+			  s.plan_version_id::text AS "previousPlanVersionId",
+			  (o.terms->'seat' IS NOT NULL AND o.terms->>'action'='upgrade') AS "preserveAllowances"
 		`,
 	);
 	if (!transition) throw new Error("Missing plan change");
@@ -475,7 +514,8 @@ export async function applyChange(
 			    from_plan_version_id,to_plan_version_id,requested_quantities,change_kind,effective_mode,effective_at,
 			    proration_behavior,status,idempotency_key,request_hash,applied_at)
 			SELECT id,project_id,customer_id,subscription_id,'stripe',terms->>'identity',(terms->>'source')::bigint,
-			    plan_version_id,coalesce(terms->'input'->'quantities','{}'::jsonb),terms->>'action',
+			    plan_version_id,coalesce(terms->'input'->'quantities','{}'::jsonb),
+			    CASE WHEN terms->'seat' IS NOT NULL THEN 'quantity' ELSE terms->>'action' END,
 			    CASE WHEN schedule_id IS NULL THEN 'immediate' ELSE 'period_end' END,
 			    CASE WHEN schedule_id IS NULL THEN now() ELSE to_timestamp((terms->>'renewal')::bigint) END,
 			    CASE WHEN schedule_id IS NULL THEN 'always_invoice' ELSE 'none' END,'applied','plan-change:'||id,

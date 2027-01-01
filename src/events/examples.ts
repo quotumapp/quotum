@@ -480,6 +480,19 @@ export const domainEventExamples: DomainEventExample[] = [
 		),
 	},
 	{
+		description: "A seat change needs operator review.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9f22",
+			"seat_change.requires_review",
+			"2027-01-01T08:10:00.000Z",
+			{
+				changeId: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e67",
+				planKey: "team",
+				reason: "payment_unverified",
+			},
+		),
+	},
+	{
 		description: "A plan change needs operator review.",
 		event: event(
 			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9ea3",

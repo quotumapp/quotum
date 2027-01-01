@@ -564,6 +564,24 @@
     }
   },
   {
+    "description": "A seat change needs operator review.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2027-01-01T08:10:00.000Z",
+      "data": {
+        "changeId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e67",
+        "planKey": "team",
+        "reason": "payment_unverified"
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9f22",
+      "occurredAt": "2027-01-01T08:10:00.000Z",
+      "projectKey": "acme",
+      "type": "seat_change.requires_review",
+      "version": 1
+    }
+  },
+  {
     "description": "A plan change needs operator review.",
     "event": {
       "billingAccountId": "user_42",

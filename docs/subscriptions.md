@@ -102,6 +102,48 @@ line items, dates and related subscriptions again at confirmation. It only
 changes `cancel_at_period_end`. Keep using the normal entitlement checks for
 access, including at the end of the period.
 
+## Change licensed seats
+
+A billing manager can adjust one licensed feature on the subscribed Stripe
+base version, including a superseded version. [Enable seat changes](catalog.md#seat-controls)
+on that version. The buyer keeps the current prices, plan and other licensed
+quantities. Fixed licensed prices on automatic collection are supported.
+Trials, unpaid invoices, mixed billing periods, external schedules, a pending
+cancellation, discounts, tax or other unsupported terms can block a change.
+
+On the trusted backend, authorize the signed-in buyer on every request.
+Use a full project credential and `X-Billing-Actor` under
+`/v1/billing-accounts/{billingAccountId}/seat-changes`.
+
+1. `GET` lists seat options with plan, version, feature, current quantity,
+   assigned seats, allowed range, unit price, currency and renewal date.
+   Refresh these before showing a control. An empty list means no eligible
+   version. A pending change must be resolved first.
+2. `POST /preview` with the new **total**, for example
+   `{"featureKey":"licensed_seats","quantity":9}`. Choose a different positive
+   integer within the returned limits and at most one million. Show the current
+   count, proposed count, assigned seats, due now, proration, recurring total,
+   effective date and quote expiry. The quote lasts at most 15 minutes.
+3. After approval `POST` the `quoteId` on the collection with an
+   `Idempotency-Key`. Keep both for retries. Recheck the receipt with
+   `GET /{changeId}` or find the outstanding change with `GET /current`.
+   Plan switches and seat changes have distinct receipt paths.
+4. An increase uses immediate invoicing. The existing pool, assignments and
+   plan allowances stay intact until matching paid evidence arrives. When
+   `canResume` is true the buyer can `POST /{changeId}/resume` for a fresh
+   payment link. Never retain the URL. Expired payment leaves the original
+   seats in place. Check for `applied` before using new capacity.
+5. A reduction takes effect at renewal. No charge or credit is due today.
+   Existing seats remain available through the period. The new total must
+   cover assignments at confirmation. Further assignments must also fit
+   the future total. While `canUndo` is true, an authorized manager may
+   `POST /{changeId}/undo` with a fresh idempotency key. `cancelled` confirms
+   release of the reduction. The subscription continues.
+
+Wait on `processing` and check again after authentication. After `failed` or
+`expired` refresh the offer before seeking new consent. Send `requires_review`
+to [operations](operations.md#review-a-seat-change).
+
 ## Self-service plan changes
 
 Use a full project credential on your backend. Derive the billing account and

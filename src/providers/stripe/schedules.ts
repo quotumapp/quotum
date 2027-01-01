@@ -596,3 +596,94 @@ export async function applySchedule(d: Dependencies, job: ScheduleJob) {
 		);
 	}
 }
+
+// A seat reduction preserves the already verified Stripe prices. Resolving the
+// plan by key again here would silently switch a grandfathered subscription to
+// the latest published version. Keep the ordinary scheduling worker and locks.
+export async function quoteSeatReduction(
+	d: Dependencies,
+	account: string,
+	s: Stripe.Subscription,
+	options: {
+		customer: string;
+		currency: string;
+		planKey: string;
+		version: string;
+		renewal: number;
+		recurringMinor: number;
+		at: number;
+		lines: {
+			price: string;
+			quantity: number;
+			amount: number;
+			interval: string;
+			count: number;
+			key: string;
+		}[];
+	},
+) {
+	const { customer, currency, planKey, version, renewal, recurringMinor, lines } = options;
+	if (!d.client.schedules || !d.repository.schedules)
+		return unsupportedSchedule("Stripe scheduling is unavailable");
+	const facts = await d.repository.schedules.facts(account);
+	const local = facts.subscriptions.find((item) => item.subscription === s.id);
+	if (
+		facts.customer !== customer ||
+		!local ||
+		local.pending ||
+		local.provider !== "stripe" ||
+		local.kind !== "base" ||
+		(local.currency && local.currency.toUpperCase() !== currency) ||
+		facts.schedules.some(
+			(step) =>
+				["pending", "processing", "failed", "requires_review"].includes(step.status) ||
+				(step.externalSubscriptionId === s.id && ["scheduled", "active"].includes(step.status)),
+		)
+	)
+		scheduleConflict("Refresh the subscription before scheduling a seat change");
+	const request: StepRequest = {
+		customer,
+		identity: d.config.accountIdentity ?? null,
+		providerScheduleId: null,
+		scheduleSnapshot: null,
+		snapshot: subscriptionState(s),
+		phases: [
+			{
+				start: renewal,
+				end: null,
+				items: lines.map(({ price, quantity }) => ({ price, quantity })),
+			},
+		],
+		quote: {
+			action: "set",
+			scheduleId: null,
+			externalSubscriptionId: s.id,
+			planKind: "base",
+			currency,
+			endsAt: null,
+			phases: [
+				{
+					planKey,
+					planVersionId: version,
+					startsAt: iso(renewal),
+					endsAt: null,
+					prorationBehavior: "none",
+					recurringMinor,
+					items: lines.map((l) => ({
+						key: l.key,
+						quantity: l.quantity,
+						unitAmountMinor: l.amount,
+						interval: l.interval,
+						intervalCount: l.count,
+					})),
+				},
+			],
+		},
+	};
+	const schedule: ScheduleContext = {
+		requests: [request],
+		revision: facts.revision,
+		reference: options.at,
+	};
+	return { schedule, scheduleHash: hash(schedule) };
+}

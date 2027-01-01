@@ -384,7 +384,9 @@ export async function materializeSubscriptionAllocations(
 		/** A durable checkout intent already supplied the authoritative fixed plan version. */
 		preservePlanVersion?: boolean;
 		/** Transition verified under the subscription lock, independent of any newer binding. */
-		verifiedChange?: NonNullable<Awaited<ReturnType<typeof resolveSubscriptionPlanVersion>>>;
+		verifiedChange?: NonNullable<Awaited<ReturnType<typeof resolveSubscriptionPlanVersion>>> & {
+			preserveAllowances?: boolean;
+		};
 	},
 ): Promise<number> {
 	const version = input.verifiedChange ?? (await resolveSubscriptionPlanVersion(executor, input));
@@ -413,6 +415,10 @@ export async function materializeSubscriptionAllocations(
 			`,
 		);
 	}
+
+	// An in-period seat purchase updates the licensed line only. Never issue,
+	// reset or retire an allowance when another payment for that period arrives.
+	if (input.verifiedChange?.preserveAllowances) return 0;
 
 	if (version.changed) {
 		await executeOne(
