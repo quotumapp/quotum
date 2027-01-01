@@ -257,6 +257,13 @@ export function normalizeStripeRefund(
 	};
 }
 
+export function stripeInvoicePaidAt(invoice: Record<string, unknown>): Date {
+	return (
+		optionalDateFromStripeSeconds(optionalRecord(invoice.status_transitions)?.paid_at) ??
+		dateFromStripeSeconds(invoice.created, "Stripe invoice created time")
+	);
+}
+
 export function normalizeStripeInvoice(
 	input: NormalizeStripeInvoiceInput,
 ): NormalizedStripeSubscriptionCommand | NormalizedStripeIgnoredCommand {
@@ -331,12 +338,7 @@ export function normalizeStripeInvoice(
 		invoiceStatus: status,
 		invoiceAmountPaid: optionalNonnegativeInteger(input.invoice.amount_paid),
 		invoiceCurrency: optionalString(input.invoice.currency)?.toLowerCase() ?? null,
-		invoicePaidAt:
-			status === "paid"
-				? (optionalDateFromStripeSeconds(
-						optionalRecord(input.invoice.status_transitions)?.paid_at,
-					) ?? dateFromStripeSeconds(input.invoice.created, "Stripe invoice created time"))
-				: null,
+		invoicePaidAt: status === "paid" ? stripeInvoicePaidAt(input.invoice) : null,
 		autoRenew: true,
 		// The change that last updated the subscription before this invoice was finalized.
 		billingChangeId:

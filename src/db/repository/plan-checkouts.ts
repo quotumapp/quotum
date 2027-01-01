@@ -335,10 +335,17 @@ export class PlanCheckoutRepository extends RepositoryModule {
 				refs: { session?: string; subscription?: string; invoice?: string; expires?: number } = {},
 			) => {
 				await this.transaction(async (tx) => {
-					const changed = await executeOne(
+					// A retry can pass through processing and fail on the same conflict.
+					// Only a verified return to open starts a new review episode.
+					const changed = await executeOne<{ review_id: string | null }>(
 						tx,
 						sql`
 							UPDATE plan_checkouts SET
+								review_id = CASE ${status}::text
+									WHEN 'requires_review' THEN coalesce(review_id, uuidv7())
+									WHEN 'open' THEN NULL
+									ELSE review_id
+								END,
 								status = ${status}, reason = ${reason}, updated_at = now(),
 								session_id = coalesce(session_id, ${refs.session ?? null}),
 								subscription_id = coalesce(subscription_id, ${refs.subscription ?? null}),
@@ -348,7 +355,7 @@ export class PlanCheckoutRepository extends RepositoryModule {
 								AND stripe_customer IS NOT DISTINCT FROM ${row.stripe_customer}
 								AND status NOT IN ('activated', 'expired', 'failed')
 								AND session_id IS NOT DISTINCT FROM ${row.session_id}
-							RETURNING id
+							RETURNING review_id
 						`,
 					);
 					if (
@@ -360,7 +367,7 @@ export class PlanCheckoutRepository extends RepositoryModule {
 					if (changed && status === "requires_review" && row.status !== status)
 						await recordBillingEvent(tx, pid, {
 							type: "plan_checkout.requires_review",
-							sourceKey: `plan_checkout:${row.id}`,
+							sourceKey: `plan_checkout:${row.id}:${changed.review_id}`,
 							customerId: row.customer_id,
 							data: {
 								checkoutId: row.id,

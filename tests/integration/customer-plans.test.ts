@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test"
 import type Stripe from "stripe";
 import { planReads } from "../../src/app/plan-routes";
 import { BillingError } from "../../src/billing/errors";
+import { configureErasureKeyring } from "../../src/db/erasure-keyring";
+import { erasureKeyFromBase64 } from "../../src/shared/erasure-digest";
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
@@ -461,6 +463,9 @@ localDescribe("self-service plan checkout", () => {
 			cancel_at_period_end: false,
 			latest_invoice: {
 				id: "in_first",
+				created: now - 300,
+				status_transitions: { paid_at: now - 180 },
+				amount_paid: 2700,
 				customer: "cus_first",
 				currency: "usd",
 				billing_reason: "subscription_create",
@@ -502,6 +507,13 @@ localDescribe("self-service plan checkout", () => {
 		await ctx.sql`UPDATE store_products SET active=false WHERE external_price_id LIKE 'price_migrate_v2%'`;
 		expect((await resume()).status).toBe("activated");
 		expect((await resume()).status).toBe("activated");
+		expect((await success(await send(`${root}/billing-account`))).recentInvoices).toContainEqual(
+			expect.objectContaining({
+				id: "in_first",
+				amountPaidCents: 2700,
+				paidAt: new Date(sub.latest_invoice.status_transitions.paid_at * 1000).toISOString(),
+			}),
+		);
 		expect(
 			await ctx.sql`SELECT s.id FROM subscriptions s JOIN subscription_items i ON i.subscription_id=s.id AND i.project_id=s.project_id JOIN plan_versions v ON v.id=s.plan_version_id WHERE s.external_subscription_id='sub_plan_start' AND v.version=2 AND i.quantity=8`,
 		).toHaveLength(1);
@@ -552,6 +564,67 @@ localDescribe("self-service plan checkout", () => {
 		).toHaveLength(0);
 	});
 
+	it("refreshes eligibility when a different tab reserves during a preview", async () => {
+		await enable();
+		const selection = await select();
+		const service = fixture.projectProviderServices.acme?.stripeBillingService;
+		if (!service?.previewCustomerPlan) throw Error("Missing preview service");
+		const preview = service.previewCustomerPlan.bind(service);
+		service.previewCustomerPlan = async (input) => {
+			const result = await preview(input);
+			expect((await send(path, selection, actor())).status).toBe(200);
+			return result;
+		};
+		expect((await success(await send(`${root}/plans/preview`, request))).checkoutEligible).toBe(
+			false,
+		);
+	});
+	it("distinguishes an unresolved plan checkout from other blockers", async () => {
+		await enable();
+		const data = await success(await send(path, await select(), actor()));
+		const headers = { ...actor(), "x-billing-operator-key": "billing-integration-operator-key" };
+		const unlink = await send(
+			"/v1/admin/provider-customer-unlinks/first",
+			{ provider: "stripe", externalCustomerId: "cus_first", reason: "Test checkout blocker" },
+			headers,
+		);
+		expect(unlink.status).toBe(409);
+		expect((await unlink.json()).error.details.blockers).toEqual([
+			{ kind: "plan_checkout", count: 1 },
+		]);
+		await ctx.sql`INSERT INTO checkout_requests(project_id,customer_id,provider,idempotency_key,request_hash,plan_version_id)
+			SELECT project_id, customer_id,'stripe','legacy',repeat('b',64),plan_version_id FROM plan_checkouts WHERE id=${data.id}`;
+		const current = erasureKeyFromBase64("erasure-test", Buffer.alloc(32, 5).toString("base64"));
+		configureErasureKeyring({ current, previous: null }, 30);
+		try {
+			const preview = await send(
+				"/v1/admin/customer-erasures/preview",
+				{ billingAccountId: "first" },
+				headers,
+			);
+			expect((await preview.json()).data.blockers).toEqual([{ kind: "checkout", count: 2 }]);
+		} finally {
+			configureErasureKeyring(null);
+		}
+	});
+	it("emits another alert for a new problem after a verified recovery", async () => {
+		await enable();
+		const data = await success(await send(path, await select(), actor()));
+		await ctx.sql`INSERT INTO webhook_endpoints(project_id,url,event_types,secret_envelope,created_by,idempotency_key,request_hash) SELECT id,'https://example.test/endpoint',ARRAY['plan_checkout.requires_review'],'{}','admin','alert',repeat('a',64) FROM projects WHERE key='acme'`;
+		const resume = () => send(`${path}/${data.id}/resume`, {}, actor());
+		session.customer = "cus_another";
+		expect((await success(await resume())).status).toBe("requires_review");
+		session.customer = "cus_first";
+		const admin = `/v1/admin/billing-accounts/first/plan-checkouts/${data.id}`;
+		const headers = { ...actor(), "x-billing-operator-key": "billing-integration-operator-key" };
+		expect((await success(await send(`${admin}/reconcile`, {}, headers))).status).toBe("open");
+		const base = completeCheckout().items.data[0];
+		if (base) base.quantity = 99;
+		expect((await success(await resume())).status).toBe("requires_review");
+		expect([
+			...(await ctx.sql`SELECT data->>'reason' AS reason FROM domain_events WHERE type='plan_checkout.requires_review' ORDER BY created_at`),
+		]).toEqual([{ reason: "session_mismatch" }, { reason: "subscription_mismatch" }]);
+	});
 	it("protects a concurrent native purchase and emits one review alert", async () => {
 		await enable();
 		const data = await success(await send(path, await select(), actor()));
@@ -595,6 +668,7 @@ localDescribe("self-service plan checkout", () => {
 				trial_end: sub.created + 604800,
 			});
 			sub.latest_invoice.amount_due = 0;
+			sub.latest_invoice.amount_paid = 0;
 			const service = fixture.projectProviderServices.acme?.stripeBillingService;
 			session.payment_status = "unpaid";
 			const event = {
@@ -628,6 +702,9 @@ localDescribe("self-service plan checkout", () => {
 				expect([
 					...(await ctx.sql`SELECT status,provider_status FROM subscriptions WHERE external_subscription_id='sub_plan_start'`),
 				]).toEqual([{ status: "expired", provider_status: "paused" }]);
+				expect((await success(await send(`${root}/billing-account`))).subscriptions).toContainEqual(
+					expect.objectContaining({ id: "sub_plan_start", status: "unpaid" }),
+				);
 				const plans = (await success(await send(`${root}/plans`))).plans;
 				expect(plans.every((plan: { checkoutEligible: boolean }) => !plan.checkoutEligible)).toBe(
 					true,

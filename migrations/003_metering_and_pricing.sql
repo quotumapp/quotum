@@ -3260,7 +3260,7 @@ CREATE TABLE IF NOT EXISTS plan_checkouts (
  stripe_customer text, session_id text, subscription_id text, invoice_id text,
  status text NOT NULL CHECK(status IN ('creating','open','processing','activated','expired','failed','requires_review')),
  reason text, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
- updated_at timestamptz NOT NULL DEFAULT now(), reviews jsonb NOT NULL DEFAULT '[]',
+ updated_at timestamptz NOT NULL DEFAULT now(), review_id uuid, reviews jsonb NOT NULL DEFAULT '[]',
  FOREIGN KEY(project_id,customer_id) REFERENCES customers(project_id,id),
  FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id),
  UNIQUE(project_id,customer_id,idempotency_key), UNIQUE(project_id,session_id), UNIQUE(project_id,subscription_id)

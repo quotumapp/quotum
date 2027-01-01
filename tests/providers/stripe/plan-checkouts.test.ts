@@ -114,6 +114,16 @@ describe("Stripe plan checkout evidence", () => {
 		])
 			expect(matchesSubscription(checkout, { ...sub, ...change })).toBe(false);
 	});
+	it("uses each provider item only once when reserved lines have identical attributes", () => {
+		const repeated = {
+			...checkout,
+			terms: { ...checkout.terms, lines: [...checkout.terms.lines, ...checkout.terms.lines] },
+		};
+		const matches = (second: typeof item) =>
+			matchesSubscription(repeated, { ...sub, items: { data: [item, second] } });
+		expect(matches({ ...item })).toBe(true);
+		expect(matches({ ...item, quantity: 2 })).toBe(false);
+	});
 	it("rejects a later invoice, other subscription, residual debt or unconfirmed payment", () => {
 		expect(verifiedStart(checkout, session, sub)).toBe(true);
 		for (const diff of [

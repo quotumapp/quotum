@@ -2667,6 +2667,8 @@ function billingAccountSubscriptionStatus(
 		case "refunded":
 		case "revoked":
 			return "cancelled";
+		case "paused":
+			return "unpaid";
 		case "billing_retry":
 			return "past_due";
 		default:

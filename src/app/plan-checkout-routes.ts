@@ -48,7 +48,7 @@ export function registerPlanCheckoutRoutes(
 	registry: ProviderRegistry,
 ) {
 	const execute = async (p: ProjectInstanceContext, cmd: CheckoutCommand) => {
-		const stripe = await registry.service(p, "stripe", "new");
+		const stripe = await registry.service(p, "stripe", cmd.kind === "start" ? "new" : "recovery");
 		if (!stripe?.planCheckout) throw stripeNotConfigured();
 		return { success: true, data: await stripe.planCheckout(cmd) };
 	};

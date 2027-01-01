@@ -128,6 +128,11 @@ describe("maskPath", () => {
 			"/v1/billing-accounts/:id/usage/operations/consume/:id",
 		],
 		["/v1/admin/customers/cust-1", "/v1/admin/customers/:id"],
+		["/v1/admin/contracts/current/private", "/v1/admin/contracts/:id/:id"],
+		[
+			"/v1/billing-accounts/example/plan-checkouts/current",
+			"/v1/billing-accounts/:id/plan-checkouts/current",
+		],
 		["/v1/admin/contracts/b1/c1", "/v1/admin/contracts/:id/:id"],
 		["/v1/admin/contracts/acme/enterprise", "/v1/admin/contracts/:id/:id"],
 		["/v1/admin/contracts/preview", "/v1/admin/contracts/preview"],

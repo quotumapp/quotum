@@ -149,13 +149,14 @@ export function planReads(
 			if (!stripe?.previewCustomerPlan) throw stripeNotConfigured();
 			const quote = await stripe.previewCustomerPlan(before.request);
 			// A publication, reassignment, scheduled change or loss of eligibility can race provider I/O.
-			if (before.fingerprint !== (await resolve()).fingerprint)
+			const after = await resolve();
+			if (before.fingerprint !== after.fingerprint)
 				throw new BillingError("Refresh the available plans", "PLAN_NOT_AVAILABLE", 409);
 			return planPreviewResponse.parse({
 				success: true,
 				data: {
 					...displayQuote(before.offer, quote),
-					checkoutEligible: before.offer.checkoutEligible,
+					checkoutEligible: after.offer.checkoutEligible,
 					reviewFingerprint: before.reviewFingerprint,
 				},
 			});

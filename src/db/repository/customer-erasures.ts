@@ -585,9 +585,11 @@ async function erasureBlockers(
 				WHERE p.project_id = ${projectId} AND p.customer_id = ${customer.id}
 					AND p.status IN ('creating', 'awaiting_customer', 'applying_default', 'needs_attention')
 				UNION ALL
-				SELECT 4, 'checkout', count(*) FROM plan_checkouts WHERE project_id=${projectId} AND customer_id=${customer.id} AND status IN ('creating','open','processing','requires_review') HAVING count(*)>0
-				UNION ALL
-				SELECT 4, 'checkout', count(*)
+				SELECT 4, 'checkout', count(*) + (
+					SELECT count(*) FROM plan_checkouts
+					WHERE project_id = ${projectId} AND customer_id = ${customer.id}
+						AND status IN ('creating', 'open', 'processing', 'requires_review')
+				)
 				FROM checkout_requests c
 				WHERE c.project_id = ${projectId} AND c.customer_id = ${customer.id}
 					AND c.status = 'creating'

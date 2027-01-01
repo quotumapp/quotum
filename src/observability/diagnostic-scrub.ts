@@ -90,7 +90,6 @@ const PAIR_COLLECTIONS = new Set(["auto-topups", "contracts", "operator-grants"]
 
 /** Static route segments, including enum values, that sit where a collection takes an id. */
 const STATIC_AFTER_COLLECTION = new Set([
-	"current",
 	"preferences",
 	"accept",
 	"apple",
@@ -272,6 +271,7 @@ function maskSegment(
 		return segment;
 	}
 	if (COLLECTIONS.has(previous) || PAIR_COLLECTIONS.has(previous)) {
+		if (previous === "plan-checkouts" && segment === "current") return segment;
 		return STATIC_AFTER_COLLECTION.has(segment) ? segment : ":id";
 	}
 	if (PAIR_COLLECTIONS.has(beforePrevious) && maskedPrevious?.startsWith(":") === true) {

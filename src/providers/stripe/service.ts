@@ -107,6 +107,7 @@ import {
 	normalizeStripeInvoice,
 	normalizeStripeRefund,
 	normalizeStripeSubscription,
+	stripeInvoicePaidAt,
 	stripeLiveReadOrder,
 } from "./normalizer";
 import {
@@ -2846,7 +2847,7 @@ export class StripeBillingService
 						invoiceStatus: "paid",
 						invoiceCurrency: String(subscription.latest_invoice.currency),
 						invoiceAmountPaid: Number(subscription.latest_invoice.amount_paid ?? 0),
-						invoicePaidAt: readStartedAt ?? startedAt,
+						invoicePaidAt: stripeInvoicePaidAt(subscription.latest_invoice),
 					}
 				: {}),
 			...this.providerAccount(),

@@ -7052,6 +7052,7 @@ export const planCheckouts = pgTable(
 		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 		updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+		reviewId: uuid("review_id"),
 		reviews: jsonb("reviews").notNull().default([]),
 	},
 	(t) => [
