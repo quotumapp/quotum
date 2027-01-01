@@ -395,8 +395,11 @@ resubscription starts without the previous token's trial.
 For [add-ons and credit packs](subscriptions.md#buy-add-ons-and-credit-packs)
 use the hosted Checkout settings below. Verify read access to Prices, open
 invoices, customer subscriptions, expanded Checkout line items and the
-PaymentIntent with its latest Charge. In sandbox test completion, expiry, duplicate delivery, an
-unpaid return, refunds before and after fulfillment, and recovery after an interrupted browser session.
+PaymentIntent with its latest Charge. Connection validation alone cannot confirm
+access to these expanded fields. For credit packs, use a sandbox payment to
+verify the Charge includes the captured amount, refund amount and dispute
+state. Test completion, expiry, duplicate delivery, an unpaid return, refunds
+before and after fulfillment, and recovery after an interrupted browser session.
 An add-on uses a separate subscription. A pack uses payment mode and the
 existing consumable ledger.
 
@@ -1076,7 +1079,7 @@ Write includes the reads used for those resources. OAuth installs are a separate
 | Payment Methods | Read | Expand the saved method on Setup Intents and Customers |
 | Coupons | Write | Create and read promotion coupons |
 | Promotion Codes | Write | Create, read and deactivate codes |
-| Charges and Refunds | Write (`refund_write`, optional) | Refund a payment when a caller asks Quotum to; a key without it still validates |
+| Charges and Refunds | Read for self-service credit packs, optional Write (`refund_write`) for refunds | Check the latest charge before granting credits. Write access lets Quotum issue refunds on request. |
 | Events | Read (`event_read`) | Retrieve the signed setup event with the connection's own key before enabling a production connection |
 
 Validation runs bounded probes and reports all detected failures in `error.details.checks`

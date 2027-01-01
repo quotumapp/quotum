@@ -36,10 +36,14 @@ Rehearse on a separate database. Verify account isolation, subscription dates,
 seats, usage and receipts, then start matching API and worker builds. Keep new
 permissions disabled until sandbox checks cover cancellation and resumption,
 add-on ordering, seat payment authentication and expiry, renewal reductions,
-assignment limits, undo, paid and expired pack checkouts, full refunds,
-webhook replay and lost responses. Roll back with the original
-backup and binaries. Reconcile Stripe activity since the backup before reopening
-writes. Restoring a database cannot undo provider changes.
+assignment limits, undo, paid and expired pack checkouts, webhook replay
+and lost responses. For credit packs, verify that the [Stripe key](providers.md#manual-stripe-restricted-key-recipe)
+can read the latest charge on the PaymentIntent. Test full and partial refunds
+before fulfillment, a dispute and a refund after fulfillment.
+
+Roll back with the original backup and binaries. Reconcile Stripe activity
+since the backup before reopening writes. Restoring a database cannot undo
+provider changes.
 
 ## Self-service Stripe plan changes
 
