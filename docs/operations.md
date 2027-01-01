@@ -4,6 +4,36 @@
 
 - Sources: [runtime](../src/runtime.ts), [migration runner](../src/migrate.ts), [HTTP app](../src/app.ts), [workers](../src/workers).
 
+## Review a plan checkout
+
+Subscribe to the signed `plan_checkout.requires_review` event before enabling
+self-service. Verify signatures, deduplicate event IDs and route the checkout ID
+to an operator. Keep the Stripe connection and store event replay worker running.
+A `quotum.plan_checkout.reconcile` task is queued in the reservation transaction,
+so closing the browser or missing the first provider event does not abandon the receipt.
+
+1. Use the full project and operator credentials for
+   `GET /v1/admin/billing-accounts/{billingAccountId}/plan-checkouts/{checkoutId}`.
+   Inspect `reason`, `sessionId`, `subscriptionId` and `invoiceId` in the original
+   Stripe account and mode. Missing references can mean an ambiguous creation.
+   Search for the checkout ID in Stripe metadata before initiating another purchase.
+2. Check the customer, initial invoice, line items and any competing subscription,
+   including native stores. For a connection change restore access to the original
+   account. Resolve conflicting billing with the customer. A cancellation or refund
+   must follow your normal provider process and refund policy.
+3. With the same credentials and `X-Billing-Actor`, send `POST` to that inspection
+   path plus `/reconcile`. Quotum records the actor, reads Stripe again and applies
+   the normal activation checks. It cannot force a grant or issue a refund.
+   A verified expired session or a matching canceled subscription without activation
+   can release the hold. When evidence is still missing or ambiguous, keep the hold
+   and escalate with the receipt ID. Do not delete the receipt or rotate keys to retry.
+
+A lost creation response can be retried briefly with identical Stripe parameters
+and the original key. After that window the worker looks for a single matching
+session. Zero or multiple matches require review. Provider outages and unverified
+payment can also require review after an hour.
+
+
 ## Backup
 
 - Back up Postgres with `pg_dump` or your provider's snapshots. All billing state, migration history,

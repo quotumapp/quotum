@@ -32,6 +32,7 @@ import {
 	operationParamsSchema,
 	publicUsageInput,
 } from "../app/metering-routes";
+import { planCheckoutPermission } from "../app/plan-checkout-routes";
 import {
 	addPromotionCodesBodySchema,
 	appleOfferBodySchema,
@@ -288,6 +289,14 @@ export function createMerchantBillingPort(
 				);
 			case "catalog":
 				return ok(await repo.getPublishedCatalog(project));
+			case "catalog.self-service":
+				return ok(await repo.planCheckouts.scope(project).permissions());
+			case "catalog.self-service.set":
+				return ok(
+					await repo.planCheckouts
+						.scope(project)
+						.permission(parse(planCheckoutPermission, command.body), actor),
+				);
 			case "catalog.products":
 				return list(
 					await reader.listCatalogProducts(project, queries.parseCatalogProductListQuery(query)),

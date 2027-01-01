@@ -304,7 +304,8 @@ export async function recordStripeSkippedEventInTransaction(
 	});
 }
 
-/** The internal store event type that carries one setup's reconciliation task. */
+/** Internal worker tasks for a single checkout or payment setup. */
+export const checkoutTask = "quotum.plan_checkout.reconcile";
 export const paymentSetupReconcileEventType = "quotum.payment_setup.reconcile";
 
 /**
@@ -348,7 +349,7 @@ export async function enqueueStoreEventForReplay(
 		input.externalEventId === null
 			? drizzleSql`(project_id, provider, event_fingerprint) WHERE external_event_id IS NULL AND event_fingerprint IS NOT NULL`
 			: drizzleSql`(project_id, provider, external_event_id) WHERE external_event_id IS NOT NULL`;
-	// Link only a persisted setup in this project. Metadata from another environment must
+	// Link only a persisted checkout or setup in this project. Metadata from another environment must
 	// never attach its event to a same-named local billing account; malformed IDs are harmless.
 	const eventData = input.rawPayload.data as {
 		object?: { metadata?: { quotumPaymentSetupId?: unknown } };
@@ -359,10 +360,13 @@ export async function enqueueStoreEventForReplay(
 			: ["checkout.session.completed", "checkout.session.expired"].includes(input.eventType)
 				? eventData?.object?.metadata?.quotumPaymentSetupId
 				: null;
-	const setupCustomer =
-		input.provider === "stripe" && typeof setupId === "string" && isUuid(setupId)
-			? drizzleSql`(SELECT customer_id FROM payment_setup_sessions WHERE project_id = ${projectId} AND id = ${setupId}::uuid)`
-			: drizzleSql`NULL`;
+	const checkoutId = input.eventType === checkoutTask ? input.rawPayload.checkoutId : null;
+	const eventCustomer =
+		input.provider === "stripe" && typeof checkoutId === "string" && isUuid(checkoutId)
+			? drizzleSql`(SELECT customer_id FROM plan_checkouts WHERE project_id = ${projectId} AND id = ${checkoutId}::uuid)`
+			: input.provider === "stripe" && typeof setupId === "string" && isUuid(setupId)
+				? drizzleSql`(SELECT customer_id FROM payment_setup_sessions WHERE project_id = ${projectId} AND id = ${setupId}::uuid)`
+				: drizzleSql`NULL`;
 	const inserted = await executeOne<{ id: string }>(
 		executor,
 		drizzleSql`
@@ -373,7 +377,7 @@ export async function enqueueStoreEventForReplay(
 			VALUES (
 				${projectId}, ${input.provider}, ${input.channel}, ${input.externalEventId},
 				${eventFingerprint}, ${input.eventType}, ${input.transactionId}, 'pending',
-				${jsonb(input.rawPayload)}, COALESCE(${nextAttemptAt}, now()), ${setupCustomer}
+				${jsonb(input.rawPayload)}, COALESCE(${nextAttemptAt}, now()), ${eventCustomer}
 			)
 			ON CONFLICT ${conflictTarget} DO NOTHING
 			RETURNING id

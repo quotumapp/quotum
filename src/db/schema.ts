@@ -7011,3 +7011,67 @@ export const customerSessionRotations = pgTable(
 		}).onDelete("cascade"),
 	],
 );
+
+export const planCheckoutPermissions = pgTable(
+	"plan_checkout_permissions",
+	{
+		id: meteringId(),
+		projectId: uuid("project_id").notNull(),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		enabled: boolean("enabled").notNull(),
+		actor: text("actor").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		foreignKey({
+			columns: [t.projectId, t.planVersionId],
+			foreignColumns: [planVersions.projectId, planVersions.id],
+		}),
+		index("plan_checkout_permission_history").on(t.projectId, t.planVersionId, t.id.desc()),
+	],
+);
+export const planCheckouts = pgTable(
+	"plan_checkouts",
+	{
+		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		projectId: uuid("project_id").notNull(),
+		customerId: uuid("customer_id").notNull(),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		actor: text("actor").notNull(),
+		idempotencyKey: text("idempotency_key").notNull(),
+		alternateKeys: text("alternate_keys").array().notNull().default(sql`'{}'`),
+		requestHash: text("request_hash").notNull(),
+		terms: jsonb("terms").notNull(),
+		providerAccountId: text("provider_account_id"),
+		stripeCustomer: text("stripe_customer"),
+		sessionId: text("session_id"),
+		subscriptionId: text("subscription_id"),
+		invoiceId: text("invoice_id"),
+		status: text("status").notNull(),
+		reason: text("reason"),
+		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+		reviews: jsonb("reviews").notNull().default([]),
+	},
+	(t) => [
+		foreignKey({
+			columns: [t.projectId, t.planVersionId],
+			foreignColumns: [planVersions.projectId, planVersions.id],
+		}),
+		foreignKey({
+			columns: [t.projectId, t.customerId],
+			foreignColumns: [customers.projectId, customers.id],
+		}),
+		unique().on(t.projectId, t.customerId, t.idempotencyKey),
+		unique().on(t.projectId, t.sessionId),
+		unique().on(t.projectId, t.subscriptionId),
+		uniqueIndex("plan_checkouts_unresolved")
+			.on(t.projectId, t.customerId)
+			.where(sql`${t.status} IN ('creating','open','processing','requires_review')`),
+		check(
+			"plan_checkouts_status_check",
+			sql`${t.status} IN ('creating','open','processing','activated','expired','failed','requires_review')`,
+		),
+	],
+);

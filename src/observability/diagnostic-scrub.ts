@@ -45,6 +45,7 @@ const COLLECTIONS = new Set([
 	"billing-accounts",
 	"by-billing-account",
 	"checkout-sessions",
+	"plan-checkouts",
 	"customer-sessions",
 	"changes",
 	"codes",
@@ -89,6 +90,7 @@ const PAIR_COLLECTIONS = new Set(["auto-topups", "contracts", "operator-grants"]
 
 /** Static route segments, including enum values, that sit where a collection takes an id. */
 const STATIC_AFTER_COLLECTION = new Set([
+	"current",
 	"preferences",
 	"accept",
 	"apple",

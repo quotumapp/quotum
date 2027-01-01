@@ -331,6 +331,25 @@ describe("merchant security boundaries", () => {
 		).toBeNull();
 	});
 
+	it("limits checkout permission changes to catalog publishers with production step-up", () => {
+		const path = "/api/billing/admin/catalog/self-service";
+		for (const env of ["sandbox", "production"] as const) {
+			expect(merchantBillingRoute("GET", path, env)?.readOnly).toBe(true);
+			const publish = merchantBillingRoute("POST", "/api/billing/admin/catalog/publish", env);
+			expect(merchantBillingRoute("POST", path, env)).toMatchObject({
+				action: "catalog.publish",
+				capability: publish?.capability,
+				sensitive: env === "production",
+			});
+			expect(
+				merchantBillingRoute(
+					"POST",
+					"/api/billing/admin/billing-accounts/acme/plan-checkouts/orders/reconcile",
+					env,
+				),
+			).toBeNull();
+		}
+	});
 	it("does not expose global reconciliation or provider routes to merchants", () => {
 		for (const path of [
 			"/api/billing/admin/reconciliation/subscriptions/run",

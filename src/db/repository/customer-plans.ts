@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { NotFoundBillingError } from "../../billing/errors";
 import type { ScheduleQuote } from "../../billing/schedules";
 import type { ProjectInstanceContext } from "../../projects/context";
-import { RepositoryModule } from "./base";
+import { isJoinedTransactionExecutor, RepositoryModule } from "./base";
 import { meterLimitScopeConflictQuery } from "./meter-limit-scope-guards";
 import { planTrialUsedSql } from "./plan-grants";
 import { executeOne, executeRows } from "./query";
@@ -31,6 +31,11 @@ interface Plan {
 	rank: number;
 	days: number | null;
 	card: boolean;
+	trialEnd: "pause" | "cancel";
+	enabled: boolean;
+	eligible: boolean;
+	permission: string | null;
+
 	used: boolean;
 	scopeConflict: boolean;
 	prices: Array<{
@@ -39,6 +44,10 @@ interface Plan {
 		minimum_quantity: number;
 		maximum_quantity: number | null;
 		external_price_id: string | null;
+		external_product_id: string | null;
+		store_id: string | null;
+		component_id: string;
+
 		currency: string;
 		amount: number;
 		interval: string;
@@ -63,11 +72,28 @@ export class CustomerPlanRepository extends RepositoryModule {
 		const pid = project.projectInstanceId;
 		return this.transaction(async (tx) => {
 			// Read a consistent catalog, grant and schedule snapshot. Never hold a transaction across Stripe I/O.
-			await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`);
-			const owner = await executeOne<{ id: string; grant: string | null }>(
+			if (!isJoinedTransactionExecutor(this.database))
+				await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`);
+			const owner = await executeOne<{
+				id: string;
+				grant: string | null;
+				protectedGrant: boolean;
+				pendingCheckout: boolean;
+			}>(
 				tx,
 				sql`
-					SELECT c.id, coalesce(
+					SELECT c.id,
+						EXISTS (
+							SELECT 1 FROM plan_grants g
+							WHERE g.project_id = c.project_id AND g.customer_id = c.id
+								AND g.plan_kind = 'base' AND g.origin <> 'default' AND g.status = 'active'
+								AND g.starts_at <= now() AND (g.ends_at IS NULL OR g.ends_at > now())
+						) AS "protectedGrant",
+						EXISTS (
+							SELECT 1 FROM plan_checkouts o WHERE o.project_id = c.project_id AND o.customer_id = c.id
+								AND o.status IN ('creating', 'open', 'processing', 'requires_review')
+						) AS "pendingCheckout",
+						coalesce(
 						(SELECT pg.plan_version_id::text FROM plan_grants pg
 						 WHERE pg.project_id = c.project_id AND pg.customer_id = c.id AND pg.plan_kind = 'base'
 							 AND pg.status = 'active' AND pg.starts_at <= now() AND (pg.ends_at IS NULL OR pg.ends_at > now())
@@ -100,7 +126,7 @@ export class CustomerPlanRepository extends RepositoryModule {
 						AND sc.status IN ('pending', 'processing')
 					WHERE s.project_id = ${pid} AND s.customer_id = ${owner.id} AND s.entity_id IS NULL
 						AND (v.plan_kind = 'base' OR v.id IS NULL)
-						AND (s.status IN ('active', 'grace_period', 'billing_retry') OR
+						AND (s.provider_status='paused' OR s.status IN ('active', 'grace_period', 'billing_retry') OR
 								 (s.status = 'cancelled' AND coalesce(s.expires_at, s.current_period_end) > now()))
 					ORDER BY s.id
 				`,
@@ -135,6 +161,12 @@ export class CustomerPlanRepository extends RepositoryModule {
 				sql`
 					SELECT p.key, p.name, v.id::text AS id, v.version, v.tier_rank AS rank,
 						v.trial_days AS days, v.trial_requires_payment_method AS card,
+						v.trial_end_behavior AS "trialEnd",
+						coalesce(perm.enabled, false) AS enabled, perm.id::text AS permission,
+						NOT EXISTS (
+							SELECT 1 FROM plan_items it WHERE it.project_id = v.project_id AND it.plan_version_id = v.id
+								AND (it.allocation_scope = 'entity' OR it.overage_policy = 'allowed')
+						) AS eligible,
 						${planTrialUsedSql(pid, sql`${owner.id}::uuid`, sql`p.id`)} AS used,
             EXISTS (${meterLimitScopeConflictQuery({
 							projectId: pid,
@@ -146,7 +178,8 @@ export class CustomerPlanRepository extends RepositoryModule {
 							SELECT jsonb_agg(jsonb_build_object(
 								'component_kind', pc.component_kind, 'feature_key', f.key,
 								'minimum_quantity', pc.minimum_quantity, 'maximum_quantity', pc.maximum_quantity,
-								'external_price_id', sp.external_price_id,
+								'external_price_id', sp.external_price_id, 'external_product_id', sp.external_product_id,
+								'component_id', pc.id::text, 'store_id', sp.id,
 								'currency', coalesce(nullif(b.book_currency, ''), pc.currency),
 								'amount', coalesce((book->>'unitAmountMinor')::bigint, pc.unit_amount_minor),
 								'interval', pc.billing_interval, 'count', pc.billing_interval_count, 'model', pc.pricing_model
@@ -165,6 +198,10 @@ export class CustomerPlanRepository extends RepositoryModule {
 							WHERE pc.project_id = v.project_id AND pc.plan_version_id = v.id
 						), '[]'::jsonb) AS prices
 					FROM plans p JOIN plan_versions v ON v.project_id = p.project_id AND v.id = p.active_version_id
+					LEFT JOIN LATERAL (
+						SELECT id, enabled FROM plan_checkout_permissions
+						WHERE project_id = v.project_id AND plan_version_id = v.id ORDER BY id DESC LIMIT 1
+					) perm ON true
 					WHERE p.project_id = ${pid} AND p.active AND v.status = 'published' AND v.plan_kind = 'base'
 						AND (v.visibility = 'public' OR (${includePrivate} AND v.customer_id = ${owner.id}))
 						${target === undefined ? sql`` : sql`AND p.key = ${target}`}
@@ -195,6 +232,8 @@ export class CustomerPlanRepository extends RepositoryModule {
 				scheduled,
 				controlled: schedules.length > 0,
 				grant: owner.grant,
+				protectedGrant: owner.protectedGrant,
+				pendingCheckout: owner.pendingCheckout,
 				includePrivate,
 				selected,
 			};

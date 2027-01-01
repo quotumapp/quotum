@@ -81,8 +81,9 @@ import {
 	isStripeIdentityConflictReason,
 	stripeIdentityConflictReason,
 } from "../../db/repository/identity-conflicts";
+import { type CheckoutStore, finished } from "../../db/repository/plan-checkouts";
 import type { ScheduleJob, ScheduleStore } from "../../db/repository/schedules";
-import { paymentSetupReconcileEventType } from "../../db/repository/store-events";
+import { checkoutTask, paymentSetupReconcileEventType } from "../../db/repository/store-events";
 import { type BillingLogger, safelyLogWarn } from "../../observability/logger";
 import type { BillingCadenceUnit } from "../../shared/cadence";
 import type { PreviewOptions } from "../../shared/preview-lifetime";
@@ -99,6 +100,7 @@ import { requireNonBlank } from "../validation";
 import { assertAddOnMeterLimitsCombine, assertMeterLimitScopesAgree } from "./add-on-meter-limits";
 import { stripeCapabilities } from "./capabilities";
 import {
+	invoiceSubscriptionId,
 	normalizeStripeCheckoutSession,
 	normalizeStripeCheckoutSessionTermination,
 	normalizeStripeDispute,
@@ -122,6 +124,7 @@ import {
 	paymentSetupPreviewFacts,
 	reconcilePaymentSetup,
 } from "./payment-setup";
+import { type CheckoutCommand, marker, planCheckout } from "./plan-checkouts";
 import { estimatePlanChange } from "./plan-estimate";
 import { type StripePromotionClient, syncPromotionStripeObject } from "./promotions";
 import {
@@ -166,6 +169,7 @@ export interface StripeBillingServiceConfig {
 export interface StripeBillingClientDependency
 	extends PaymentSetupClientDependency,
 		RefundClientDependency {
+	findPlanCheckoutSessions?(customer: string, id: string, since: number): Promise<string[]>;
 	previewPlanInvoice?(params: Stripe.InvoiceCreatePreviewParams): Promise<Stripe.Invoice>;
 	prices?: Pick<Stripe["prices"], "retrieve"> | undefined;
 	schedules?:
@@ -248,6 +252,7 @@ interface StripeBillingRepositoryDependency
 	extends PaymentSetupRepositoryDependency,
 		RefundRepositoryDependency {
 	readonly schedules?: ScheduleStore;
+	readonly planCheckouts?: CheckoutStore;
 	listStripeCatalog(): Promise<StripeCatalog>;
 
 	getStripeBillingAccountSummary(billingAccountId: string): Promise<StripeBillingAccountSummary>;
@@ -489,6 +494,27 @@ export class StripeBillingService
 {
 	constructor(private readonly dependencies: StripeBillingServiceDependencies) {}
 
+	async planCheckout(cmd: CheckoutCommand) {
+		const { repository, config } = this.dependencies;
+		if (!repository.planCheckouts)
+			throw new BillingError("Checkout unavailable", "NOT_CONFIGURED", 503);
+		return planCheckout(
+			{
+				dependencies: this.dependencies,
+				store: repository.planCheckouts,
+				success: this.returnUrl(undefined, config.checkoutSuccessUrl, {
+					requireCheckoutPlaceholder: true,
+				}),
+				cancel: this.returnUrl(undefined, config.checkoutCancelUrl),
+				customer: (account) => this.getOrCreateCustomer(account, null),
+				activate: async (sub, id, readAt) => {
+					const result = await this.recordProviderSubscription(sub, `checkout:${id}`, readAt, id);
+					if (result.processingStatus !== "processed") throw new Error("Activation unresolved");
+				},
+			},
+			cmd,
+		);
+	}
 	async getCatalog(): Promise<StripeCatalog> {
 		return await this.dependencies.repository.listStripeCatalog();
 	}
@@ -2724,6 +2750,17 @@ export class StripeBillingService
 			throw new BillingError("Store event is not a Stripe web event", "INVALID_REQUEST", 400);
 		}
 
+		if (event.event_type === checkoutTask) {
+			const id = String(event.raw_payload.checkoutId);
+			const r = await this.planCheckout({ kind: "poll", id });
+			return finished(r.status) || r.status === "requires_review"
+				? { status: "processed" }
+				: {
+						status: "deferred",
+						reason: "plan_checkout_waiting",
+						retryDelayMs: r.status === "open" ? 60000 : 10000,
+					};
+		}
 		if (event.event_type === paymentSetupReconcileEventType) {
 			return await this.runPaymentSetupReconciliation(event, options?.maxAttempts);
 		}
@@ -2786,6 +2823,7 @@ export class StripeBillingService
 		subscription: Record<string, unknown>,
 		eventId: string,
 		readStartedAt?: Date,
+		verifiedCheckoutId?: string,
 	): Promise<StripeRecordingResult> {
 		const startedAt =
 			readStartedAt ?? (await this.dependencies.repository.readStripeClock?.()) ?? new Date();
@@ -2802,6 +2840,15 @@ export class StripeBillingService
 				externalEventId: null,
 				projectionContract: this.projectionContract(),
 			}),
+			...(verifiedCheckoutId && isRecord(subscription.latest_invoice)
+				? {
+						verifiedCheckoutId,
+						invoiceStatus: "paid",
+						invoiceCurrency: String(subscription.latest_invoice.currency),
+						invoiceAmountPaid: Number(subscription.latest_invoice.amount_paid ?? 0),
+						invoicePaidAt: readStartedAt ?? startedAt,
+					}
+				: {}),
 			...this.providerAccount(),
 		});
 	}
@@ -2856,6 +2903,40 @@ export class StripeBillingService
 		replayStoreEventId?: string,
 	): Promise<StripeEventOutcome> {
 		const parsedEvent = parseStripeEvent(event);
+		// Events may beat the Session create response. The durable task always re-reads
+		// Stripe before provisioning; never route an unverified first invoice through legacy grants.
+		let checkoutId = marker(parsedEvent.object);
+		const store = this.dependencies.repository.planCheckouts;
+		const isInvoice =
+			parsedEvent.type === "invoice.paid" || parsedEvent.type === "invoice.payment_failed";
+		const remoteId = isInvoice
+			? invoiceSubscriptionId(parsedEvent.object)
+			: optionalId(parsedEvent.object.id);
+		if (!checkoutId && store && remoteId && isInvoice) {
+			const customer = optionalId(parsedEvent.object.customer);
+			if (customer && (await store.pendingCustomer(customer))) {
+				checkoutId = marker(await this.dependencies.client.retrieveSubscription(remoteId));
+			}
+		}
+		if (
+			checkoutId &&
+			store &&
+			/^(checkout\.session|customer\.subscription|invoice)\./.test(parsedEvent.type)
+		) {
+			const attempt = await store.find(checkoutId);
+			if (attempt && !finished(attempt.status) && attempt.status !== "requires_review")
+				await this.planCheckout({ kind: "poll", id: checkoutId });
+			const verified = attempt?.status === "activated" ? attempt : await store.find(checkoutId);
+			if (
+				verified?.status !== "activated" ||
+				verified.provider_account_id !== (this.dependencies.config.accountIdentity ?? null) ||
+				((isInvoice || parsedEvent.type.startsWith("customer.subscription.")) &&
+					verified.subscription_id !== remoteId)
+			) {
+				return { status: "ignored", eventType: parsedEvent.type, entitlements: null };
+			}
+		}
+
 		if (
 			parsedEvent.type.startsWith("subscription_schedule.") &&
 			typeof parsedEvent.object.id === "string"
@@ -3149,6 +3230,8 @@ function normalizeSupportedEvent(event: ParsedStripeEvent): NormalizedStripeComm
 			});
 		case "customer.subscription.created":
 		case "customer.subscription.updated":
+		case "customer.subscription.paused":
+		case "customer.subscription.resumed":
 		case "customer.subscription.deleted":
 		case "customer.subscription.trial_will_end":
 			return normalizeStripeSubscription({
@@ -3850,6 +3933,8 @@ function skippedEventTransactionId(event: ParsedStripeEvent): string | null {
 		case "invoice.payment_failed":
 			return optionalId(event.object.id) ?? optionalId(event.object.subscription);
 		case "customer.subscription.updated":
+		case "customer.subscription.paused":
+		case "customer.subscription.resumed":
 		case "customer.subscription.deleted":
 		case "customer.subscription.trial_will_end":
 			return optionalId(event.object.id);
@@ -3873,6 +3958,8 @@ function skippedEventPurchaseKind(event: ParsedStripeEvent): PurchaseKind | null
 		case "invoice.paid":
 		case "invoice.payment_failed":
 		case "customer.subscription.updated":
+		case "customer.subscription.paused":
+		case "customer.subscription.resumed":
 		case "customer.subscription.deleted":
 		case "customer.subscription.trial_will_end":
 			return "subscription";

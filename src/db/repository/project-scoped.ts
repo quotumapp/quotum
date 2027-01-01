@@ -63,6 +63,9 @@ export class ProjectScopedBillingRepository {
 		private readonly project: ProjectInstanceContext,
 	) {}
 
+	get planCheckouts() {
+		return this.repository.planCheckouts.scope(this.project);
+	}
 	get schedules() {
 		return this.repository.schedules.scope(this.project);
 	}

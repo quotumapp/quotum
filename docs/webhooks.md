@@ -22,6 +22,7 @@ a list of types, or to every type when the list is empty, including types added 
 
 | Type | Recorded when | `data` |
 | --- | --- | --- |
+| `plan_checkout.requires_review` | A self-service Stripe checkout needs [operator review](operations.md#review-a-plan-checkout) | `checkoutId`, `planKey` and `reason` |
 | `subscription.activated` | A subscription starts granting access: it is new, or comes back from `expired`, `refunded` or `revoked` | `subscription` and `previousAttributes` |
 | `subscription.updated` | A subscription that grants access changes its status, product, expiry, period end, `cancelAtPeriodEnd` or `autoRenew` | `subscription` and `previousAttributes`, the changed attributes with their values before |
 | `subscription.ended` | A subscription that granted access becomes `expired`, `refunded` or `revoked` | `subscription` and `previousAttributes` |

@@ -339,6 +339,12 @@
       ]
     },
     {
+      "code": "CHECKOUT_BUYER_MISMATCH",
+      "sources": [
+        "src/providers/stripe/plan-checkouts.ts"
+      ]
+    },
+    {
       "code": "CODE_ALREADY_USED",
       "sources": [
         "src/platform/second-factor.ts"
@@ -788,6 +794,7 @@
         "src/db/repository/customer-erasures.ts",
         "src/db/repository/paddle-checkouts.ts",
         "src/db/repository/paddle.ts",
+        "src/db/repository/plan-checkouts.ts",
         "src/db/repository/plan-grants.ts",
         "src/db/repository/promotion-code-batches.ts",
         "src/db/repository/promotions.ts",
@@ -1114,7 +1121,8 @@
       "sources": [
         "src/app/catalog-routes.ts",
         "src/composition/billing-changes.ts",
-        "src/composition/remote-mcp.ts"
+        "src/composition/remote-mcp.ts",
+        "src/providers/stripe/service.ts"
       ]
     },
     {
@@ -1481,10 +1489,29 @@
       ]
     },
     {
+      "code": "PLAN_CHECKOUT_CONFLICT",
+      "sources": [
+        "src/db/repository/plan-checkouts.ts"
+      ]
+    },
+    {
+      "code": "PLAN_CHECKOUT_NOT_FOUND",
+      "sources": [
+        "src/db/repository/plan-checkouts.ts"
+      ]
+    },
+    {
+      "code": "PLAN_CHECKOUT_PENDING",
+      "sources": [
+        "src/db/repository/plan-checkouts.ts"
+      ]
+    },
+    {
       "code": "PLAN_NOT_AVAILABLE",
       "sources": [
         "src/app/plan-routes.ts",
         "src/billing/customer-plans.ts",
+        "src/db/repository/plan-checkouts.ts",
         "src/providers/stripe/service.ts"
       ]
     },

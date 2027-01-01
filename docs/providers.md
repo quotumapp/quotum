@@ -392,6 +392,14 @@ resubscription starts without the previous token's trial.
 
 ## Stripe
 
+Before enabling [self-service plan checkout](subscriptions.md#self-service-plan-checkout),
+configure hosted Checkout success and cancel URLs on your connection. Include
+`{CHECKOUT_SESSION_ID}` in the success URL. Ensure the credential can read Prices,
+create, retrieve, list and expire Checkout Sessions and retrieve subscriptions
+with the latest invoice. Include `customer.subscription.paused` and
+`customer.subscription.resumed` when configuring webhook delivery for cardless
+trials. Check existing endpoints as well as newly provisioned endpoints.
+
 - Manual connections require a restricted key; standard `sk_test_` and `sk_live_` keys are rejected. Supply write-only `stripe.secretKey` (`rk_test_` for sandbox or
   `rk_live_` for production) and `stripe.webhookSecret`.
 - `stripe.checkoutSuccessUrl` (must contain `{CHECKOUT_SESSION_ID}`), `stripe.checkoutCancelUrl`,

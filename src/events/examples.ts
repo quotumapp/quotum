@@ -467,6 +467,19 @@ export const domainEventExamples: DomainEventExample[] = [
 		),
 	},
 	{
+		description: "A checkout needs operator review.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e55",
+			"plan_checkout.requires_review",
+			"2026-10-21T08:10:00.000Z",
+			{
+				checkoutId: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e56",
+				planKey: "pro",
+				reason: "conflicting_subscription",
+			},
+		),
+	},
+	{
 		description: "An automatic top-up failed for good; the policy is suspended until it is reset.",
 		event: event(
 			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e1e",

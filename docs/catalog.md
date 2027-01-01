@@ -62,6 +62,20 @@ for a minimal intent, and
 each kind in the canonical spelling: an unpriced default plan, a base plan with a `basePrice`, a plan
 priced only through its seats, an `unlimited_usage` add-on and a calendar-expiry top-up.
 
+## Self-service checkout
+
+Checkout is off by default for each published base plan version. A merchant with
+catalog publishing rights can switch it on in the catalog. Production requires
+step-up authentication. Headless operators can inspect the current permissions
+with `GET /v1/admin/catalog/self-service` and set one with `POST` on the same
+path using `{"planKey":"team","version":2,"enabled":true}`. Both routes require
+the operator key. Supply the actor header on writes. A stale version is rejected.
+
+Enabling the version leaves account eligibility, visibility and price checks in
+place. A new version requires its own decision. Switching off prevents new
+reservations and preserves outstanding attempts. See
+[self-service plan checkout](subscriptions.md#self-service-plan-checkout).
+
 ## Canonical intent
 
 Preview stores and hashes the canonical intent, and publish compares the canonical intent of what

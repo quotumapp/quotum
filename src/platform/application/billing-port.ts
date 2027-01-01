@@ -65,6 +65,8 @@ export const merchantBillingOperations = [
 	["GET", "/admin/store-events/:eventId", "events.detail"],
 	["GET", "/admin/projection-jobs", "projections"],
 	["GET", "/admin/usage-events", "usage-events"],
+	["GET", "/admin/catalog/self-service", "catalog.self-service"],
+	["POST", "/admin/catalog/self-service", "catalog.self-service.set"],
 	["GET", "/admin/catalog", "catalog"],
 	["GET", "/admin/catalog/products", "catalog.products"],
 	["GET", "/admin/catalog/store-products", "catalog.store-products"],

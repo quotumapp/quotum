@@ -21,6 +21,9 @@ export interface WebCheckoutSessionStatus {
 
 /** Shared hosted-billing port; each provider translates its own API shapes. */
 export interface WebBillingService {
+	planCheckout?(
+		input: import("../providers/stripe/plan-checkouts").CheckoutCommand,
+	): Promise<ReturnType<typeof import("../providers/stripe/plan-checkouts").receipt>>;
 	previewCustomerPlan?(
 		input: import("./customer-plans").PlanQuoteRequest,
 	): Promise<import("./customer-plans").PlanQuote>;

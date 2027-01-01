@@ -169,6 +169,9 @@ export const domainEventDataSchemas = {
 	"auto_topup.failed": autoTopupSchema,
 	"auto_topup.action_required": autoTopupSchema,
 	"referral.reward_issued": referralRewardSchema,
+	"plan_checkout.requires_review": z
+		.object({ checkoutId: z.string(), planKey: z.string(), reason: z.string() })
+		.strict(),
 } as const satisfies Record<string, z.ZodType<Record<string, unknown>>>;
 
 export type DomainEventType = keyof typeof domainEventDataSchemas;
