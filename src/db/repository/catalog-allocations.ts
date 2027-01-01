@@ -781,6 +781,7 @@ export async function syncSubscriptionPriceItems(
 		projectId: string;
 		subscriptionId: string;
 		periodStartAt: Date;
+		pinned?: boolean;
 		items: Array<{
 			providerSubscriptionItemId: string;
 			externalProductId: string;
@@ -824,7 +825,7 @@ export async function syncSubscriptionPriceItems(
 					AND ppb.price_component_id = pc.id
 					AND ppb.provider = 'stripe'
 					AND ppb.channel = 'web'
-					AND ppb.status = 'published'
+					AND (ppb.status = 'published' OR ${input.pinned === true})
 				JOIN store_products sp
 					ON sp.project_id = ppb.project_id AND sp.id = ppb.store_product_id
 				LEFT JOIN LATERAL jsonb_array_elements(pc.price_book) book ON book->>'currency'=ppb.book_currency

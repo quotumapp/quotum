@@ -392,6 +392,14 @@ resubscription starts without the previous token's trial.
 
 ## Stripe
 
+Before enabling [self-service plan checkout](subscriptions.md#self-service-plan-checkout),
+configure hosted Checkout success and cancel URLs on your connection. Include
+`{CHECKOUT_SESSION_ID}` in the success URL. Ensure the credential can read Prices,
+create, retrieve, list and expire Checkout Sessions and retrieve subscriptions
+with the latest invoice. Include `customer.subscription.paused` and
+`customer.subscription.resumed` when configuring webhook delivery for cardless
+trials. Check existing endpoints as well as newly provisioned endpoints.
+
 - Manual connections require a restricted key; standard `sk_test_` and `sk_live_` keys are rejected. Supply write-only `stripe.secretKey` (`rk_test_` for sandbox or
   `rk_live_` for production) and `stripe.webhookSecret`.
 - `stripe.checkoutSuccessUrl` (must contain `{CHECKOUT_SESSION_ID}`), `stripe.checkoutCancelUrl`,
@@ -683,6 +691,7 @@ unlink is refused while any of this work is open:
 | --- | --- |
 | `subscription` | A Stripe subscription in `active`, `grace_period` or `billing_retry`. One that Stripe has ended (`cancelled`, `expired`) does not hold it, even with paid time left. |
 | `provider_operation` | A Stripe provider operation in `prepared`, `in_flight`, `reconciling` or `requires_review`. |
+| `plan_checkout` | A self-service plan checkout in `creating`, `open`, `processing` or `requires_review`. |
 | `payment_setup` | A hosted payment setup that is neither `completed` nor `expired`. |
 | `auto_topup_job` | An automatic top-up job in `pending`, `processing` or `requires_review`. |
 | `usage_invoice` | A usage invoice period or adjustment in `pending` or `processing`. One that ended `failed` does not hold it. |

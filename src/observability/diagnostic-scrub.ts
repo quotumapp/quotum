@@ -45,6 +45,7 @@ const COLLECTIONS = new Set([
 	"billing-accounts",
 	"by-billing-account",
 	"checkout-sessions",
+	"plan-checkouts",
 	"customer-sessions",
 	"changes",
 	"codes",
@@ -270,6 +271,7 @@ function maskSegment(
 		return segment;
 	}
 	if (COLLECTIONS.has(previous) || PAIR_COLLECTIONS.has(previous)) {
+		if (previous === "plan-checkouts" && segment === "current") return segment;
 		return STATIC_AFTER_COLLECTION.has(segment) ? segment : ":id";
 	}
 	if (PAIR_COLLECTIONS.has(beforePrevious) && maskedPrevious?.startsWith(":") === true) {

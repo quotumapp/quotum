@@ -351,8 +351,16 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 			header("Idempotency-Key", mutation, MERCHANT_IDEMPOTENCY_KEY_SCHEMA),
 			header("X-Quotum-Step-Up-Grant", false),
 		);
+	if (
+		route.path.startsWith("/v1/billing-accounts/") &&
+		route.path.includes("/plan-checkouts") &&
+		!mutation
+	)
+		headers.push(header("X-Billing-Actor", true, { type: "string", minLength: 1, maxLength: 200 }));
 	if (route.path.startsWith("/v1/") && mutation) {
 		const actor =
+			route.path.includes("/plan-checkouts") ||
+			route.path.endsWith("/catalog/self-service") ||
 			route.path.endsWith("/schedule-operations/:operationId/retry") ||
 			route.path.endsWith("/provider-operations/:operationId/reconcile") ||
 			((tags.includes("catalog") || tags.includes("controls")) &&
@@ -372,6 +380,7 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		const paddleCheckout = route.path.endsWith("/providers/paddle/checkout-sessions");
 		const stripeCheckout = route.path.endsWith("/providers/stripe/checkout-sessions");
 		const idempotent =
+			route.path.endsWith("/plan-checkouts") ||
 			route.path.endsWith("/schedule-operations/:operationId/retry") ||
 			route.path.endsWith("/invoice-actions") ||
 			paddleCheckout ||

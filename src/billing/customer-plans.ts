@@ -1,6 +1,7 @@
 import type { PlanSnapshot } from "../db/repository/customer-plans";
 import { canonicalJson } from "../shared/canonical-json";
 import type { CommercialActionIntent, CommercialPreviewDraft } from "./commercial";
+import { sha256Hex } from "./decimal";
 import { BillingError, InvalidRequestError } from "./errors";
 import { classifySubscriptionChange, defaultChangeTiming } from "./pricing";
 import type { SubscriptionChangeOperation } from "./recurring";
@@ -69,6 +70,23 @@ export function describePlan(state: PlanSnapshot, plan: Plan, connected: boolean
 	const missingDate = mode === "period_end" && !sub?.renewal;
 	const priced = hasPrices(plan);
 	return {
+		checkoutEligible: !!(
+			action === "activate" &&
+			plan.enabled &&
+			plan.eligible &&
+			!state.pendingCheckout &&
+			!state.protectedGrant &&
+			plan.prices.length <= 20 &&
+			plan.prices.some((p) => p.amount > 0) &&
+			plan.prices.every(
+				(p) =>
+					p.model === "flat" &&
+					p.component_kind !== "metered_overage" &&
+					p.interval === plan.prices[0]?.interval &&
+					p.count === plan.prices[0]?.count,
+			)
+		),
+		trialEndBehavior: plan.trialEnd,
 		planKey: plan.key,
 		name: plan.name,
 		version: plan.version,
@@ -150,7 +168,12 @@ export function quoteRequest(
 		items: state.items,
 		selected: state.selected ?? null,
 	});
-	return { offer, request, fingerprint };
+	return {
+		offer,
+		request,
+		fingerprint,
+		reviewFingerprint: sha256Hex(canonicalJson({ account, fingerprint, quantities })),
+	};
 }
 export function displayQuote(
 	offer: ReturnType<typeof describePlan>,

@@ -526,6 +526,7 @@ async function previewOf(
 			SELECT table_name, count FROM (
 				SELECT 'provider_customers' AS table_name, count(*) AS count FROM provider_customers
 					WHERE project_id = ${projectId} AND customer_id = ${customer.id}
+				UNION ALL SELECT 'plan_checkouts', count(*) FROM plan_checkouts WHERE project_id=${projectId} AND customer_id=${customer.id}
 				UNION ALL SELECT 'checkout_requests', count(*) FROM checkout_requests
 					WHERE project_id = ${projectId} AND customer_id = ${customer.id}
 				UNION ALL SELECT 'payment_setup_sessions', count(*) FROM payment_setup_sessions
@@ -584,7 +585,11 @@ async function erasureBlockers(
 				WHERE p.project_id = ${projectId} AND p.customer_id = ${customer.id}
 					AND p.status IN ('creating', 'awaiting_customer', 'applying_default', 'needs_attention')
 				UNION ALL
-				SELECT 4, 'checkout', count(*)
+				SELECT 4, 'checkout', count(*) + (
+					SELECT count(*) FROM plan_checkouts
+					WHERE project_id = ${projectId} AND customer_id = ${customer.id}
+						AND status IN ('creating', 'open', 'processing', 'requires_review')
+				)
 				FROM checkout_requests c
 				WHERE c.project_id = ${projectId} AND c.customer_id = ${customer.id}
 					AND c.status = 'creating'

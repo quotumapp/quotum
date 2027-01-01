@@ -43,6 +43,7 @@ import {
 import { meterLimitScopeConflicts } from "./meter-limit-scope-guards";
 import { isEndedSubscriptionStatus, upsertPurchase, upsertSubscription } from "./mutations";
 import { parseNullableNonnegativeInteger, parseStripeWebStoreProductRow } from "./parsers";
+import { claimActivation, pinActivation } from "./plan-checkouts";
 import { planTrialUsedSql } from "./plan-grants";
 import {
 	recordCheckoutPromotionInTx,
@@ -1300,18 +1301,27 @@ p.key AS plan_key,
 			// A new subscription needs a mapping that is on sale. An existing one keeps following its
 			// recorded product and price after that mapping is retired, so a renewal, a cancellation
 			// or a reconciliation still applies instead of being skipped.
-			const storeProduct =
-				(await getStripeStoreProduct(tx, projectId, {
-					externalProductId: input.externalProductId,
-					externalPriceId: input.externalPriceId,
-				})) ??
-				(existingSubscription === null
-					? null
-					: await getRecordedStripeStoreProduct(tx, projectId, {
-							storeProductId: existingSubscription.store_product_id,
-							externalProductId: input.externalProductId,
-							externalPriceId: input.externalPriceId,
-						}));
+			const activation = input.verifiedCheckoutId
+				? await claimActivation(tx, project, resolved.id, input)
+				: null;
+			const storeProduct = activation
+				? await getRecordedStripeStoreProduct(tx, projectId, {
+						storeProductId: activation.store,
+						externalProductId: input.externalProductId,
+						externalPriceId: input.externalPriceId,
+					})
+				: ((await getStripeStoreProduct(tx, projectId, {
+						externalProductId: input.externalProductId,
+						externalPriceId: input.externalPriceId,
+					})) ??
+					(existingSubscription === null
+						? null
+						: await getRecordedStripeStoreProduct(tx, projectId, {
+								storeProductId: existingSubscription.store_product_id,
+								externalProductId: input.externalProductId,
+								externalPriceId: input.externalPriceId,
+							})));
+			if (!storeProduct && activation) throw new Error("Purchased Stripe mapping not found");
 			if (storeProduct === null) {
 				await recordStripeSkippedEventInTransaction(tx, projectId, {
 					eventType: input.eventType,
@@ -1502,7 +1512,9 @@ p.key AS plan_key,
 				updateProduct: true,
 				identityError: `Stripe subscription identity mismatch for subscription ${input.stripeSubscriptionId}`,
 			});
+			if (activation) await pinActivation(tx, projectId, subscriptionRecordId, activation.id);
 			await materializeSubscriptionAllocations(tx, {
+				preservePlanVersion: !!activation,
 				projectId,
 				customerId: resolved.id,
 				storeProductId: effectiveProduct.store_product_id,
@@ -1529,7 +1541,9 @@ p.key AS plan_key,
 				subscriptionId: subscriptionRecordId,
 				periodStartAt: currentPeriodStart,
 				items: input.items ?? [],
+				pinned: !!activation,
 			});
+			if (activation && unboundPrices.length) throw new Error("Unresolved checkout prices");
 			if (unboundPrices.length > 0 && storeEvent.storeEventId !== null) {
 				await recordUnboundSubscriptionPrices(tx, projectId, {
 					storeEventId: storeEvent.storeEventId,
@@ -2653,6 +2667,8 @@ function billingAccountSubscriptionStatus(
 		case "refunded":
 		case "revoked":
 			return "cancelled";
+		case "paused":
+			return "unpaid";
 		case "billing_retry":
 			return "past_due";
 		default:

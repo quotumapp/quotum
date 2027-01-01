@@ -296,6 +296,12 @@ export const BILLING_OPERATION_COVERAGE = {
 	licenses: configurationRead("licenses"),
 	"contracts.terminate": billingAction("contracts.terminate"),
 	contracts: configurationRead("contracts"),
+	"catalog.self-service": excluded(
+		"Merchant console reads the account purchase switch for the published version.",
+	),
+	"catalog.self-service.set": excluded(
+		"Publishing authority controls customer checkout availability in the merchant console.",
+	),
 	"promotions.redeem": billingAction("promotions.redeem"),
 } satisfies Record<MerchantBillingOperation, Coverage>;
 

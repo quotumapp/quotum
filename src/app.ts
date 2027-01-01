@@ -14,6 +14,7 @@ import { registerCustomerReads, registerSessionManagement } from "./app/customer
 import { registerInsightsRoutes } from "./app/insights-routes";
 import { registerInvoiceRoutes } from "./app/invoice-routes";
 import { registerMeteringRoutes } from "./app/metering-routes";
+import { registerPlanCheckoutRoutes } from "./app/plan-checkout-routes";
 import { registerPlanRoutes } from "./app/plan-routes";
 import { registerPromotionRoutes } from "./app/promotion-routes";
 import { registerProviderCustomerUnlinkRoutes } from "./app/provider-customer-unlink-routes";
@@ -610,6 +611,7 @@ export function createApp({
 		registerPostAuthGuard,
 	});
 	registerPlanRoutes(app, getRepository(), providerRegistry);
+	registerPlanCheckoutRoutes(app, getRepository(), providerRegistry);
 	registerSessionManagement(app, getRepository(), createMeteringLimiter());
 	registerInsightsRoutes({
 		app,

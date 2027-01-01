@@ -38,6 +38,7 @@ interface StripeClientLike {
 	};
 	checkout: {
 		sessions: {
+			list?: Stripe["checkout"]["sessions"]["list"];
 			create(
 				params: Stripe.Checkout.SessionCreateParams,
 				options?: Stripe.RequestOptions,
@@ -339,6 +340,19 @@ export class StripeBillingClient {
 		return refunds.data;
 	}
 
+	async findPlanCheckoutSessions(customer: string, attempt: string, since: number) {
+		const sessions = this.stripe.checkout.sessions;
+		if (!sessions.list) throw new Error("Checkout lookup unavailable");
+		const found: string[] = [];
+		for await (const s of sessions.list({
+			customer,
+			created: { gte: since, lte: since + 3600 },
+			limit: 100,
+		})) {
+			if (s.metadata?.quotumPlanCheckoutId === attempt) found.push(s.id);
+		}
+		return found;
+	}
 	retrieveCheckoutSession(sessionId: string) {
 		return this.stripe.checkout.sessions.retrieve(sessionId, {
 			expand: ["payment_intent", "subscription"],

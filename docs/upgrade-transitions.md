@@ -14,6 +14,30 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Self-service Stripe plan checkout
+
+**Upgrade requires backup and restore.** The `003_metering_and_pricing.sql`
+baseline adds `plan_checkout_permissions` and `plan_checkouts`. Quiesce all
+writers and workers. Use steps 1, 2 and 4 of the [fresh database procedure](#stored-job-provider-identity)
+for v0.51.1 data. Replace the newly seeded OAuth clients before loading the original
+ones. Keep the target database's migration history. Skip the historical provider
+column changes. Preserve existing provider identities and session data.
+Both new tables start empty. Existing subscriptions need no checkout backfill and
+every plan version starts disabled.
+
+On an isolated restore verify existing account access, catalog versions, price
+bindings, encrypted provider connections and worker queues. Check that a new
+checkout is denied before opt-in. Include `customer.subscription.paused` and
+`customer.subscription.resumed` in Stripe event delivery before enabling trials.
+Test a successful purchase, expiration, interrupted response and review path with
+sandbox credentials before enabling a production version.
+
+For rollback disable new purchases and drain all outstanding checkouts, review
+holds and reconciliation tasks first. Archive the receipts and permission history.
+Reconcile Stripe writes and any other changes made since backup before restoring
+the previous release. An older worker cannot process the new tasks. Do not replay
+an old snapshot over successful provider payments.
+
 ## Customer plan visibility
 
 Upgrading a populated v0.50.1 deployment for customer plan previews requires a backup and

@@ -19,8 +19,8 @@ subscription-change result is HTTP 202; every other result, including a cancella
 ## Customer plan comparisons
 
 Use these routes to display Stripe web base plans for one customer. No call creates a
-draft, an execution token, a Checkout session or a subscription change. To make a purchase,
-authorize the request on your backend and use the commercial preview and execution flow above.
+draft, an execution token, a Checkout session or a subscription change. For an eligible first subscription,
+use [self-service checkout](#self-service-plan-checkout) from your backend.
 
 | Caller | Route prefix | Private offers |
 | --- | --- | --- |
@@ -62,6 +62,74 @@ when the invoice includes an outstanding balance from earlier charges,
 An eligible trial or a period-end change returns `no_charge` with zero due now.
 An `estimate` is advisory. Clear it when the selection changes. Refresh the list
 after `409 PLAN_NOT_AVAILABLE` or `404 BILLING_PLAN_NOT_FOUND`.
+
+## Self-service plan checkout
+
+A merchant can [enable checkout for a published version](catalog.md#self-service-checkout).
+Use this flow to start the first paid Stripe web base subscription for an account.
+It supports flat recurring prices, including licensed seats, with one currency and
+cadence and up to 20 lines. An offer can include a trial. Check `trialAvailable`,
+`trialRequiresPaymentMethod` and `trialEndBehavior`. A cardless trial can pause or
+cancel when the trial ends without a payment method. A paused subscription stops
+access and blocks a second purchase. Use the commercial flow for plan changes,
+promotions, add-ons and other pricing models. An entity session cannot buy a plan.
+
+1. Display a listed plan with `checkoutEligible: true` and preview the exact choice.
+   Show the recurring amount, interval, trial and estimated amount due. Stripe
+   Checkout confirms the final amount including applicable tax. Collect explicit
+   consent again after any change.
+2. Authenticate the user on your backend and recheck authority to spend for the
+   account on **every** call. Derive the account, private offer permission and
+   `X-Billing-Actor` (a stable, opaque buyer ID) there. Protect your application
+   routes against cross-site requests. Keep the full project key on the server.
+   A customer session and a read-only key each lack purchase authority.
+3. Send `POST /v1/billing-accounts/{billingAccountId}/plan-checkouts` with the
+   actor and an `Idempotency-Key` generated once per confirmed purchase. Send the
+   same plan, version, licensed quantities, optional currency and private visibility
+   as the preview, plus its `reviewFingerprint`. The fingerprint detects drift.
+   Quotum checks availability and terms again under the account lock.
+
+```json
+{
+  "planKey": "team",
+  "version": 2,
+  "quantities": { "licensed_seats": 8 },
+  "reviewFingerprint": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+4. Save the receipt `id` with the purchase. Redirect only when `status` is `open`
+   and `url` is present. Treat the link as a secret. Keep it out of logs, analytics,
+   caches and persisted browser state. Quotum requests an expiry 31 minutes from
+   reservation. Use the observed `expiresAt` for display. Neither a local timeout
+   nor a return to your success or cancel URL proves a payment or an expiry.
+5. Read `GET .../plan-checkouts/{checkoutId}` on return. Ignore any query parameters
+   as payment evidence. Refresh entitlements after `activated`. Until then, show
+   progress for `creating` and `processing`. Offer a fresh preview and key only
+   after `expired` or `failed`. Escalate `requires_review` to
+   [billing operations](operations.md#review-a-plan-checkout).
+
+Use the same account prefix and actor header for all receipt operations.
+`GET .../plan-checkouts/current` returns the outstanding attempt or `null`.
+Reads never include a usable URL. Only the opening buyer can call
+`POST .../plan-checkouts/{checkoutId}/resume` to retrieve a fresh link to the open
+session. An authorized colleague can call `POST .../plan-checkouts/{checkoutId}/expire`
+to close an open session. A completed payment can win that race. Read the result.
+
+Retry a lost response with the original body, actor and key. Changing the request
+under a used key gives `409 IDEMPOTENCY_CONFLICT`. Identical requests by that
+buyer share one outstanding purchase even across tabs. Other selections or buyers
+receive `409 PLAN_CHECKOUT_PENDING`. On `PLAN_NOT_AVAILABLE`, reload and review
+the current offer. Disabling checkout or publishing a replacement leaves accepted
+attempts on their reserved terms.
+
+A durable worker and Stripe webhooks recheck the session, connected account,
+customer, subscription items and paid initial invoice. A trial requires a matching
+trial period and a zero-due paid invoice. An unsettled payment cannot provision
+access. A competing subscription or conflicting grant can require manual review.
+Activation pins the purchased version and quantities in the subscription transaction.
+Normal Stripe lifecycle processing takes over for renewals and cancellation.
+
 
 ## Subscription schedules and composite changes
 

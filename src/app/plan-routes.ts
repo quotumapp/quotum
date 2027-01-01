@@ -43,6 +43,8 @@ const plan = z.object({
 		.nullable(),
 	effectiveMode: timing,
 	trialAvailable: z.boolean(),
+	checkoutEligible: z.boolean(),
+	trialEndBehavior: z.enum(["pause", "cancel"]),
 	trialDays: z.number().nullable(),
 	trialRequiresPaymentMethod: z.boolean(),
 	currency: z.string().nullable(),
@@ -75,6 +77,8 @@ export const planPreviewResponse = z.object({
 		action,
 		currency: z.string(),
 		trialDays: z.number().nullable(),
+		checkoutEligible: z.boolean(),
+		reviewFingerprint: z.string(),
 		effectiveMode: timing,
 		effectiveAt: z.string().nullable(),
 		prorationBehavior: z.enum(["always_invoice", "create_prorations", "none"]).nullable(),
@@ -145,9 +149,17 @@ export function planReads(
 			if (!stripe?.previewCustomerPlan) throw stripeNotConfigured();
 			const quote = await stripe.previewCustomerPlan(before.request);
 			// A publication, reassignment, scheduled change or loss of eligibility can race provider I/O.
-			if (before.fingerprint !== (await resolve()).fingerprint)
+			const after = await resolve();
+			if (before.fingerprint !== after.fingerprint)
 				throw new BillingError("Refresh the available plans", "PLAN_NOT_AVAILABLE", 409);
-			return planPreviewResponse.parse({ success: true, data: displayQuote(before.offer, quote) });
+			return planPreviewResponse.parse({
+				success: true,
+				data: {
+					...displayQuote(before.offer, quote),
+					checkoutEligible: after.offer.checkoutEligible,
+					reviewFingerprint: before.reviewFingerprint,
+				},
+			});
 		},
 	};
 }

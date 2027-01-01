@@ -257,6 +257,13 @@ export function normalizeStripeRefund(
 	};
 }
 
+export function stripeInvoicePaidAt(invoice: Record<string, unknown>): Date {
+	return (
+		optionalDateFromStripeSeconds(optionalRecord(invoice.status_transitions)?.paid_at) ??
+		dateFromStripeSeconds(invoice.created, "Stripe invoice created time")
+	);
+}
+
 export function normalizeStripeInvoice(
 	input: NormalizeStripeInvoiceInput,
 ): NormalizedStripeSubscriptionCommand | NormalizedStripeIgnoredCommand {
@@ -331,12 +338,7 @@ export function normalizeStripeInvoice(
 		invoiceStatus: status,
 		invoiceAmountPaid: optionalNonnegativeInteger(input.invoice.amount_paid),
 		invoiceCurrency: optionalString(input.invoice.currency)?.toLowerCase() ?? null,
-		invoicePaidAt:
-			status === "paid"
-				? (optionalDateFromStripeSeconds(
-						optionalRecord(input.invoice.status_transitions)?.paid_at,
-					) ?? dateFromStripeSeconds(input.invoice.created, "Stripe invoice created time"))
-				: null,
+		invoicePaidAt: status === "paid" ? stripeInvoicePaidAt(input.invoice) : null,
 		autoRenew: true,
 		// The change that last updated the subscription before this invoice was finalized.
 		billingChangeId:
@@ -369,9 +371,20 @@ export function normalizeStripeSubscription(
 		subscriptionItemPriceId(subscriptionItem) ?? metadata.externalPriceId,
 		"Stripe subscription price id",
 	);
-	const expiresAt = subscriptionExpiresAt(input.subscription);
+	const trialEnd = optionalDateFromStripeSeconds(input.subscription.trial_end);
+	const selfService = typeof metadata.quotumPlanCheckoutId === "string";
+	const expiredTrial =
+		selfService &&
+		trialEnd &&
+		(status === "paused" ||
+			(status === "past_due" &&
+				subscriptionStartsAt(input.subscription)?.getTime() === trialEnd.getTime()));
+	const expiresAt = expiredTrial ? trialEnd : subscriptionExpiresAt(input.subscription);
 	const currentPeriodStart = subscriptionStartsAt(input.subscription);
-	const subscriptionStatus = mapStripeSubscriptionStatus(status, expiresAt, now);
+	const subscriptionStatus =
+		selfService && status === "paused"
+			? "expired"
+			: mapStripeSubscriptionStatus(status, expiresAt, now);
 	const autoRenew = stripeSubscriptionAutoRenew(status, input.subscription);
 	const projectionReason = input.projectionReason ?? "provider_webhook";
 
@@ -390,7 +403,8 @@ export function normalizeStripeSubscription(
 		externalPriceId,
 		items: normalizeSubscriptionItems(input.subscription),
 		subscriptionStatus,
-		providerStatus: normalizeStripeProviderStatus(status),
+		providerStatus:
+			selfService && status === "paused" ? "paused" : normalizeStripeProviderStatus(status),
 		purchasedAt: dateFromStripeSeconds(
 			input.subscription.created,
 			"Stripe subscription created time",
@@ -568,7 +582,7 @@ function stripeSubscriptionProjectionIdempotencyKey(input: {
 	].join(":");
 }
 
-function invoiceSubscriptionId(invoice: Record<string, unknown>): string | null {
+export function invoiceSubscriptionId(invoice: Record<string, unknown>): string | null {
 	const lines = recordArray(optionalRecord(invoice.lines)?.data);
 
 	return (

@@ -1223,6 +1223,35 @@ describe("merchant platform transactions", () => {
 			(await anon.json<InvitationView>("/api/platform/invitations/preview", { token })).status,
 		).toBe("inviter_authority_lost");
 	});
+	it("publishes checkout permission for one sandbox version and requires production step-up", async () => {
+		const browser = new MerchantBrowser(f);
+		await browser.signup();
+		await onboard(browser);
+		await f.sql`INSERT INTO catalog_revisions(project_id,revision,status,intent_hash,created_by,published_at)
+			SELECT id,1,'published',repeat('a',64),'merchant',now() FROM projects WHERE environment='sandbox'`;
+		await f.sql`INSERT INTO plans(project_id,key,name) SELECT id,'team','Team' FROM projects WHERE environment='sandbox'`;
+		await f.sql`INSERT INTO plan_versions(project_id,plan_id,catalog_revision_id,version,status)
+			SELECT p.project_id,p.id,c.id,2,'published' FROM plans p JOIN catalog_revisions c ON p.project_id=c.project_id WHERE p.key='team'`;
+		await f.sql`UPDATE plans p SET active_version_id=v.id FROM plan_versions v WHERE p.id=v.plan_id AND p.project_id=v.project_id`;
+		const path = "/api/billing/admin/catalog/self-service";
+		const permission = { planKey: "team", version: 2, enabled: true };
+		const read = () => browser.json<unknown[]>(path, undefined, { headers: sandbox });
+		expect(await read()).toEqual([{ ...permission, enabled: false }]);
+		const options = { headers: sandbox, key: "enable-team-checkout" };
+		expect(await browser.json<typeof permission>(path, permission, options)).toEqual(permission);
+		expect(await browser.json<typeof permission>(path, permission, options)).toEqual(permission);
+		expect(await read()).toEqual([permission]);
+		expect(
+			await f.sql`SELECT id FROM plan_checkout_permissions WHERE enabled AND actor <> ''`,
+		).toHaveLength(1);
+		expect(
+			(
+				await browser.request(path, permission, {
+					headers: { ...sandbox, "x-quotum-environment": "production" },
+				})
+			).status,
+		).toBe(403);
+	});
 	it("binds a fresh second-factor step-up to one session, scope, action, and payload", async () => {
 		const browser = new MerchantBrowser(f);
 		await browser.signup();
