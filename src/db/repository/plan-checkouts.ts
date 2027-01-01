@@ -8,7 +8,20 @@ import { CustomerPlanRepository } from "./customer-plans";
 import { recordBillingEvent } from "./domain-event-facts";
 import { meterLimitScopeConflictQuery } from "./meter-limit-scope-guards";
 import { planTrialUsedSql } from "./plan-grants";
+import {
+	addonActivationAllowed,
+	confirmPurchase,
+	type PurchaseConfig,
+	type PurchasePermission,
+	type PurchaseSelection,
+	type PurchaseTerms,
+	previewPurchase,
+	purchaseOffers,
+	purchasePermissions,
+	setPurchasePermission,
+} from "./purchases";
 import { executeOne, executeRows, jsonb } from "./query";
+import { lockSubscriptions } from "./self-service";
 import { checkoutTask, enqueueStoreEventForReplay } from "./store-events";
 import type { QueryExecutor, RecordStripeSubscriptionProjectionInput } from "./types";
 import { selectWebCurrency } from "./web-currency";
@@ -43,6 +56,7 @@ export type Selection = {
 	reviewFingerprint: string;
 };
 export type CheckoutTerms = {
+	purchase?: PurchaseTerms;
 	planKey: string;
 	version: number;
 	currency: string;
@@ -68,11 +82,12 @@ export type Attempt = {
 	account: string;
 	actor: string;
 	status: (typeof checkoutStates)[number];
-	plan_version_id: string;
+	plan_version_id: string | null;
 	terms: CheckoutTerms;
 	provider_account_id: string | null;
 	stripe_customer: string | null;
 	session_id: string | null;
+	payment_intent_id: string | null;
 	subscription_id: string | null;
 	invoice_id: string | null;
 	reason: string | null;
@@ -98,7 +113,7 @@ export class PlanCheckoutRepository extends RepositoryModule {
 			SELECT o.*, o.plan_version_id::text AS plan_version_id, c.billing_account_id AS account
 			FROM plan_checkouts o
 			JOIN customers c ON c.project_id = o.project_id AND c.id = o.customer_id
-			WHERE o.project_id = ${pid} AND c.erased_at IS NULL
+			WHERE o.project_id = ${pid} AND c.erased_at IS NULL AND o.status<>'quoted'
 		`;
 		const find = async (id: string, account?: string) =>
 			executeOne<Attempt>(
@@ -108,11 +123,21 @@ export class PlanCheckoutRepository extends RepositoryModule {
 						AND (${account ?? null}::text IS NULL OR c.billing_account_id = ${account ?? null})
 				`,
 			);
-		const get = async (id: string, account?: string) =>
-			(await find(id, account)) ?? missingCheckout();
+		const get = async (id: string, account?: string, purchase = false) => {
+			const row = await find(id, account);
+			if (account !== undefined && !!row?.terms.purchase !== purchase) return missingCheckout();
+			return row ?? missingCheckout();
+		};
 		return {
 			get,
 			find,
+			bySession: async (session: string) =>
+				(
+					await executeOne<{ id: string }>(
+						this.database,
+						sql`SELECT id FROM plan_checkouts WHERE project_id=${pid} AND session_id=${session}`,
+					)
+				)?.id,
 			pendingCustomer: async (customer: string) =>
 				!!(await executeOne(
 					this.database,
@@ -123,14 +148,52 @@ export class PlanCheckoutRepository extends RepositoryModule {
 							AND status IN ('creating', 'open', 'processing', 'requires_review') LIMIT 1
 					`,
 				)),
-			current: (account: string) =>
+			current: (account: string, purchase = false) =>
 				executeOne<Attempt>(
 					this.database,
 					sql`
-						${select} AND c.billing_account_id = ${account}
+						${select} AND c.billing_account_id = ${account} AND (o.terms ? 'purchase')=${purchase}
 							AND o.status IN ('creating', 'open', 'processing', 'requires_review')
 					`,
 				),
+			purchasePermissions: () => purchasePermissions(this.database, pid),
+			setPurchasePermission: (input: PurchasePermission, actor: string) =>
+				this.transaction((tx) => setPurchasePermission(tx, pid, input, actor)),
+			purchaseOffers: (account: string, identity: string | null, currency?: string) =>
+				this.transaction(async (tx) => {
+					await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`);
+					return purchaseOffers(tx, project, account, identity, currency);
+				}),
+			previewPurchase: (
+				account: string,
+				actor: string,
+				input: PurchaseSelection & { currency?: string },
+				config: PurchaseConfig,
+			) =>
+				this.transaction(async (tx) => {
+					await lockSubscriptions(tx, pid, account);
+					return previewPurchase(tx, project, account, actor, input, config);
+				}),
+			confirmPurchase: (
+				account: string,
+				actor: string,
+				id: string,
+				key: string,
+				config: PurchaseConfig,
+			) =>
+				this.transaction(async (tx) => {
+					const { row, created } = await confirmPurchase(
+						tx,
+						project,
+						account,
+						actor,
+						id,
+						key,
+						config,
+					);
+					if (created) await enqueueCheckout(tx, pid, row.id);
+					return row;
+				}),
 			permissions: () =>
 				executeRows<{ planKey: string; version: number; enabled: boolean }>(
 					this.database,
@@ -366,8 +429,10 @@ export class PlanCheckoutRepository extends RepositoryModule {
 						await enqueueCheckout(tx, pid, row.id, true);
 					if (changed && status === "requires_review" && row.status !== status)
 						await recordBillingEvent(tx, pid, {
-							type: "plan_checkout.requires_review",
-							sourceKey: `plan_checkout:${row.id}:${changed.review_id}`,
+							type: row.terms.purchase
+								? "purchase.requires_review"
+								: "plan_checkout.requires_review",
+							sourceKey: `${row.terms.purchase ? "purchase" : "plan_checkout"}:${row.id}:${changed.review_id}`,
 							customerId: row.customer_id,
 							data: {
 								checkoutId: row.id,
@@ -425,7 +490,14 @@ export async function claimActivation(
 		undefined,
 		row.terms.planKey,
 	);
-	if (
+	if (row.terms.purchase) {
+		if (
+			row.terms.purchase.offer.kind !== "addon" ||
+			row.scopeConflict ||
+			!(await addonActivationAllowed(tx, pid, row, state, input.billingAccountId ?? ""))
+		)
+			throw new BillingError("Concurrent subscription", "PLAN_CHECKOUT_CONFLICT", 409);
+	} else if (
 		state.controlled ||
 		state.subscriptions.length ||
 		state.protectedGrant ||

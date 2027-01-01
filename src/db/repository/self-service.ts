@@ -59,6 +59,14 @@ export function planPermissions(operation: Operation, pid: string) {
 	};
 }
 
+export function purchaseInProgress(pid: string, account: string) {
+	return sql`
+        SELECT 1 FROM plan_checkouts o JOIN customers c ON c.project_id=o.project_id AND c.id=o.customer_id
+        WHERE o.project_id=${pid} AND c.billing_account_id=${account}
+          AND o.terms ? 'purchase' AND o.status IN ('creating','open','processing','requires_review')
+    `;
+}
+
 export function renewalInProgress(pid: string, account: string) {
 	return sql`
 		SELECT 1 FROM renewal_changes r JOIN customers c ON c.project_id=r.project_id AND c.id=r.customer_id
@@ -92,6 +100,12 @@ export async function guardCommercialWrite(tx: QueryExecutor, pid: string, accou
 		tx,
 		sql`SELECT id FROM customers WHERE project_id=${pid} AND billing_account_id=${account} FOR UPDATE`,
 	);
+	if (await executeOne(tx, purchaseInProgress(pid, account)))
+		throw new BillingError(
+			"Resolve the pending purchase first",
+			"COMMERCIAL_EXECUTION_CONFLICT",
+			409,
+		);
 	if (await executeOne(tx, renewalInProgress(pid, account)))
 		throw new BillingError(
 			"Resolve the pending renewal change first",

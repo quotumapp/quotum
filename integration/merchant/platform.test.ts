@@ -1223,6 +1223,49 @@ describe("merchant platform transactions", () => {
 			(await anon.json<InvitationView>("/api/platform/invitations/preview", { token })).status,
 		).toBe("inviter_authority_lost");
 	});
+	it("publishes one credit pack decision, deduplicates a retry and requires production step-up", async () => {
+		const browser = new MerchantBrowser(f);
+		await browser.signup();
+		await onboard(browser);
+		await f.sql`INSERT INTO catalog_revisions(project_id,revision,status,intent_hash,created_by,published_at)
+        SELECT id,1,'published',repeat('a',64),'merchant',now() FROM projects WHERE environment='sandbox'`;
+		await f.sql`UPDATE projects p SET published_catalog_revision_id=r.id FROM catalog_revisions r
+        WHERE p.id=r.project_id AND p.environment='sandbox'`;
+		await f.sql`INSERT INTO features(project_id,key,name,kind,meter_kind,unit) SELECT id,'credits','Credits',
+        'metered','consumable','credit' FROM projects WHERE environment='sandbox'`;
+		await f.sql`INSERT INTO topup_options(project_id,catalog_revision_id,key,feature_id,quantity)
+        SELECT p.id,p.published_catalog_revision_id,'pack',f.id,10 FROM projects p JOIN features f
+         ON f.project_id=p.id AND f.key='credits' WHERE p.environment='sandbox'`;
+		await f.sql`INSERT INTO products(project_id,key,entitlement_key,type,credit_amount)
+        SELECT id,'pack','credits','consumable',10 FROM projects WHERE environment='sandbox'`;
+		await f.sql`INSERT INTO store_products(project_id,product_id,provider,channel,external_product_id,external_price_id,
+        billing_period,currency,price_amount) SELECT project_id,id,'stripe','web','prod_pack','price_pack','one_time','usd',499
+        FROM products WHERE key='pack'`;
+		await f.sql`INSERT INTO provider_topup_bindings(project_id,topup_option_id,store_product_id,provider,channel,status)
+        SELECT o.project_id,o.id,sp.id,'stripe','web','published' FROM topup_options o
+        JOIN store_products sp ON sp.project_id=o.project_id AND sp.external_price_id='price_pack' WHERE o.key='pack'`;
+		const path = "/api/billing/admin/catalog/purchases";
+		const permission = { kind: "credit_pack", key: "pack", version: 1, enabled: true };
+		const read = () => browser.json<unknown[]>(path, undefined, { headers: sandbox });
+		expect(await read()).toEqual([{ ...permission, enabled: false }]);
+		const options = { headers: sandbox, key: "enable-one-pack" };
+		expect(await browser.json<typeof permission>(path, permission, options)).toEqual(permission);
+		expect(await browser.json<typeof permission>(path, permission, options)).toEqual(permission);
+		expect(await read()).toEqual([permission]);
+		expect(
+			await f.sql`SELECT id FROM purchase_permissions WHERE enabled AND actor<>'' AND topup_option_id IS NOT NULL`,
+		).toHaveLength(1);
+		expect(await f.sql`SELECT id FROM plan_checkout_permissions`).toHaveLength(0);
+		expect(await f.sql`SELECT id FROM self_service_plan_permissions`).toHaveLength(0);
+		expect(
+			(
+				await browser.request(path, permission, {
+					headers: { ...sandbox, "x-quotum-environment": "production" },
+				})
+			).status,
+		).toBe(403);
+	});
+
 	it("publishes checkout permission for one sandbox version and requires production step-up", async () => {
 		const browser = new MerchantBrowser(f);
 		await browser.signup();

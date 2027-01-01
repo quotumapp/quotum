@@ -395,3 +395,25 @@ export async function seedActiveAddOnSubscription(
 		FROM base, version
 	`;
 }
+
+/** Fixed recurring add-on and a one-day credit pack after the phase 3 catalog. */
+export async function seedSelfServicePurchases(sql: SQL) {
+	await sql`UPDATE topup_options SET expires_after_seconds=86400 WHERE key='credits_10'`;
+	await sql`INSERT INTO plans(project_id,key,name) SELECT id,'reports','Reports' FROM projects WHERE key='acme'`;
+	await sql`INSERT INTO plan_versions(project_id,plan_id,catalog_revision_id,version,status,currency,
+            base_amount_minor,billing_interval,plan_kind,tier_rank)
+            SELECT p.project_id,p.id,pr.published_catalog_revision_id,1,'published','USD',999,'month','addon',10
+            FROM plans p JOIN projects pr ON pr.id=p.project_id WHERE p.key='reports'`;
+	await sql`UPDATE plans SET active_version_id=v.id FROM plan_versions v
+            WHERE v.project_id=plans.project_id AND v.plan_id=plans.id AND plans.key='reports'`;
+	await sql`INSERT INTO price_components(project_id,plan_version_id,key,component_kind,charge_timing,
+            currency,unit_amount_minor,billing_interval,minimum_quantity,maximum_quantity)
+            SELECT project_id,active_version_id,'base','base','in_advance','USD',999,'month',1,1 FROM plans WHERE key='reports'`;
+	await sql`INSERT INTO provider_price_bindings(project_id,price_component_id,store_product_id,provider,channel,status)
+            SELECT p.project_id,pc.id,sp.id,'stripe','web','published' FROM plans p JOIN price_components pc
+              ON pc.project_id=p.project_id AND pc.plan_version_id=p.active_version_id
+            JOIN store_products sp ON sp.project_id=p.project_id AND sp.external_price_id='price_premium_monthly' WHERE p.key='reports'`;
+	await sql`INSERT INTO plan_items(project_id,plan_version_id,feature_id,item_kind,quantity)
+        SELECT p.project_id,p.active_version_id,f.id,'allocation',25 FROM plans p
+        JOIN features f ON f.project_id=p.project_id AND f.key='ai_credits' WHERE p.key='reports'`;
+}

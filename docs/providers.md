@@ -392,6 +392,17 @@ resubscription starts without the previous token's trial.
 
 ## Stripe
 
+For [add-ons and credit packs](subscriptions.md#buy-add-ons-and-credit-packs)
+use the hosted Checkout settings below. Verify read access to Prices, open
+invoices, customer subscriptions, expanded Checkout line items and the
+PaymentIntent with its latest Charge. Connection validation alone cannot confirm
+access to these expanded fields. For credit packs, use a sandbox payment to
+verify the Charge includes the captured amount, refund amount and dispute
+state. Test completion, expiry, duplicate delivery, an unpaid return, refunds
+before and after fulfillment, and recovery after an interrupted browser session.
+An add-on uses a separate subscription. A pack uses payment mode and the
+existing consumable ledger.
+
 For [renewal controls](subscriptions.md#cancel-or-resume-renewal) the connection
 must be able to list, read and update subscriptions. Verify subscription updates
 and period-end cancellation delivery in sandbox before enabling the feature.
@@ -696,7 +707,7 @@ unlink is refused while any of this work is open:
 | `subscription` | A Stripe subscription in `active`, `grace_period` or `billing_retry`. One that Stripe has ended (`cancelled`, `expired`) does not hold it, even with paid time left. |
 | `provider_operation` | A Stripe provider operation in `prepared`, `in_flight`, `reconciling` or `requires_review`. |
 | `plan_change` | A pending seat or plan change in `processing`, `payment_required`, `scheduled` or `requires_review`, or a renewal change in `processing` or `requires_review`. |
-| `plan_checkout` | A self-service plan checkout in `creating`, `open`, `processing` or `requires_review`. |
+| `plan_checkout` | A self-service plan, add-on or credit pack checkout in `creating`, `open`, `processing` or `requires_review`. An unconfirmed purchase quote leaves the link available. |
 | `payment_setup` | A hosted payment setup that is neither `completed` nor `expired`. |
 | `auto_topup_job` | An automatic top-up job in `pending`, `processing` or `requires_review`. |
 | `usage_invoice` | A usage invoice period or adjustment in `pending` or `processing`. One that ended `failed` does not hold it. |
@@ -1068,7 +1079,7 @@ Write includes the reads used for those resources. OAuth installs are a separate
 | Payment Methods | Read | Expand the saved method on Setup Intents and Customers |
 | Coupons | Write | Create and read promotion coupons |
 | Promotion Codes | Write | Create, read and deactivate codes |
-| Charges and Refunds | Write (`refund_write`, optional) | Refund a payment when a caller asks Quotum to; a key without it still validates |
+| Charges and Refunds | Read for self-service credit packs, optional Write (`refund_write`) for refunds | Check the latest charge before granting credits. Write access lets Quotum issue refunds on request. |
 | Events | Read (`event_read`) | Retrieve the signed setup event with the connection's own key before enabling a production connection |
 
 Validation runs bounded probes and reports all detected failures in `error.details.checks`

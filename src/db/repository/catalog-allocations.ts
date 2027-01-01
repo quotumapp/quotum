@@ -924,6 +924,8 @@ export async function materializeTopupAllocation(
 		purchaseId: string;
 		purchasedAt: Date;
 		quantityMultiplier?: number;
+		/** Verified self-service purchase. A republish can move the same store binding. */
+		pinnedOptionId?: string;
 		/** The entity an entity-scoped automatic top-up credits; otherwise the shared pool. */
 		entityId?: string | null;
 	},
@@ -956,13 +958,17 @@ export async function materializeTopupAllocation(
 				concat('topup:', options.id::text, ':purchase:', ${input.purchaseId}::text),
 				options.quantity * ${multiplier}::numeric,
 				${expiresAtSql(drizzleSql`${input.purchasedAt.toISOString()}::timestamptz`, "options")}
-			FROM provider_topup_bindings bindings
-			JOIN topup_options options
-				ON options.project_id = bindings.project_id
-				AND options.id = bindings.topup_option_id
-			WHERE bindings.project_id = ${input.projectId}
-				AND bindings.store_product_id = ${input.storeProductId}
-				AND bindings.status = 'published'
+			FROM topup_options options
+            WHERE options.project_id=${input.projectId}
+              AND ${
+								input.pinnedOptionId
+									? drizzleSql`options.id=${input.pinnedOptionId}::bigint`
+									: drizzleSql`EXISTS (
+                    SELECT 1 FROM provider_topup_bindings bindings
+                    WHERE bindings.project_id=options.project_id AND bindings.topup_option_id=options.id
+                      AND bindings.store_product_id=${input.storeProductId} AND bindings.status='published'
+                )`
+							}
 			ON CONFLICT (project_id, feature_id, source_kind, source_key) DO NOTHING
 			RETURNING id
 		`,

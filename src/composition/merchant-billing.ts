@@ -56,6 +56,7 @@ import {
 	requireProviderMethod,
 	requireStripeBillingService,
 } from "../app/provider-services";
+import { purchasePermission } from "../app/purchase-routes";
 import { listAccountReferralsQuerySchema } from "../app/referral-routes";
 import type { ProjectProviderServiceResolver } from "../app/types";
 import { analyticsFilters, seriesResponse } from "../app/usage-analytics";
@@ -296,6 +297,14 @@ export function createMerchantBillingPort(
 					await repo.planChanges
 						.scope(project)
 						.permission(parse(planCheckoutPermission, command.body), actor),
+				);
+			case "catalog.purchases":
+				return ok(await repo.planCheckouts.scope(project).purchasePermissions());
+			case "catalog.purchases.set":
+				return ok(
+					await repo.planCheckouts
+						.scope(project)
+						.setPurchasePermission(parse(purchasePermission, command.body), actor),
 				);
 			case "catalog.seat-changes":
 				return ok(await repo.planChanges.scope(project).seatPermissions());

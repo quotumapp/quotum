@@ -7,7 +7,6 @@ import type { ProjectInstanceContext } from "../../projects/context";
 import type { StripeCatalog } from "../../providers/stripe/types";
 import type { BillingCadenceUnit } from "../../shared/cadence";
 import { RepositoryModule } from "./base";
-import { sameStoredResetCadenceSql } from "./cadence-sql";
 import {
 	materializeSubscriptionAllocations,
 	materializeTopupAllocation,
@@ -40,7 +39,7 @@ import {
 	parseStripeAmountForComparison,
 	proratedReversedCreditAmount,
 } from "./invalidations";
-import { meterLimitScopeConflicts } from "./meter-limit-scope-guards";
+import { addOnLimitQuery, meterLimitScopeConflicts } from "./meter-limit-scope-guards";
 import { isEndedSubscriptionStatus, upsertPurchase, upsertSubscription } from "./mutations";
 import { parseNullableNonnegativeInteger, parseStripeWebStoreProductRow } from "./parsers";
 import { applyChange, changeGate } from "./plan-changes";
@@ -50,6 +49,7 @@ import {
 	recordCheckoutPromotionInTx,
 	reversePromotionRedemptionsForPurchaseInTx,
 } from "./promotions";
+import { creditCheckout, unavailablePurchase } from "./purchases";
 import { executeOne, executeRows, jsonb } from "./query";
 import { advanceServicePeriod } from "./refund-requests";
 import { processedStripeRecordingResult, skippedStripeRecordingResult } from "./results";
@@ -823,48 +823,7 @@ p.key AS plan_key,
 		const projectId = project.projectInstanceId;
 		const rows = await executeRows<{ key: string }>(
 			this.database,
-			drizzleSql`
-				SELECT DISTINCT feature.key
-				FROM plan_items added
-				JOIN features feature
-					ON feature.project_id = added.project_id AND feature.id = added.feature_id
-				JOIN customers c
-					ON c.project_id = added.project_id AND c.billing_account_id = ${billingAccountId}
-				JOIN subscriptions s
-					ON s.project_id = c.project_id AND s.customer_id = c.id
-				JOIN plan_items held
-					ON held.project_id = s.project_id
-					AND held.plan_version_id = s.plan_version_id
-					AND held.feature_id = added.feature_id
-					AND held.item_kind IN ('meter_limit', 'unlimited_usage')
-				WHERE added.project_id = ${projectId}
-					AND added.plan_version_id = ${planVersionId}::bigint
-					AND added.item_kind IN ('meter_limit', 'unlimited_usage')
-					AND s.status IN ('active', 'grace_period', 'billing_retry', 'cancelled')
-					AND (s.expires_at IS NULL OR s.expires_at > now())
-					AND (
-						(
-							added.item_kind = 'meter_limit'
-							AND held.item_kind = 'meter_limit'
-							AND (
-								added.overage_policy <> 'blocked'
-								OR held.overage_policy <> 'blocked'
-								OR NOT ${sameStoredResetCadenceSql("added", "held")}
-							)
-						)
-						OR (
-							added.item_kind = 'unlimited_usage'
-							AND held.item_kind = 'meter_limit'
-							AND held.overage_policy <> 'blocked'
-						)
-						OR (
-							added.item_kind = 'meter_limit'
-							AND held.item_kind = 'unlimited_usage'
-							AND added.overage_policy <> 'blocked'
-						)
-					)
-				ORDER BY feature.key
-			`,
+			addOnLimitQuery(projectId, billingAccountId, drizzleSql`${planVersionId}::bigint`),
 		);
 		return rows.map((row) => row.key);
 	}
@@ -1045,10 +1004,22 @@ p.key AS plan_key,
 				});
 			}
 
-			const storeProduct = await getStripeStoreProduct(tx, projectId, {
-				externalProductId: input.externalProductId,
-				externalPriceId: input.externalPriceId,
-			});
+			const credit = await creditCheckout(tx, projectId, resolved.id, input);
+			if (credit === "handled")
+				return processedStripeRecordingResult(
+					resolved.billing_account_id,
+					await getEntitlementSnapshot(tx, projectId, resolved.billing_account_id),
+				);
+			const storeProduct = credit
+				? await getRecordedStripeStoreProduct(tx, projectId, {
+						storeProductId: credit.store,
+						externalProductId: input.externalProductId,
+						externalPriceId: input.externalPriceId,
+					})
+				: await getStripeStoreProduct(tx, projectId, {
+						externalProductId: input.externalProductId,
+						externalPriceId: input.externalPriceId,
+					});
 			if (storeProduct === null) {
 				await recordStripeSkippedEventInTransaction(tx, projectId, {
 					eventType: input.eventType,
@@ -1061,6 +1032,9 @@ p.key AS plan_key,
 				});
 				return skippedStripeRecordingResult();
 			}
+			// Reversal uses the provider product's credit count. A gift product
+			// cannot back a credit allocation, even for a previously accepted quote.
+			if (credit && !(storeProduct.credit_amount > 0)) unavailablePurchase();
 			if (storeProduct.product_type !== input.purchaseKind) {
 				await recordStripeSkippedEventInTransaction(tx, projectId, {
 					eventType: input.eventType,
@@ -1084,6 +1058,7 @@ p.key AS plan_key,
 				FOR UPDATE
 			`,
 			);
+			if (credit && existingPurchase) throw new Error("Payment already recorded");
 			const chargeId = existingPurchase?.original_transaction_id ?? input.chargeId;
 			if (
 				existingPurchase &&
@@ -1156,16 +1131,26 @@ p.key AS plan_key,
 				});
 			}
 			if (input.purchaseKind === "consumable") {
-				await materializeTopupAllocation(tx, {
+				const allocated = await materializeTopupAllocation(tx, {
 					projectId,
 					customerId: resolved.id,
 					storeProductId: storeProduct.id,
 					purchaseId,
 					purchasedAt: input.purchasedAt,
+					pinnedOptionId: credit?.option,
 				});
+				if (credit) {
+					if (!allocated) throw new Error("Credit allocation missing");
+					await executeRows(
+						tx,
+						drizzleSql`UPDATE plan_checkouts SET status='activated',
+                        payment_intent_id=${input.transactionId},updated_at=now()
+                        WHERE project_id=${projectId} AND id=${credit.id} AND status='processing'`,
+					);
+				}
 				// A gift carries no credits. Its codes are minted by purchase and ordinal, so the second
 				// completion event of one payment adds nothing.
-				if (storeProduct.credit_amount === 0) {
+				if (!credit && storeProduct.credit_amount === 0) {
 					await mintGiftCodesForPurchaseInTx(tx, {
 						projectId,
 						purchaseId,

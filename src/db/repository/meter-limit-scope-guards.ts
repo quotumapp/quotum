@@ -1,5 +1,6 @@
 import { sql as drizzleSql, type SQL } from "drizzle-orm";
 import { BillingError } from "../../billing/errors";
+import { sameStoredResetCadenceSql } from "./cadence-sql";
 import { executeRows } from "./query";
 import type { QueryExecutor } from "./types";
 
@@ -93,4 +94,50 @@ export function meterLimitScopeConflictError(featureKeys: readonly string[]): Bi
 		409,
 		{ details: { reason: "scope", featureKeys: [...featureKeys] } },
 	);
+}
+
+/** Keep add-on discovery, confirmation and paid fulfillment on the same conflict test. */
+export function addOnLimitQuery(projectId: string, billingAccountId: string, planVersionId: SQL) {
+	return drizzleSql`
+				SELECT DISTINCT feature.key
+				FROM plan_items added
+				JOIN features feature
+					ON feature.project_id = added.project_id AND feature.id = added.feature_id
+				JOIN customers c
+					ON c.project_id = added.project_id AND c.billing_account_id = ${billingAccountId}
+				JOIN subscriptions s
+					ON s.project_id = c.project_id AND s.customer_id = c.id
+				JOIN plan_items held
+					ON held.project_id = s.project_id
+					AND held.plan_version_id = s.plan_version_id
+					AND held.feature_id = added.feature_id
+					AND held.item_kind IN ('meter_limit', 'unlimited_usage')
+				WHERE added.project_id = ${projectId}
+					AND added.plan_version_id = ${planVersionId}
+					AND added.item_kind IN ('meter_limit', 'unlimited_usage')
+					AND s.status IN ('active', 'grace_period', 'billing_retry', 'cancelled')
+					AND (s.expires_at IS NULL OR s.expires_at > now())
+					AND (
+						(
+							added.item_kind = 'meter_limit'
+							AND held.item_kind = 'meter_limit'
+							AND (
+								added.overage_policy <> 'blocked'
+								OR held.overage_policy <> 'blocked'
+								OR NOT ${sameStoredResetCadenceSql("added", "held")}
+							)
+						)
+						OR (
+							added.item_kind = 'unlimited_usage'
+							AND held.item_kind = 'meter_limit'
+							AND held.overage_policy <> 'blocked'
+						)
+						OR (
+							added.item_kind = 'meter_limit'
+							AND held.item_kind = 'unlimited_usage'
+							AND added.overage_policy <> 'blocked'
+						)
+					)
+				ORDER BY feature.key
+			`;
 }

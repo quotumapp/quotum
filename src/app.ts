@@ -24,6 +24,7 @@ import {
 	projectProviderServiceResolver,
 	requireApplePromotionSigner,
 } from "./app/provider-services";
+import { registerPurchaseRoutes } from "./app/purchase-routes";
 import { registerReferralRoutes } from "./app/referral-routes";
 import { registerRefundRoutes } from "./app/refund-routes";
 import { registerRenewalChangeRoutes } from "./app/renewal-change-routes";
@@ -614,6 +615,7 @@ export function createApp({
 	});
 	registerPlanRoutes(app, getRepository(), providerRegistry);
 	registerPlanCheckoutRoutes(app, getRepository(), providerRegistry);
+	registerPurchaseRoutes(app, getRepository(), providerRegistry, billingMetrics);
 	registerRenewalChangeRoutes(app, getRepository(), providerRegistry, billingMetrics);
 	registerPlanChangeRoutes(app, getRepository(), providerRegistry, billingMetrics);
 	registerSessionManagement(app, getRepository(), createMeteringLimiter());
