@@ -179,6 +179,7 @@
         "src/db/repository/invoicing.ts",
         "src/db/repository/provider-customer-unlinks.ts",
         "src/db/repository/referrals.ts",
+        "src/db/repository/self-service.ts",
         "src/db/repository/usage-operations.ts",
         "src/db/repository/web-currency.ts"
       ]
@@ -361,7 +362,8 @@
       "sources": [
         "src/billing/schedules.ts",
         "src/db/repository/commercial-actions.ts",
-        "src/db/repository/recurring-pricing.ts"
+        "src/db/repository/recurring-pricing.ts",
+        "src/db/repository/self-service.ts"
       ]
     },
     {
@@ -802,6 +804,7 @@
         "src/db/repository/provider-customer-unlinks.ts",
         "src/db/repository/provider-operations.ts",
         "src/db/repository/recurring-pricing.ts",
+        "src/db/repository/renewal-changes.ts",
         "src/db/repository/stripe.ts",
         "src/db/repository/usage-operations.ts",
         "src/db/repository/web-currency.ts",
@@ -1531,6 +1534,7 @@
         "src/app/plan-routes.ts",
         "src/billing/customer-plans.ts",
         "src/db/repository/plan-checkouts.ts",
+        "src/db/repository/self-service.ts",
         "src/providers/stripe/service.ts"
       ]
     },
@@ -2078,6 +2082,24 @@
       "code": "REFUND_REJECTED_BY_PROVIDER",
       "sources": [
         "src/providers/stripe/refunds.ts"
+      ]
+    },
+    {
+      "code": "RENEWAL_BUYER_MISMATCH",
+      "sources": [
+        "src/providers/stripe/renewal-changes.ts"
+      ]
+    },
+    {
+      "code": "RENEWAL_CHANGE_NOT_FOUND",
+      "sources": [
+        "src/db/repository/renewal-changes.ts"
+      ]
+    },
+    {
+      "code": "RENEWAL_CHANGE_UNAVAILABLE",
+      "sources": [
+        "src/db/repository/renewal-changes.ts"
       ]
     },
     {

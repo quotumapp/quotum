@@ -467,6 +467,19 @@ export const domainEventExamples: DomainEventExample[] = [
 		),
 	},
 	{
+		description: "A subscription renewal change needs operator review.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9ea4",
+			"renewal_change.requires_review",
+			"2027-01-01T12:00:00.000Z",
+			{
+				changeId: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e57",
+				planKey: "pro",
+				reason: "verification_unavailable",
+			},
+		),
+	},
+	{
 		description: "A plan change needs operator review.",
 		event: event(
 			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9ea3",

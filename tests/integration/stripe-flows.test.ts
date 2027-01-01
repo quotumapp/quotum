@@ -38,7 +38,11 @@ import {
 	type LocalPostgresContext,
 } from "./helpers/local-postgres";
 import { publishAiCreditsCatalog } from "./helpers/metering-catalog";
-import { seedPhase3CatalogMigration, seedPhase3ControlCatalog } from "./helpers/phase3-fixtures";
+import {
+	seedActiveAddOnSubscription,
+	seedPhase3CatalogMigration,
+	seedPhase3ControlCatalog,
+} from "./helpers/phase3-fixtures";
 import { integrationProjectReadOnlyCredential } from "./helpers/platform-fixture";
 import { runStoreEventReplayWorkerOnce } from "./helpers/worker-fixture";
 
@@ -5195,45 +5199,4 @@ async function expectProjectionJobByKey(
 // so the integration suite exercises the real serialization instead of patching Date.
 async function withIsoDateSqlParameters<T>(callback: () => T | Promise<T>): Promise<T> {
 	return await callback();
-}
-
-/** One extra Stripe subscription on the same customer, priced by an add-on plan version. */
-async function seedActiveAddOnSubscription(
-	sql: SQL,
-	baseSubscriptionId: string,
-	addOnSubscriptionId: string,
-): Promise<void> {
-	await sql`
-		WITH base AS (
-			SELECT subscription.*, project.id AS pid, revision.id AS revision_id
-			FROM subscriptions subscription
-			JOIN projects project ON project.id = subscription.project_id
-			JOIN catalog_revisions revision ON revision.project_id = project.id AND revision.revision = 1
-			WHERE subscription.external_subscription_id = ${baseSubscriptionId}
-		), plan AS (
-			INSERT INTO plans (project_id, key, name)
-			SELECT pid, 'migration-addon', 'Migration add-on' FROM base
-			RETURNING id, project_id
-		), version AS (
-			INSERT INTO plan_versions (
-				project_id, plan_id, catalog_revision_id, version, status, currency,
-				base_amount_minor, billing_interval, plan_kind, tier_rank
-			)
-			SELECT plan.project_id, plan.id, base.revision_id, 1, 'published', 'USD', 500, 'month',
-				'addon', 10
-			FROM plan, base
-			RETURNING id, project_id, plan_id
-		)
-		INSERT INTO subscriptions (
-			project_id, customer_id, product_id, store_product_id, provider, channel,
-			external_subscription_id, external_product_id, external_price_id, status,
-			starts_at, current_period_start, current_period_end, auto_renew,
-			plan_version_id, catalog_revision_id
-		)
-		SELECT base.project_id, base.customer_id, base.product_id, base.store_product_id,
-			'stripe', 'web', ${addOnSubscriptionId}, base.external_product_id, base.external_price_id,
-			'active', base.starts_at, base.current_period_start, base.current_period_end, true,
-			version.id, base.revision_id
-		FROM base, version
-	`;
 }

@@ -21,6 +21,9 @@ export interface WebCheckoutSessionStatus {
 
 /** Shared hosted-billing port; each provider translates its own API shapes. */
 export interface WebBillingService {
+	renewalChange?(
+		input: import("../providers/stripe/renewal-changes").RenewalCommand,
+	): Promise<ReturnType<typeof import("../providers/stripe/renewal-changes").renewalReceipt>>;
 	planChange?(
 		input: import("../providers/stripe/plan-changes").ChangeCommand,
 	): Promise<ReturnType<typeof import("../providers/stripe/plan-changes").changeReceipt>>;

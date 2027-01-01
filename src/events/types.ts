@@ -169,6 +169,9 @@ export const domainEventDataSchemas = {
 	"auto_topup.failed": autoTopupSchema,
 	"auto_topup.action_required": autoTopupSchema,
 	"referral.reward_issued": referralRewardSchema,
+	"renewal_change.requires_review": z
+		.object({ changeId: z.string(), planKey: z.string(), reason: z.string() })
+		.strict(),
 	"plan_change.requires_review": z
 		.object({ changeId: z.string(), planKey: z.string(), reason: z.string() })
 		.strict(),

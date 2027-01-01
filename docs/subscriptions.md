@@ -63,6 +63,45 @@ An eligible trial or a period-end change returns `no_charge` with zero due now.
 An `estimate` is advisory. Clear it when the selection changes. Refresh the list
 after `409 PLAN_NOT_AVAILABLE` or `404 BILLING_PLAN_NOT_FOUND`.
 
+## Cancel or resume renewal
+
+[Enable renewal controls](catalog.md#renewal-controls) separately on each base
+or add-on version. A billing manager can stop renewal at the end of the current
+period or keep a subscription before it ends. This never requests an immediate
+cancellation, a refund or a restart of an expired subscription. Existing
+allocations retain their own expiry rules. Final postpaid usage can still be billed.
+
+Use a full project key on the application backend. Resolve the billing account
+and `X-Billing-Actor` from the signed-in user's current billing rights for **every**
+request. Keep project credentials and Stripe identifiers off the browser.
+
+1. Read `GET /v1/billing-accounts/{billingAccountId}/renewal-changes`.
+   Each item identifies a local subscription, plan, version, kind, proposed
+   action and period end. Disable blocked actions. Cancel add-ons before their
+   base. An add-on must end by the base end date. Keep the base before resuming
+   an add-on. A conflicting schedule or unresolved change can also block the action.
+2. Append `/preview` and POST the selected option, for example
+   `{"subscriptionId":"01960000-0000-7000-8000-000000000001","action":"cancel"}`.
+   Show the action, `accessEndsAt`, `periodEnd` and `postpaidUsageSettlesAt`, if
+   present. The quote expires in 15 minutes or at the period boundary, whichever
+   comes first. Show the confirmation only to the buyer who requested it.
+3. On explicit approval POST `{"quoteId":"01960000-0000-7000-8000-000000000002"}`
+   to the collection with a stable `Idempotency-Key`. Save both values before
+   sending. Retry an ambiguous response with the same key, actor and quote.
+   Refresh the options and obtain fresh consent after a stale quote.
+4. Read `GET .../renewal-changes/{changeId}` using the quote ID. After signing
+   back in, `GET .../renewal-changes/current` returns the outstanding request
+   or `null`. Keep the saved ID to check completed requests. Only `applied`
+   confirms the new setting. Poll `processing`, route `requires_review` to
+   [operations](operations.md#review-a-renewal-change) and refresh the
+   subscription after `failed`. For a new decision to continue renewing, repeat
+   the same steps with `"action":"resume"` before the period ends.
+
+The backend verifies the Stripe customer, connection, active web subscription,
+line items, dates and related subscriptions again at confirmation. It only
+changes `cancel_at_period_end`. Keep using the normal entitlement checks for
+access, including at the end of the period.
+
 ## Self-service plan changes
 
 Use a full project credential on your backend. Derive the billing account and

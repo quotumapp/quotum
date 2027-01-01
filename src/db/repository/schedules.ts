@@ -10,6 +10,7 @@ import {
 import type { ProjectInstanceContext } from "../../projects/context";
 import { RepositoryModule } from "./base";
 import { executeOne, executeRows, jsonb } from "./query";
+import { renewalInProgress } from "./self-service";
 import type { QueryExecutor } from "./types";
 import { selectWebCurrency } from "./web-currency";
 
@@ -212,7 +213,7 @@ export async function queueSchedules(
 	if (
 		await executeOne(
 			tx,
-			sql`SELECT 1 FROM plan_changes r JOIN customers c ON c.project_id=r.project_id AND c.id=r.customer_id WHERE c.project_id=${p} AND c.billing_account_id=${a} AND r.status IN ('processing','payment_required','scheduled','requires_review')`,
+			sql`${renewalInProgress(p, a)} UNION ALL SELECT 1 FROM plan_changes r JOIN customers c ON c.project_id=r.project_id AND c.id=r.customer_id WHERE c.project_id=${p} AND c.billing_account_id=${a} AND r.status IN ('processing','payment_required','scheduled','requires_review')`,
 		)
 	)
 		scheduleConflict("Resolve the active plan change first");

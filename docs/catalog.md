@@ -76,6 +76,20 @@ place. A new version requires its own decision. Switching off prevents new
 reservations and preserves outstanding attempts. See
 [self-service plan checkout](subscriptions.md#self-service-plan-checkout).
 
+## Renewal controls
+
+In **Plans → Subscription controls**, a publisher can allow billing managers
+to cancel or resume a specific Stripe base or add-on version, including older
+versions with active subscribers. Each version starts disabled. Publishing a
+plan, enabling checkout or enabling plan changes does not grant this permission.
+Production changes use the catalog publishing step-up and audit trail.
+
+Operators can read `GET /v1/admin/catalog/renewal-changes` and POST
+`{"planKey":"team","version":2,"enabled":true}` to the same path.
+Supply both project and operator keys and include `X-Billing-Actor` on writes.
+A permission change invalidates pending quotes. Previously accepted requests
+remain recoverable. [Check dependencies and review the effect on access](subscriptions.md#cancel-or-resume-renewal).
+
 ## Self-service plan changes
 
 In **Plans**, a publisher can enable **Plan changes** for individual versions.

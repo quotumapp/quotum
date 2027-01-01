@@ -1134,7 +1134,9 @@ async function scheduleControlsSubscription(
 		await executeOne(
 			executor,
 			drizzleSql`
- SELECT 1 FROM plan_changes WHERE project_id=${projectId} AND subscription_id=${subscriptionId} AND status IN ('processing','payment_required','scheduled','requires_review') UNION ALL SELECT 1 FROM subscriptions sub JOIN customers c ON c.project_id=sub.project_id AND c.id=sub.customer_id
+ SELECT 1 FROM renewal_changes r JOIN subscriptions s ON s.project_id=r.project_id AND s.customer_id=r.customer_id
+ WHERE r.project_id=${projectId} AND s.id=${subscriptionId} AND r.status IN ('processing','requires_review')
+ UNION ALL SELECT 1 FROM plan_changes WHERE project_id=${projectId} AND subscription_id=${subscriptionId} AND status IN ('processing','payment_required','scheduled','requires_review') UNION ALL SELECT 1 FROM subscriptions sub JOIN customers c ON c.project_id=sub.project_id AND c.id=sub.customer_id
  JOIN subscription_schedule_steps st ON st.project_id=c.project_id AND st.billing_account_id=c.billing_account_id AND (st.external_subscription_id=sub.external_subscription_id OR (st.external_subscription_id IS NULL AND st.provider_schedule_id=sub.provider_schedule_id))
  WHERE sub.project_id=${projectId} AND sub.id=${subscriptionId} AND sub.provider='stripe' AND st.status NOT IN ('completed','released','cancelled') AND NOT EXISTS(SELECT 1 FROM subscription_schedule_steps n WHERE n.project_id=st.project_id AND n.schedule_id=st.schedule_id AND n.id>st.id) LIMIT 1`,
 		),

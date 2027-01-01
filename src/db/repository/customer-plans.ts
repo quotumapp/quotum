@@ -6,6 +6,7 @@ import { isJoinedTransactionExecutor, RepositoryModule } from "./base";
 import { meterLimitScopeConflictQuery } from "./meter-limit-scope-guards";
 import { planTrialUsedSql } from "./plan-grants";
 import { executeOne, executeRows } from "./query";
+import { renewalInProgress } from "./self-service";
 import { selectWebCurrency } from "./web-currency";
 
 interface Subscription {
@@ -98,7 +99,7 @@ export class CustomerPlanRepository extends RepositoryModule {
 				tx,
 				sql`
 					SELECT c.id,
-						EXISTS(SELECT 1
+						EXISTS(${renewalInProgress(pid, account)} UNION ALL SELECT 1
 						FROM plan_changes r
 						WHERE r.project_id=c.project_id AND r.customer_id=c.id
 						    AND r.status IN ('processing','payment_required','scheduled','requires_review')) AS "pendingChange",

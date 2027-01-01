@@ -140,8 +140,9 @@ that write nothing and call no provider, plus `POST .../usage/check`. Everything
   Stripe;
 - promotion code validation, the promotion redemption reads and `GET .../gifts`, because codes are
   bearer-like;
-- [self-service checkout](subscriptions.md#self-service-plan-checkout) and
-  [plan changes](subscriptions.md#self-service-plan-changes), including quotes and receipt reads,
+- [self-service checkout](subscriptions.md#self-service-plan-checkout),
+  [plan changes](subscriptions.md#self-service-plan-changes) and
+  [renewal controls](subscriptions.md#cancel-or-resume-renewal), including quotes and receipt reads,
 - every operator route, and `includeRawPayload=true` on a store event.
 
 The stored credential decides the access level; the prefix only lets a client refuse a full key

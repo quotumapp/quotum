@@ -17,6 +17,7 @@ import { reservePaddleCheckoutInTx } from "./paddle-checkouts";
 import { executeOne, jsonb } from "./query";
 import { supersedePendingSubscriptionChangeInTx } from "./recurring-pricing";
 import { queueSchedules, type ScheduleContext } from "./schedules";
+import { guardCommercialWrite } from "./self-service";
 import type { QueryExecutor } from "./types";
 
 type SubscriptionCancellationResult = Extract<
@@ -122,6 +123,8 @@ export class CommercialActionRepository extends RepositoryModule {
 					"COMMERCIAL_PREVIEW_EXPIRED",
 				);
 			}
+			if (row.status === "previewed")
+				await guardCommercialWrite(tx, projectId, input.billingAccountId);
 			if (row.preview.provider === "paddle") {
 				const context = parsePaddleCommercialContext(row.provider_context);
 				await reservePaddleCheckoutInTx(tx, projectId, {

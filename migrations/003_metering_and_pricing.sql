@@ -3295,3 +3295,28 @@ CREATE TABLE plan_changes (
 CREATE INDEX plan_changes_invoice ON plan_changes(project_id,invoice_id) WHERE invoice_id IS NOT NULL;
 CREATE UNIQUE INDEX plan_changes_unresolved ON plan_changes(project_id,customer_id)
  WHERE status IN ('processing','payment_required','scheduled','requires_review');
+
+-- Each operation is opt-in, independently of checkout and plan switching. Quotes
+-- bind the permission revision so disabling and re-enabling invalidates consent.
+CREATE TABLE self_service_plan_permissions (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id uuid NOT NULL, plan_version_id bigint NOT NULL,
+    operation text NOT NULL CHECK (operation IN ('renewal')),
+    enabled boolean NOT NULL, actor text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id)
+);
+CREATE INDEX self_service_permission_history
+    ON self_service_plan_permissions(project_id,plan_version_id,operation,id DESC);
+
+CREATE TABLE renewal_changes (
+    id uuid PRIMARY KEY DEFAULT uuidv7(), project_id uuid NOT NULL, customer_id uuid NOT NULL,
+    subscription_id uuid NOT NULL, actor text NOT NULL, terms jsonb NOT NULL, expires_at timestamptz NOT NULL,
+    status text NOT NULL DEFAULT 'quoted' CHECK(status IN ('quoted','processing','applied','failed','requires_review')),
+    confirm_key text, reason text, reviews jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY(project_id,customer_id) REFERENCES customers(project_id,id),
+    FOREIGN KEY(project_id,subscription_id) REFERENCES subscriptions(project_id,id),
+    UNIQUE(project_id,customer_id,confirm_key)
+);
+CREATE UNIQUE INDEX renewal_changes_unresolved ON renewal_changes(project_id,customer_id)
+    WHERE status IN ('processing','requires_review');
