@@ -100,7 +100,7 @@ describe("upgrade estimates", () => {
 			await quote({ lines: { has_more: false, data: [{ ...line, amount: 2 ** 54 }] } }),
 		).toBeNull();
 	});
-	it("omits a proration date when prorations are disabled", async () => {
+	it("skips createPreview and returns zero when prorations are disabled", async () => {
 		const calls: Stripe.InvoiceCreatePreviewParams[] = [];
 		const result = await estimatePlanChange(
 			async (params) => {
@@ -111,13 +111,18 @@ describe("upgrade estimates", () => {
 			{ ...preview, prorationBehavior: "none" },
 			items,
 		);
-		expect(calls).toEqual([
-			{
-				subscription: "sub_a",
-				customer: "cus_a",
-				subscription_details: { items, proration_behavior: "none" },
-			},
-		]);
-		expect(result).toBeNull();
+		expect(calls).toEqual([]);
+		expect(result).toEqual({ prorationMinor: 0, dueNowMinor: 0 });
+	});
+	it("sums more than ten proration lines when pagination has already completed", async () => {
+		const lines = Array.from({ length: 12 }, (_, idx) => ({
+			...line,
+			amount: idx % 2 === 0 ? -100 : 250,
+		}));
+		const result = await quote({
+			amount_due: 900,
+			lines: { has_more: false, data: lines },
+		});
+		expect(result).toEqual({ prorationMinor: 900, dueNowMinor: 900 });
 	});
 });

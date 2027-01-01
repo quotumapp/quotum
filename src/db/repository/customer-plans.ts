@@ -277,7 +277,7 @@ export class CustomerPlanRepository extends RepositoryModule {
 								FROM provider_price_bindings b
 								JOIN store_products sp ON sp.project_id=b.project_id AND sp.id=b.store_product_id
 								WHERE b.project_id=i.project_id AND b.price_component_id=pc.id AND b.provider='stripe'
-								    AND upper(sp.currency)=upper(i.currency)
+								    AND b.channel='web' AND b.status='published' AND upper(sp.currency)=upper(i.currency)
 								ORDER BY b.id DESC LIMIT 1) AS price,
 								pc.component_kind,f.key AS feature_key,i.quantity
 								FROM subscription_items i JOIN price_components pc ON pc.project_id=i.project_id AND pc.id=i.price_component_id

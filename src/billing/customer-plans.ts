@@ -130,12 +130,14 @@ export function describePlan(state: PlanSnapshot, plan: Plan, connected: boolean
 	const mode =
 		action === "none" ? null : action === "activate" ? "immediate" : defaultChangeTiming(action);
 	const missingDate = mode === "period_end" && !sub?.renewal;
+	const effectiveAction = missingDate ? "none" : action;
+	const effectiveReason = missingDate ? "period_missing" : reason;
 	const priced = hasPrices(plan);
 	return {
-		...changeOffer(state, plan, action, reason),
+		...changeOffer(state, plan, effectiveAction, effectiveReason),
 		checkoutEligible: !!(
 			!state.pendingChange &&
-			action === "activate" &&
+			effectiveAction === "activate" &&
 			plan.enabled &&
 			plan.eligible &&
 			!state.pendingCheckout &&
@@ -156,10 +158,10 @@ export function describePlan(state: PlanSnapshot, plan: Plan, connected: boolean
 		version: plan.version,
 		current,
 		scheduledAt,
-		action: missingDate ? "none" : action,
-		reason: missingDate ? "period_missing" : reason,
+		action: effectiveAction,
+		reason: effectiveReason,
 		effectiveMode: missingDate ? null : mode,
-		trialAvailable: action === "activate" && !!plan.days && !plan.used,
+		trialAvailable: effectiveAction === "activate" && !!plan.days && !plan.used,
 		trialDays: plan.days,
 		trialRequiresPaymentMethod: plan.card,
 		currency: priced ? (plan.prices[0]?.currency.toUpperCase() ?? null) : null,
@@ -251,6 +253,7 @@ export function displayQuote(
 ) {
 	const checkout = preview.action === "checkout_plan";
 	const deferred = preview.effectiveMode === "period_end";
+	const noProration = preview.effectiveMode === "immediate" && preview.prorationBehavior === "none";
 	const dueNowMinor = checkout
 		? offer.trialAvailable
 			? 0
@@ -272,7 +275,7 @@ export function displayQuote(
 		amountStatus:
 			dueNowMinor === null
 				? "unavailable"
-				: deferred || offer.trialAvailable
+				: deferred || offer.trialAvailable || noProration
 					? "no_charge"
 					: "estimate",
 		recurringMinor: preview.nextCycle?.totalMinor ?? null,

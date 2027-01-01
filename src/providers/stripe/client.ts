@@ -62,6 +62,12 @@ interface StripeClientLike {
 		Stripe["subscriptionSchedules"],
 		"create" | "update" | "retrieve" | "release" | "list"
 	>;
+	subscriptionItems?: {
+		list(
+			params: Stripe.SubscriptionItemListParams,
+			options?: Stripe.RequestOptions,
+		): Promise<Stripe.ApiList<Stripe.SubscriptionItem>>;
+	};
 	subscriptions: {
 		retrieve(
 			subscriptionId: string,
@@ -89,6 +95,7 @@ interface StripeClientLike {
 		listLineItems?(
 			invoiceId: string,
 			options: { limit: number },
+			requestOptions?: Stripe.RequestOptions,
 		): AsyncIterable<Stripe.InvoiceLineItem>;
 		retrieve?(invoiceId: string, params?: Stripe.InvoiceRetrieveParams): Promise<Stripe.Invoice>;
 		search?(
@@ -362,17 +369,53 @@ export class StripeBillingClient {
 
 	async previewPlanInvoice(params: Stripe.InvoiceCreatePreviewParams) {
 		if (!this.stripe.invoices?.createPreview) throw new Error("Invoice estimate unavailable");
-		return this.stripe.invoices.createPreview(params, { timeout: 5000, maxNetworkRetries: 0 });
+		const options = { timeout: 5000, maxNetworkRetries: 0 };
+		const invoice = await this.stripe.invoices.createPreview(params, options);
+		if (invoice.lines?.has_more && invoice.id && this.stripe.invoices.listLineItems) {
+			const data: Stripe.InvoiceLineItem[] = [];
+			for await (const row of this.stripe.invoices.listLineItems(
+				invoice.id,
+				{ limit: 100 },
+				options,
+			)) {
+				if (data.length >= 100) return invoice;
+				data.push(row);
+			}
+			return { ...invoice, lines: { ...invoice.lines, data, has_more: false } };
+		}
+		return invoice;
 	}
 	async hasOpenInvoice(customer: string) {
 		if (!this.stripe.invoices?.list) throw new Error("Stripe invoice listing is unavailable");
 		const page = await this.stripe.invoices.list({ customer, status: "open", limit: 1 });
 		return page.data.length > 0 || page.has_more;
 	}
-	retrieveSubscription(subscriptionId: string) {
-		return this.stripe.subscriptions.retrieve(subscriptionId, {
+	async retrieveSubscription(subscriptionId: string) {
+		const subscription = await this.stripe.subscriptions.retrieve(subscriptionId, {
 			expand: ["latest_invoice"],
 		});
+		if (subscription.items?.has_more && this.stripe.subscriptionItems?.list) {
+			const data: Stripe.SubscriptionItem[] = [];
+			let startingAfter: string | undefined;
+			while (true) {
+				const page = await this.stripe.subscriptionItems.list({
+					subscription: subscriptionId,
+					limit: 100,
+					...(startingAfter === undefined ? {} : { starting_after: startingAfter }),
+				});
+				data.push(...page.data);
+				if (!page.has_more) {
+					return { ...subscription, items: { ...subscription.items, data, has_more: false } };
+				}
+				if (data.length >= 200) return subscription;
+				const next = page.data.at(-1)?.id;
+				if (next === undefined || next === startingAfter) {
+					throw new Error("Stripe subscription item pagination did not advance");
+				}
+				startingAfter = next;
+			}
+		}
+		return subscription;
 	}
 
 	async createSubscription(
