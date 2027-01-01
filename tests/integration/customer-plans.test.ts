@@ -849,6 +849,202 @@ localDescribe("self-service plan changes", () => {
 		});
 		await success(await enable(2));
 	});
+	const seats = `${trusted()}/seat-changes`,
+		seatAdmin = "/v1/admin/catalog/seat-changes";
+	const seatOptions = async () => success(await send(seats, undefined, actor()));
+	const allowSeats = async (enabled = true) =>
+		success(await send(seatAdmin, { planKey, version: 1, enabled }, operator()));
+	const seatPreview = (quantity: number, featureKey = "licensed_seats") =>
+		send(`${seats}/preview`, { featureKey, quantity }, actor());
+	const seatConfirm = (quoteId: string, name = "buyer", key = "seat-key") =>
+		send(seats, { quoteId }, actor(name, key));
+	const seatReview = async (id: string) =>
+		success(
+			await send(
+				`/v1/admin/billing-accounts/${account}/seat-changes/${id}/reconcile`,
+				{},
+				operator(),
+			),
+		);
+	const seatLines = (quantity: number) =>
+		lines(1).map((i) => ({ ...i, quantity: i.id.endsWith("seats") ? quantity : 1 }));
+	const pools = () =>
+		ctx.repository.controlsEnterprise.listLicensePools(integrationProjectContext(), account);
+	async function assignSeats(quantity: number, entityId = "office") {
+		const p = integrationProjectContext();
+		await ctx.repository.controlsEnterprise.createEntity(p, {
+			billingAccountId: account,
+			externalId: entityId,
+			kind: "workspace",
+		});
+		const [pool] = await pools();
+		if (!pool) throw Error("Missing seat pool");
+		return ctx.repository.controlsEnterprise.assignLicense(p, {
+			billingAccountId: account,
+			poolId: pool.id,
+			entityId,
+			quantity,
+			actor: "manager",
+		});
+	}
+	it("seat changes require a per-version opt-in, eligible quantity, original buyer and domain", async () => {
+		await success(await enable(1));
+		expect(await seatOptions()).toEqual([]);
+		expect((await seatPreview(8)).status).toBe(409);
+		expect((await send(seats)).status).toBe(400);
+		await allowSeats();
+		expect(await seatOptions()).toMatchObject([
+			{
+				featureKey: "licensed_seats",
+				quantity: 7,
+				minimumQuantity: 1,
+				maximumQuantity: 100,
+				assigned: 0,
+				version: 1,
+				unitAmountMinor: 100,
+			},
+		]);
+		for (const n of [0, 1.5, 7, 101])
+			expect((await seatPreview(n)).status).toBeGreaterThanOrEqual(400);
+		expect((await seatPreview(8, "other")).status).toBe(409);
+		const q = await success(await seatPreview(9));
+		expect(q).toMatchObject({
+			status: "quoted",
+			action: "increase",
+			previousQuantity: 7,
+			quantity: 9,
+			recurringMinor: 1900,
+			dueNowMinor: 425,
+			version: 1,
+			allowanceEffect: "preserve",
+		});
+		expect((await seatConfirm(q.id, "different")).status).toBe(403);
+		expect((await confirm(q.id)).status).toBe(404);
+		expect((await seatConfirm((await quote()).id)).status).toBe(404);
+		await allowSeats(false);
+		await allowSeats();
+		expect((await seatConfirm(q.id)).status).toBe(409);
+		expect(calls).toHaveLength(0);
+	});
+	async function seedAllowance() {
+		await ctx.sql`INSERT INTO plan_items(project_id, plan_version_id, feature_id, item_kind, quantity)
+			SELECT s.project_id,s.plan_version_id,f.id,'allocation',100
+			FROM subscriptions s JOIN features f ON f.project_id=s.project_id AND f.key='ai_credits'
+			WHERE s.external_subscription_id='sub_migrate_stripe'`;
+		await ctx.sql`INSERT INTO balance_allocations(project_id,customer_id,feature_id,plan_item_id,subscription_id,source_kind,source_key,quantity,period_start_at,period_end_at)
+			SELECT s.project_id,s.customer_id,i.feature_id,i.id,s.id,'subscription','old-allowance',100,s.current_period_start,s.current_period_end
+			FROM subscriptions s JOIN plan_items i ON i.project_id=s.project_id AND i.plan_version_id=s.plan_version_id
+			WHERE s.external_subscription_id='sub_migrate_stripe' AND i.item_kind='allocation'`;
+		expect(
+			await ctx.sql`SELECT id FROM balance_allocations WHERE source_key='old-allowance'`,
+		).toHaveLength(1);
+	}
+	it("seat increases preserve the version and pool and require exact paid invoice evidence", async () => {
+		await allowSeats();
+		await seedAllowance();
+		await assignSeats(3);
+		const [pool] = await pools();
+		const q = await success(await seatPreview(9));
+		fixture.stripe.client.updateSubscription = async (_, p) => {
+			calls.push(p);
+			Object.assign(sub, {
+				pending_update: { subscription_items: seatLines(9).slice(1), metadata: p.metadata },
+				latest_invoice: invoice("open"),
+			});
+			throw Error("response lost");
+		};
+		const pending = await success(await seatConfirm(q.id));
+		expect(pending).toMatchObject({ status: "payment_required", canResume: true, url: null });
+		expect(await success(await seatConfirm(q.id))).toEqual(pending);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({
+			payment_behavior: "pending_if_incomplete",
+			proration_behavior: "always_invoice",
+			items: [{ id: "si_migrate_seats", quantity: 9 }],
+		});
+		expect((await send(`${base}/${q.id}`, undefined, actor())).status).toBe(404);
+		expect(await success(await send(`${base}/current`, undefined, actor()))).toBeNull();
+		expect((await success(await send(`${seats}/current`, undefined, actor()))).id).toBe(q.id);
+		expect((await send(`${seats}/${q.id}/resume`, {}, actor("other"))).status).toBe(403);
+		expect((await success(await send(`${seats}/${q.id}/resume`, {}, actor()))).url).toBe(
+			"https://invoice.stripe.com/i/pay",
+		);
+		expect(await pools()).toMatchObject([{ id: pool?.id, quantity: 7 }]);
+		Object.assign(sub, {
+			pending_update: null,
+			items: { data: seatLines(9) },
+			latest_invoice: invoice("paid"),
+		});
+		expect((await seatReview(q.id)).status).toBe("applied");
+		expect(await pools()).toMatchObject([{ id: pool?.id, quantity: 9 }]);
+		expect(await seatOptions()).toMatchObject([{ quantity: 9, assigned: 3, version: 1 }]);
+		expect([
+			...(await ctx.sql`SELECT source_key FROM balance_allocations WHERE subscription_id=(SELECT id FROM subscriptions WHERE external_subscription_id=${external}) AND reversed_at IS NULL AND (expires_at IS NULL OR expires_at>now())`),
+		]).toEqual([{ source_key: "old-allowance" }]);
+		expect(
+			(
+				await ctx.sql`SELECT change_kind,from_plan_version_id=to_plan_version_id AS same FROM subscription_changes WHERE id=${q.id}`
+			)[0],
+		).toMatchObject({ change_kind: "quantity", same: true });
+	});
+	it.each(["void", "wrong quantity", "wrong item", "wrong invoice"])(
+		"seat payment verification fails closed for %s",
+		async (outcome) => {
+			await ctx.sql`INSERT INTO webhook_endpoints(project_id,url,event_types,secret_envelope,created_by,idempotency_key,request_hash) SELECT id,'https://example.test/endpoint',ARRAY['seat_change.requires_review'],'{}','admin','alert',repeat('a',64) FROM projects WHERE key='acme'`;
+			await allowSeats();
+			const q = await success(await seatPreview(9));
+			fixture.stripe.client.updateSubscription = async (_, p) => {
+				calls.push(p);
+				Object.assign(sub, {
+					pending_update: { subscription_items: seatLines(9), metadata: p.metadata },
+					latest_invoice: invoice("open"),
+				});
+				throw Error("response lost");
+			};
+			expect((await success(await seatConfirm(q.id))).status).toBe("payment_required");
+			await allowSeats(false);
+			const data = seatLines(outcome === "wrong quantity" ? 8 : outcome === "void" ? 7 : 9);
+			if (outcome === "wrong item" && data[1]) data[1].id = "si_other";
+			Object.assign(sub, {
+				pending_update: null,
+				items: { data },
+				latest_invoice: {
+					...invoice(outcome === "void" ? "void" : "paid"),
+					...(outcome === "wrong invoice" ? { amount_due: 999 } : {}),
+				},
+			});
+			expect((await seatReview(q.id)).status).toBe(
+				outcome === "void" ? "expired" : "requires_review",
+			);
+			expect(await pools()).toMatchObject([{ quantity: 7 }]);
+			expect(
+				await ctx.sql`SELECT id FROM domain_events WHERE type='seat_change.requires_review'`,
+			).toHaveLength(outcome === "void" ? 0 : 1);
+			expect(calls).toHaveLength(1);
+		},
+	);
+	it("seat reductions recheck assignments and reserve capacity through scheduling", async () => {
+		await allowSeats();
+		Object.assign(fixture.stripe.client, { schedules: {} });
+		const q = await success(await seatPreview(3));
+		expect(q).toMatchObject({
+			action: "decrease",
+			recurringMinor: 1300,
+			dueNowMinor: 0,
+			effectiveMode: "period_end",
+		});
+		await assignSeats(4);
+		expect((await seatConfirm(q.id)).status).toBe(409);
+		expect((await seatPreview(3)).status).toBe(409);
+		const next = await success(await seatPreview(5));
+		expect((await success(await seatConfirm(next.id))).status).toBe("processing");
+		await expect(assignSeats(2, "another")).rejects.toMatchObject({
+			code: "LICENSE_POOL_EXHAUSTED",
+		});
+		await assignSeats(1, "available");
+		expect(await pools()).toMatchObject([{ quantity: 7 }]);
+	});
+
 	it("serializes subscription discount reservations with change confirmation in both orders", async () => {
 		await success(await enable(1));
 		const project = integrationProjectContext();
@@ -937,66 +1133,60 @@ localDescribe("self-service plan changes", () => {
 			"https://invoice.stripe.com/i/pay",
 		);
 	});
-	it("applies source renewals while an undispatched change awaits review", async () => {
-		await success(await enable(1));
-		const q = await quote();
-		fixture.stripe.client.updateSubscription = async () => {
-			throw Error("No response");
-		};
-		await success(await confirm(q.id));
-		await ctx.sql`UPDATE plan_changes SET status='requires_review',reason='provider_outcome_unknown' WHERE id=${q.id}`;
-		const event = stripeEvent(
-			"invoice.paid",
-			{
-				...invoice("paid"),
-				id: "in_renewal",
-				billing_reason: "subscription_cycle",
-				period_start: renewal,
-				period_end: renewal + 2592000,
-				metadata: {
-					billingAccountId: account,
-					externalProductId: "prod_migrate_v1_base",
-					externalPriceId: "price_migrate_v1_base",
+	it.each(["plan", "seats"])(
+		"applies source renewals while an undispatched %s change awaits review",
+		async (kind) => {
+			await success(await enable(1));
+			await allowSeats();
+			const q = kind === "seats" ? await success(await seatPreview(9)) : await quote();
+			fixture.stripe.client.updateSubscription = async () => {
+				throw Error("No response");
+			};
+			await success(kind === "seats" ? await seatConfirm(q.id) : await confirm(q.id));
+			await ctx.sql`UPDATE plan_changes SET status='requires_review',reason='provider_outcome_unknown' WHERE id=${q.id}`;
+			const event = stripeEvent(
+				"invoice.paid",
+				{
+					...invoice("paid"),
+					id: "in_renewal",
+					billing_reason: "subscription_cycle",
+					period_start: renewal,
+					period_end: renewal + 2592000,
+					metadata: {
+						billingAccountId: account,
+						externalProductId: "prod_migrate_v1_base",
+						externalPriceId: "price_migrate_v1_base",
+					},
 				},
-			},
-			"evt_renewal",
-			renewal + 1,
-		);
-		fixture.stripe.setWebhookEvent(event);
-		expect(
-			(
-				await testRequest(fixture.app, "/v1/projects/acme/webhooks/stripe", {
-					method: "POST",
-					headers: { "content-type": "application/json", "stripe-signature": "t=1,v1=test" },
-					body: JSON.stringify(event),
-				})
-			).status,
-		).toBe(200);
-		await runStoreEventReplayWorkerOnce({
-			env: ctx.env,
-			repository: ctx.repository,
-			providers: {
-				stripe: fixture.projectProviderServices.acme?.stripeBillingService ?? null,
-				apple: null,
-				google: null,
-			},
-		});
-		expect(
-			await ctx.sql`SELECT id FROM billing_invoices WHERE external_invoice_id='in_renewal' AND status='paid'`,
-		).toHaveLength(1);
-	});
+				"evt_renewal",
+				renewal + 1,
+			);
+			fixture.stripe.setWebhookEvent(event);
+			expect(
+				(
+					await testRequest(fixture.app, "/v1/projects/acme/webhooks/stripe", {
+						method: "POST",
+						headers: { "content-type": "application/json", "stripe-signature": "t=1,v1=test" },
+						body: JSON.stringify(event),
+					})
+				).status,
+			).toBe(200);
+			await runStoreEventReplayWorkerOnce({
+				env: ctx.env,
+				repository: ctx.repository,
+				providers: {
+					stripe: fixture.projectProviderServices.acme?.stripeBillingService ?? null,
+					apple: null,
+					google: null,
+				},
+			});
+			expect(
+				await ctx.sql`SELECT id FROM billing_invoices WHERE external_invoice_id='in_renewal' AND status='paid'`,
+			).toHaveLength(1);
+		},
+	);
 	it("recovers a lost update response, keeps old access until payment, and pins exactly once", async () => {
-		await ctx.sql`INSERT INTO plan_items(project_id, plan_version_id, feature_id, item_kind, quantity)
-			SELECT s.project_id,s.plan_version_id,f.id,'allocation',100
-			FROM subscriptions s JOIN features f ON f.project_id=s.project_id AND f.key='ai_credits'
-			WHERE s.external_subscription_id='sub_migrate_stripe'`;
-		await ctx.sql`INSERT INTO balance_allocations(project_id,customer_id,feature_id,plan_item_id,subscription_id,source_kind,source_key,quantity,period_start_at,period_end_at)
-			SELECT s.project_id,s.customer_id,i.feature_id,i.id,s.id,'subscription','old-allowance',100,s.current_period_start,s.current_period_end
-			FROM subscriptions s JOIN plan_items i ON i.project_id=s.project_id AND i.plan_version_id=s.plan_version_id
-			WHERE s.external_subscription_id='sub_migrate_stripe' AND i.item_kind='allocation'`;
-		expect(
-			await ctx.sql`SELECT id FROM balance_allocations WHERE source_key='old-allowance'`,
-		).toHaveLength(1);
+		await seedAllowance();
 		await success(await enable(1));
 		const q = await quote();
 		const r = await success(await confirm(q.id));
@@ -1198,10 +1388,15 @@ localDescribe("self-service plan changes", () => {
 		expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
 		expect(calls).toHaveLength(1);
 	});
-	it.each(["undo", "renewal"])(
+	it.each(["undo", "renewal", "seat undo", "seat renewal"])(
 		"verifies a downgrade and handles %s without cancelling",
 		async (outcome) => {
-			await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
+			const reduction = outcome.startsWith("seat");
+			const root = reduction ? seats : base;
+			if (reduction) {
+				await allowSeats();
+				await assignSeats(4);
+			} else await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
 			await success(await enable(1));
 			let releases = 0;
 			const remote = {
@@ -1228,8 +1423,8 @@ localDescribe("self-service plan changes", () => {
 						expect(params.phases?.[0]?.end_date).toBe(renewal);
 						expect(params.phases?.[1]?.start_date).toBe(renewal);
 						expect(params.phases?.[1]?.items).toContainEqual({
-							price: "price_migrate_v2_seats",
-							quantity: 7,
+							price: reduction ? "price_migrate_v1_seats" : "price_migrate_v2_seats",
+							quantity: reduction ? 5 : 7,
 						});
 						return Object.assign(remote, params);
 					},
@@ -1241,30 +1436,34 @@ localDescribe("self-service plan changes", () => {
 					},
 				},
 			});
-			const q = await quote();
-			expect(q).toMatchObject({ action: "downgrade", dueNowMinor: 0, prorationMinor: 0 });
-			await success(await confirm(q.id));
+			const q = reduction ? await success(await seatPreview(5)) : await quote();
+			expect(q).toMatchObject({
+				action: reduction ? "decrease" : "downgrade",
+				dueNowMinor: 0,
+				prorationMinor: 0,
+			});
+			await success(await send(root, { quoteId: q.id }, actor()));
 			const [job] = await ctx.repository.schedules.claim(1);
 			if (!job) throw Error("Missing schedule");
 			await fixture.projectProviderServices.acme?.stripeBillingService?.processSchedule?.(job);
 			expect(remote.metadata.quotum_schedule).toBe(job.schedule_id);
 
-			const inspect = `/v1/admin/billing-accounts/${account}/plan-changes/${q.id}`;
+			const inspect = `${root.replace("/v1/", "/v1/admin/")}/${q.id}`;
 			expect((await success(await send(`${inspect}/reconcile`, {}, operator()))).status).toBe(
 				"scheduled",
 			);
-			if (outcome === "renewal") {
+			if (outcome.endsWith("renewal")) {
 				const clock = spyOn(Date, "now").mockReturnValue((renewal + 1) * 1000);
 				try {
 					const next = {
 						...invoice("paid"),
 						billing_reason: "subscription_cycle",
-						amount_due: 2550,
-						amount_paid: 2550,
+						amount_due: reduction ? 1500 : 2550,
+						amount_paid: reduction ? 1500 : 2550,
 						created: renewal,
 					};
 					sub.items = {
-						data: lines(2).map((i) => ({
+						data: (reduction ? seatLines(5) : lines(2)).map((i) => ({
 							...i,
 							current_period_start: renewal,
 							current_period_end: renewal + 2592000,
@@ -1280,8 +1479,9 @@ localDescribe("self-service plan changes", () => {
 						"applied",
 					);
 					expect(
-						await ctx.sql`SELECT 1 FROM subscription_changes WHERE id=${q.id} AND status='applied' AND change_kind='downgrade'`,
+						await ctx.sql`SELECT 1 FROM subscription_changes WHERE id=${q.id} AND status='applied' AND change_kind=${reduction ? "quantity" : "downgrade"}`,
 					).toHaveLength(1);
+					if (reduction) expect(await pools()).toMatchObject([{ quantity: 5 }]);
 					expect(releases).toBe(1);
 				} finally {
 					clock.mockRestore();
@@ -1290,9 +1490,10 @@ localDescribe("self-service plan changes", () => {
 			}
 			for (let i = 0; i < 2; i++)
 				expect(
-					(await success(await send(`${base}/${q.id}/undo`, {}, actor("manager", "undo")))).status,
+					(await success(await send(`${root}/${q.id}/undo`, {}, actor("manager", "undo")))).status,
 				).toBe("cancelled");
 			expect(releases).toBe(1);
+			if (reduction) await assignSeats(3, "other");
 			expect(calls).toHaveLength(0);
 		},
 	);

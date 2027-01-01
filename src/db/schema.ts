@@ -7169,7 +7169,10 @@ export const selfServicePlanPermissions = pgTable(
 			t.operation,
 			t.id.desc(),
 		),
-		check("self_service_plan_permissions_operation_check", sql`${t.operation} IN ('renewal')`),
+		check(
+			"self_service_plan_permissions_operation_check",
+			sql`${t.operation} IN ('renewal','seat')`,
+		),
 	],
 );
 export const renewalChanges = pgTable(

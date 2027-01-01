@@ -2,6 +2,7 @@ import type Stripe from "stripe";
 import type { CommercialActionIntent, CommercialPreviewDraft } from "../../billing/commercial";
 import { BillingError } from "../../billing/errors";
 import type { SubscriptionChangeOperation } from "../../billing/recurring";
+import type { SeatInput } from "../../billing/seat-changes";
 import {
 	type Change,
 	type ChangeSelection,
@@ -14,13 +15,15 @@ import type { ScheduleContext } from "../../db/repository/schedules";
 import { canonicalJson } from "../../shared/canonical-json";
 import { invoiceSubscriptionId } from "./normalizer";
 import { estimatePlanChange } from "./plan-estimate";
+import { quoteSeatReduction } from "./schedules";
 import type { StripeBillingServiceDependencies } from "./service";
 
-export type ChangeCommand =
-	| { kind: "preview"; account: string; actor: string; input: ChangeSelection }
+export type ChangeCommand = { seat?: boolean } & (
+	| { kind: "preview"; account: string; actor: string; input: ChangeSelection | SeatInput }
 	| { kind: "confirm" | "undo"; account: string; actor: string; id: string; key: string }
 	| { kind: "resume" | "reconcile"; account: string; actor: string; id: string }
-	| { kind: "poll"; id: string; account?: undefined; actor?: undefined };
+	| { kind: "poll"; id: string; account?: undefined; actor?: undefined }
+);
 type Context = {
 	d: StripeBillingServiceDependencies;
 	store: ChangeStore;
@@ -38,7 +41,15 @@ export function changeReceipt(row: Change, actor?: string, url?: string | null) 
 		id: row.id,
 		quoteId: row.id,
 		status: row.status,
-		action: t.action,
+		action: t.seat ? (t.action === "upgrade" ? "increase" : "decrease") : t.action,
+		...(t.seat
+			? {
+					featureKey: t.seat.featureKey,
+					quantity: t.seat.quantity,
+					previousQuantity: t.seat.previousQuantity,
+					assigned: t.seat.assigned,
+				}
+			: {}),
 		sourcePlanKey: t.sourceKey,
 		sourceVersion: t.sourceVersion,
 		planKey: t.input.planKey,
@@ -54,7 +65,7 @@ export function changeReceipt(row: Change, actor?: string, url?: string | null) 
 		effectiveAt: iso(t.action === "upgrade" ? t.at : t.renewal),
 		renewalAt: iso(t.renewal),
 		expiresAt: new Date(row.expires_at).toISOString(),
-		allowanceEffect: "reset_plan_keep_purchases",
+		allowanceEffect: t.seat ? "preserve" : "reset_plan_keep_purchases",
 		canResume,
 		canUndo: row.status === "scheduled" && !row.undo_key && now() < t.renewal,
 		url: canResume && url && /^https:\/\/invoice\.stripe\.com\//.test(url) ? url : null,
@@ -97,11 +108,14 @@ function clean(s: Stripe.Subscription, external: string, customer: string) {
 		s.items.data.every((i) => !i.discounts?.length && !i.tax_rates?.length)
 	);
 }
-async function prepare(c: Context, account: string, input: ChangeSelection, at = now()) {
-	const { request, offer, plan, sub, items, reviewFingerprint } = await c.store.snapshot(
-		account,
-		input,
-	);
+async function prepare(
+	c: Context,
+	account: string,
+	selection: ChangeSelection | SeatInput,
+	at = now(),
+) {
+	const { request, offer, plan, sub, items, reviewFingerprint, input, seat } =
+		await c.store.snapshot(account, selection);
 	const { client, config } = c.d;
 	const customer = sub.customer,
 		currency = offer.currency,
@@ -215,6 +229,17 @@ async function prepare(c: Context, account: string, input: ChangeSelection, at =
 		if (amount?.dueNowMinor == null || amount.prorationMinor == null) staleChange();
 		dueNowMinor = amount.dueNowMinor;
 		prorationMinor = amount.prorationMinor;
+	} else if (seat) {
+		({ schedule, scheduleHash } = await quoteSeatReduction(c.d, account, live, {
+			customer,
+			currency,
+			planKey: plan.key,
+			version: plan.id,
+			renewal,
+			recurringMinor,
+			at,
+			lines: lines.map((l, index) => ({ ...l, key: plan.prices[index]?.feature_key ?? plan.key })),
+		}));
 	} else {
 		const draft = await c.draft(account, {
 			kind: "subscription_schedule",
@@ -243,6 +268,7 @@ async function prepare(c: Context, account: string, input: ChangeSelection, at =
 		scheduleHash = draft.stateFingerprint;
 	}
 	const terms: ChangeTerms = {
+		...(seat ? { seat } : {}),
 		input,
 		fingerprint: reviewFingerprint,
 		source: sub.version,
@@ -364,9 +390,33 @@ async function verifySchedule(c: Context, row: Change, s: Stripe.Subscription) {
 	}
 	return paid(c, row, after.live, after.started);
 }
+// A quantity update can describe only the changed item in pending_update.
+// Accept that subset only when the whole current subscription is unchanged.
+function pendingMatches(
+	t: ChangeTerms,
+	pending: NonNullable<Stripe.Subscription["pending_update"]>,
+) {
+	const items = pending.subscription_items ?? [];
+	if (!t.seat) return matches(items, t.lines);
+	const original = t.original.find((i) => i.id === t.seat?.item);
+	if (
+		!original ||
+		!items.some(
+			(i) =>
+				i.id === original.id && i.quantity === t.seat?.quantity && id(i.price) === original.price,
+		)
+	)
+		return false;
+	const next = t.original.map((i) =>
+		i.id === original.id ? { ...i, quantity: t.seat?.quantity ?? 0 } : i,
+	);
+	return items.length === 1 || matches(items, next);
+}
 async function paid(c: Context, row: Change, s: Stripe.Subscription, started: Date) {
 	const t = row.terms,
 		invoice = s.latest_invoice as Stripe.Invoice;
+	if (t.seat && t.action === "upgrade" && !s.items.data.some((i) => i.id === t.seat?.item))
+		return review(c, row, "seat_item_mismatch");
 	if (!invoice?.id || invoice.id === t.previousInvoice) return waiting(c, row);
 	if (
 		(row.invoice_id && invoice.id !== row.invoice_id) ||
@@ -390,7 +440,7 @@ async function paid(c: Context, row: Change, s: Stripe.Subscription, started: Da
 		t.action === "upgrade" &&
 		s.pending_update &&
 		matches(s.items.data, t.original) &&
-		matches(s.pending_update.subscription_items ?? [], t.lines)
+		pendingMatches(t, s.pending_update)
 	)
 		return c.store.update(row, "payment_required", null, invoice.id);
 	if (
@@ -400,6 +450,12 @@ async function paid(c: Context, row: Change, s: Stripe.Subscription, started: Da
 		s.pending_update ||
 		s.status !== "active" ||
 		!matches(s.items.data, t.lines) ||
+		(t.seat &&
+			t.action === "upgrade" &&
+			!matches(
+				s.items.data,
+				t.original.map((i) => (i.id === t.seat?.item ? { ...i, quantity: t.seat.quantity } : i)),
+			)) ||
 		s.items.data.some((i) =>
 			t.action === "upgrade"
 				? i.current_period_end !== t.renewal
@@ -456,10 +512,12 @@ async function reconcile(c: Context, row: Change, cmd: ChangeCommand) {
 }
 export async function planChange(c: Context, cmd: ChangeCommand) {
 	if (cmd.kind === "preview") {
+		const editingSeats = "featureKey" in cmd.input;
+		if (!!cmd.seat !== editingSeats) staleChange();
 		const { terms } = await prepare(c, cmd.account, cmd.input);
 		return changeReceipt(await c.store.quote(cmd.account, cmd.actor, terms));
 	}
-	let row = await c.store.get(cmd.id, cmd.account, cmd.kind === "confirm");
+	let row = await c.store.get(cmd.id, cmd.account, cmd.kind === "confirm", cmd.seat);
 	if ((cmd.kind === "confirm" || cmd.kind === "resume") && row.actor !== cmd.actor)
 		throw new BillingError(
 			"Plan change belongs to another buyer",
@@ -471,10 +529,18 @@ export async function planChange(c: Context, cmd: ChangeCommand) {
 			if (row.confirm_key !== cmd.key) conflict();
 			return changeReceipt(row, cmd.actor);
 		}
-		if (new Date(row.expires_at).getTime() <= Date.now()) staleChange();
-		const fresh = await prepare(c, cmd.account, row.terms.input, row.terms.at);
-		if (canonicalJson(fresh.terms) !== canonicalJson(row.terms)) staleChange();
-		const won = await c.store.accept(row, cmd.key, fresh.schedule);
+		let fresh: Awaited<ReturnType<typeof prepare>>, won: boolean;
+		try {
+			if (new Date(row.expires_at).getTime() <= Date.now()) staleChange();
+			fresh = await prepare(c, cmd.account, row.terms.seat ?? row.terms.input, row.terms.at);
+			if (canonicalJson(fresh.terms) !== canonicalJson(row.terms)) staleChange();
+			won = await c.store.accept(row, cmd.key, fresh.schedule);
+		} catch (error) {
+			const latest = await c.store.get(cmd.id, cmd.account, true, cmd.seat);
+			if (!latest.confirm_key) throw error;
+			if (latest.confirm_key !== cmd.key) conflict();
+			return changeReceipt(latest, cmd.actor);
+		}
 		row = await c.store.get(cmd.id);
 		if (!won || row.terms.action === "downgrade") return changeReceipt(row, cmd.actor);
 		// Only the transaction winner may dispatch. Lost responses are recovered by observation.

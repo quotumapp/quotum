@@ -18,6 +18,8 @@ arrive as incremental migrations and this procedure is no longer part of an upgr
 
 **Upgrade requires backup and restore.** The `003_metering_and_pricing.sql`
 baseline adds `self_service_plan_permissions` and `renewal_changes`.
+The operation constraint includes renewal and seat controls. Seat receipts
+share `plan_changes` and preserve the subscribed version.
 From v0.53.0, stop writers and workers and use steps 1, 2 and 4 of the
 [fresh database procedure](#stored-job-provider-identity). Retain the new
 migration history and replace seeded OAuth clients with the originals.
@@ -28,7 +30,8 @@ plan change receipts. New tables start empty. No subscription backfill is needed
 Rehearse on a separate database. Verify account isolation, subscription dates,
 seats, usage and receipts, then start matching API and worker builds. Keep new
 permissions disabled until sandbox checks cover cancellation and resumption,
-add-on ordering, webhook replay and lost responses. Roll back with the original
+add-on ordering, seat payment authentication and expiry, renewal reductions,
+assignment limits, undo, webhook replay and lost responses. Roll back with the original
 backup and binaries. Reconcile Stripe activity since the backup before reopening
 writes. Restoring a database cannot undo provider changes.
 

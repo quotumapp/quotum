@@ -26,6 +26,22 @@ minutes of inconclusive reads the next check requests review. Monitor
    Stripe to settle a receipt. Refresh the subscription and seek fresh consent
    for another change.
 
+## Review a seat change
+
+Subscribe to `seat_change.requires_review` and monitor
+`billing_seat_changes_total`. Run the subscription schedule and store event
+replay workers. The seat and plan flows share the underlying change record
+and replay task. Inspect seat receipts through
+`GET /v1/admin/billing-accounts/{billingAccountId}/seat-changes/{changeId}`
+with both project and operator credentials. Follow the [plan change checks](#review-a-plan-change)
+on this path, including `POST /reconcile` with the reviewer in `X-Billing-Actor`.
+
+Verify the same Stripe account, subscription, item, price, original and new
+quantities, invoice, period and total. A price match alone cannot establish
+payment for additional seats. Confirm the paid pool and assigned count after
+recovery. Keep a pending reduction's assignment limit until release or verified
+renewal. Never create another invoice or edit the pool to settle a receipt.
+
 ## Review a plan change
 
 Before opting in, run the subscription schedule and store event replay workers

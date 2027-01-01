@@ -2184,6 +2184,18 @@
       ]
     },
     {
+      "code": "SEAT_CHANGE_NOT_FOUND",
+      "sources": [
+        "src/db/repository/plan-changes.ts"
+      ]
+    },
+    {
+      "code": "SEAT_CHANGE_UNAVAILABLE",
+      "sources": [
+        "src/billing/seat-changes.ts"
+      ]
+    },
+    {
       "code": "SEAT_LIMIT",
       "sources": [
         "src/platform/mcp/management.ts",

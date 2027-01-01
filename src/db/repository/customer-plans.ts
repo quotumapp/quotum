@@ -30,6 +30,8 @@ interface Subscription {
 	pendingAt: string | Date | null;
 }
 interface Plan {
+	seatPermission?: string | null;
+	assigned?: Record<string, number>;
 	changePermission: string | null;
 	upgrade: string;
 	downgrade: string;
@@ -83,6 +85,7 @@ export class CustomerPlanRepository extends RepositoryModule {
 		includePrivate: boolean,
 		currency?: string,
 		target?: string,
+		heldSeats = false,
 	) {
 		const pid = project.projectInstanceId;
 		return this.transaction(async (tx) => {
@@ -214,6 +217,19 @@ export class CustomerPlanRepository extends RepositoryModule {
 				tx,
 				sql`
 						SELECT p.key, p.name, v.id::text AS id, v.version, v.tier_rank AS rank,
+						    ${
+									heldSeats
+										? sql`
+							(SELECT CASE WHEN enabled THEN id::text END FROM self_service_plan_permissions
+							 WHERE project_id=v.project_id AND plan_version_id=v.id AND operation='seat' ORDER BY id DESC LIMIT 1) AS "seatPermission",
+							(SELECT jsonb_object_agg(f.key, (SELECT coalesce(sum(a.quantity),0)
+								FROM license_assignments a WHERE a.project_id=lp.project_id AND a.license_pool_id=lp.id AND a.revoked_at IS NULL))
+							 FROM license_pools lp JOIN features f ON f.project_id=lp.project_id AND f.id=lp.feature_id
+							 WHERE lp.project_id=v.project_id AND lp.customer_id=${owner.id}
+								AND lp.subscription_id=${subscriptions[0]?.id ?? null} AND lp.active) AS assigned,
+							`
+										: sql``
+								}
 						    v.upgrade_proration_behavior AS upgrade,v.downgrade_proration_behavior AS downgrade,
 						(SELECT CASE WHEN enabled THEN id::text END
 						FROM plan_change_permissions
@@ -256,13 +272,18 @@ export class CustomerPlanRepository extends RepositoryModule {
 									AND (pc.pricing_model <> 'flat' OR sp.price_amount = coalesce((book->>'unitAmountMinor')::bigint, pc.unit_amount_minor))))
 							WHERE pc.project_id = v.project_id AND pc.plan_version_id = v.id
 						), '[]'::jsonb) AS prices
-					FROM plans p JOIN plan_versions v ON v.project_id = p.project_id AND v.id = p.active_version_id
+					FROM plans p JOIN plan_versions v ON v.project_id = p.project_id AND v.id = ${heldSeats ? sql`${subscriptions[0]?.version ?? null}::bigint AND v.plan_id=p.id` : sql`p.active_version_id`}
 					LEFT JOIN LATERAL (
 						SELECT id, enabled FROM plan_checkout_permissions
 						WHERE project_id = v.project_id AND plan_version_id = v.id ORDER BY id DESC LIMIT 1
 					) perm ON true
-					WHERE p.project_id = ${pid} AND p.active AND v.status = 'published' AND v.plan_kind = 'base'
-						AND (v.visibility = 'public' OR (${includePrivate} AND v.customer_id = ${owner.id}))
+					WHERE p.project_id = ${pid} AND v.plan_kind = 'base'
+						${
+							heldSeats
+								? sql`AND (v.visibility='public' OR v.customer_id=${owner.id})`
+								: sql`AND p.active AND v.status='published'
+						AND (v.visibility = 'public' OR (${includePrivate} AND v.customer_id = ${owner.id}))`
+						}
 						${target === undefined ? sql`` : sql`AND p.key = ${target}`}
 					ORDER BY v.tier_rank,p.key
 				`,

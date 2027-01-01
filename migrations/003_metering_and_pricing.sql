@@ -3301,7 +3301,7 @@ CREATE UNIQUE INDEX plan_changes_unresolved ON plan_changes(project_id,customer_
 CREATE TABLE self_service_plan_permissions (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     project_id uuid NOT NULL, plan_version_id bigint NOT NULL,
-    operation text NOT NULL CHECK (operation IN ('renewal')),
+    operation text NOT NULL CHECK (operation IN ('renewal','seat')),
     enabled boolean NOT NULL, actor text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
     FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id)
 );

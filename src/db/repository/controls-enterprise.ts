@@ -1154,7 +1154,23 @@ export class ControlsEnterpriseRepository
 				tx,
 				drizzleSql`SELECT COALESCE(sum(quantity), 0)::integer AS quantity FROM license_assignments WHERE project_id = ${projectId} AND license_pool_id = ${input.poolId}::bigint AND revoked_at IS NULL`,
 			);
-			if ((assigned?.quantity ?? 0) + quantity > pool.quantity)
+			// The customer lock serializes assignments with self-service reductions.
+			// The paid pool stays intact until renewal, but new assignments must fit then too.
+			const reserved = await executeOne<{ quantity: number }>(
+				tx,
+				drizzleSql`
+				SELECT (r.terms->'seat'->>'quantity')::integer AS quantity
+				FROM license_pools lp JOIN features f ON f.project_id=lp.project_id AND f.id=lp.feature_id
+				JOIN plan_changes r ON r.project_id=lp.project_id AND r.customer_id=lp.customer_id AND r.subscription_id=lp.subscription_id
+				WHERE lp.project_id=${projectId} AND lp.id=${input.poolId}::bigint AND lp.customer_id=${customer.id}
+					AND r.terms->'seat'->>'featureKey'=f.key AND r.terms->>'action'='downgrade'
+					AND r.status IN ('processing','scheduled','requires_review')
+			`,
+			);
+			if (
+				(assigned?.quantity ?? 0) + quantity >
+				Math.min(pool.quantity, reserved?.quantity ?? pool.quantity)
+			)
 				throw new PersistenceConflictError(
 					"License pool does not have enough available quantity",
 					"LICENSE_POOL_EXHAUSTED",

@@ -90,6 +90,20 @@ Supply both project and operator keys and include `X-Billing-Actor` on writes.
 A permission change invalidates pending quotes. Previously accepted requests
 remain recoverable. [Check dependencies and review the effect on access](subscriptions.md#cancel-or-resume-renewal).
 
+## Seat controls
+
+In **Plans → Subscription controls** a publisher can enable **Seat changes**
+on a Stripe base version with a licensed pool, including an older version with
+active subscribers. It starts disabled independently of renewal, checkout and
+plan switching. The existing production step-up and audit controls apply.
+
+Operators can read `GET /v1/admin/catalog/seat-changes` and POST
+`{"planKey":"team","version":2,"enabled":true}` with project and operator
+credentials and `X-Billing-Actor`. Changing the permission invalidates
+outstanding quotes. Confirmed payments and schedules remain recoverable.
+[Review pricing and assignment limits](subscriptions.md#change-licensed-seats)
+before enabling a version.
+
 ## Self-service plan changes
 
 In **Plans**, a publisher can enable **Plan changes** for individual versions.

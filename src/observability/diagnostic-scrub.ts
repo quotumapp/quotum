@@ -47,6 +47,7 @@ const COLLECTIONS = new Set([
 	"checkout-sessions",
 	"plan-checkouts",
 	"plan-changes",
+	"seat-changes",
 	"renewal-changes",
 	"customer-sessions",
 	"changes",
@@ -275,6 +276,7 @@ function maskSegment(
 	if (COLLECTIONS.has(previous) || PAIR_COLLECTIONS.has(previous)) {
 		if (
 			(previous === "plan-checkouts" ||
+				previous === "seat-changes" ||
 				previous === "renewal-changes" ||
 				previous === "plan-changes") &&
 			segment === "current"
