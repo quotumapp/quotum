@@ -67,6 +67,32 @@ Unresolved changes block erasure under `subscription_change` and Stripe customer
 unlinking under `plan_change`. Erasure removes stored quotes and receipts.
 Disabling either plan stops fresh approvals while accepted changes continue.
 
+## Review a purchase
+
+Subscribe to `purchase.requires_review` before enabling offers. Deduplicate
+event IDs, monitor `billing_purchases_total` and keep store event replay
+running. The durable `quotum.plan_checkout.reconcile` job also follows
+add-on and pack purchases. It can recover a missing session response
+using Stripe metadata. Metadata alone never grants paid access.
+
+1. Use a full project credential and operator key to
+   `GET /v1/admin/billing-accounts/{billingAccountId}/purchases/{purchaseId}`.
+   Verify the original provider account and mode, customer, session,
+   price, quantity, currency and reason. Check the original subtotal and
+   any automatic tax. The tax calculation must be complete and the final
+   total must equal the listed amount with inclusive tax or the listed
+   amount plus exclusive tax. Shipping and discounts are unsupported.
+   Compare the subscription and paid invoice for an add-on or the succeeded
+   PaymentIntent, charge and credit allocation for a pack.
+2. Resolve the conflict on the original connection. Keep the purchase on
+   hold if the evidence is ambiguous. With the same credentials and an
+   attributable `X-Billing-Actor`, `POST /reconcile` on that receipt.
+   Reconciliation checks current provider evidence. It never starts a
+   second purchase. Avoid manually crediting a pending payment.
+3. Verify the resulting receipt and the account's access. Use the existing
+   refund workflow for a reversal. An activation receipt records the
+   original fulfillment even when a later refund removes the balance.
+
 ## Review a plan checkout
 
 Subscribe to the signed `plan_checkout.requires_review` event before enabling

@@ -63,6 +63,49 @@ An eligible trial or a period-end change returns `no_charge` with zero due now.
 An `estimate` is advisory. Clear it when the selection changes. Refresh the list
 after `409 PLAN_NOT_AVAILABLE` or `404 BILLING_PLAN_NOT_FOUND`.
 
+## Buy add-ons and credit packs
+
+[Enable each offer](catalog.md#purchase-permissions) and configure the
+[Stripe connection](providers.md#stripe). Keep the full project credential
+on the application server. Authorize a billing manager for the account
+before every request and set `X-Billing-Actor` from the signed-in identity.
+A read-only key or customer session cannot make these requests.
+
+Use `/v1/billing-accounts/{billingAccountId}/purchases` as the collection.
+
+1. `GET` the collection for available offers, optionally with `currency`
+   when price books are enabled. A recurring add-on requires an active
+   renewing Stripe base, compatible allowances and no duplicate subscription.
+   Its fixed price renews separately. The base must cover that add-on when
+   [cancelling or resuming](#cancel-or-resume-renewal). A one-time pack
+   can also be sold to an account without a paid subscription.
+2. `POST /preview` with `{"kind":"addon","key":"reports","version":2}` or
+   `{"kind":"credit_pack","key":"credits_10","version":7}`. Pass the same
+   currency if one was selected. Use the returned `offer`, `expiresAt` and
+   `automaticTax` to show the price in minor units, currency, tax handling
+   and either the recurring interval or credit quantity and expiry. Quantities
+   of credits are decimal strings. The quote expires in ten minutes.
+3. After approval, persist the `quoteId` and an operation key. `POST`
+   `{"quoteId":"01960000-0000-7000-8000-000000000001"}` on the collection
+   with `Idempotency-Key`. The quote ID becomes the purchase ID. Changed
+   terms require fresh consent. A pending checkout blocks another purchase.
+   Retry an uncertain confirmation with the original actor, quote and key.
+4. Redirect only the initiating buyer to the returned `url`. Never store
+   it. `GET /current` recovers a pending purchase across logins. `GET /{purchaseId}`
+   returns its receipt, including after completion. These reads omit the link.
+   If `canResume` is true, `POST /{purchaseId}/resume` for a fresh link.
+   A manager can request `POST /{purchaseId}/expire`. Check the result in
+   case Stripe completed the payment first.
+5. Wait for `activated` and reload the account's subscriptions or balances.
+   A return URL never proves payment. Wait on `creating` or `processing`,
+   review a new quote after `expired` or `failed` and route `requires_review`
+   to [an operator](operations.md#review-a-purchase). Payment for a reserved
+   pack uses the original quantity and expiry even if publication changed
+   while the buyer was in Checkout.
+
+The buyer selects one offer at a time. Additional quantities, automatic
+top-ups, gifts, trials and price adjustments use separate workflows.
+
 ## Cancel or resume renewal
 
 [Enable renewal controls](catalog.md#renewal-controls) separately on each base

@@ -392,6 +392,14 @@ resubscription starts without the previous token's trial.
 
 ## Stripe
 
+For [add-ons and credit packs](subscriptions.md#buy-add-ons-and-credit-packs)
+use the hosted Checkout settings below. Verify read access to Prices, open
+invoices, customer subscriptions, expanded Checkout line items and the
+PaymentIntent. In sandbox test completion, expiry, duplicate delivery, an
+unpaid return, a refund and recovery after an interrupted browser session.
+An add-on uses a separate subscription. A pack uses payment mode and the
+existing consumable ledger.
+
 For [renewal controls](subscriptions.md#cancel-or-resume-renewal) the connection
 must be able to list, read and update subscriptions. Verify subscription updates
 and period-end cancellation delivery in sandbox before enabling the feature.

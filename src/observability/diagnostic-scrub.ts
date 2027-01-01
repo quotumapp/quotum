@@ -45,6 +45,7 @@ const COLLECTIONS = new Set([
 	"billing-accounts",
 	"by-billing-account",
 	"checkout-sessions",
+	"purchases",
 	"plan-checkouts",
 	"plan-changes",
 	"seat-changes",
@@ -273,9 +274,11 @@ function maskSegment(
 	if (COLLECTIONS.has(segment) || PAIR_COLLECTIONS.has(segment)) {
 		return segment;
 	}
+	if (previous === "purchases" && beforePrevious === "v1" && segment === "verify") return segment;
 	if (COLLECTIONS.has(previous) || PAIR_COLLECTIONS.has(previous)) {
 		if (
-			(previous === "plan-checkouts" ||
+			(previous === "purchases" ||
+				previous === "plan-checkouts" ||
 				previous === "seat-changes" ||
 				previous === "renewal-changes" ||
 				previous === "plan-changes") &&

@@ -27,6 +27,7 @@ export interface WebBillingService {
 	planChange?(
 		input: import("../providers/stripe/plan-changes").ChangeCommand,
 	): Promise<ReturnType<typeof import("../providers/stripe/plan-changes").changeReceipt>>;
+	purchaseConfig?(): import("../db/repository/purchases").PurchaseConfig;
 	planCheckout?(
 		input: import("../providers/stripe/plan-checkouts").CheckoutCommand,
 	): Promise<ReturnType<typeof import("../providers/stripe/plan-checkouts").receipt>>;

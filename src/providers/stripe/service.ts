@@ -207,7 +207,10 @@ export interface StripeBillingClientDependency
 	>;
 	/** The invoice a PaymentIntent settled, or null for a payment made outside an invoice. */
 	findInvoiceIdForPaymentIntent?(paymentIntentId: string): Promise<string | null>;
-	retrieveCheckoutSession(sessionId: string): Promise<{
+	retrieveCheckoutSession(
+		sessionId: string,
+		includeLines?: boolean,
+	): Promise<{
 		id: string;
 		status: string | null;
 		payment_status: string | null;
@@ -547,19 +550,38 @@ export class StripeBillingService
 			cmd,
 		);
 	}
+	purchaseConfig() {
+		const { config } = this.dependencies;
+		return {
+			identity: config.accountIdentity ?? null,
+			success: this.returnUrl(undefined, config.checkoutSuccessUrl, {
+				requireCheckoutPlaceholder: true,
+			}),
+			cancel: this.returnUrl(undefined, config.checkoutCancelUrl),
+			tax: (config.taxMode ?? "disabled") !== "disabled",
+		};
+	}
 	async planCheckout(cmd: CheckoutCommand) {
-		const { repository, config } = this.dependencies;
+		const { repository } = this.dependencies;
 		if (!repository.planCheckouts)
 			throw new BillingError("Checkout unavailable", "NOT_CONFIGURED", 503);
 		return planCheckout(
 			{
 				dependencies: this.dependencies,
 				store: repository.planCheckouts,
-				success: this.returnUrl(undefined, config.checkoutSuccessUrl, {
-					requireCheckoutPlaceholder: true,
-				}),
-				cancel: this.returnUrl(undefined, config.checkoutCancelUrl),
+				...this.purchaseConfig(),
 				customer: (account) => this.getOrCreateCustomer(account, null),
+				credit: async (session, id) => {
+					const command = normalizeStripeCheckoutSession({ eventId: `checkout:${id}`, session });
+					if (command.kind !== "credit_purchase") throw new Error("Unverified credit purchase");
+					const result = await repository.recordStripeCreditPurchaseAndEnqueueProjection({
+						...toStripeCreditPurchaseRepositoryInput(command, this.projectionContract()),
+						...this.providerAccount(),
+						verifiedCreditCheckoutId: id,
+					});
+					if (result.processingStatus !== "processed")
+						throw new Error("Credit purchase unresolved");
+				},
 				activate: async (sub, id, readAt) => {
 					const result = await this.recordProviderSubscription(sub, `checkout:${id}`, readAt, {
 						verifiedCheckoutId: id,
@@ -3024,6 +3046,8 @@ export class StripeBillingService
 			if (change && change.terms.identity === (this.dependencies.config.accountIdentity ?? null))
 				await this.planChange({ kind: "poll", id: change.id });
 		}
+		if (!checkoutId && store && remoteId && parsedEvent.type.startsWith("checkout.session."))
+			checkoutId = await store.bySession(remoteId);
 		if (!checkoutId && store && remoteId && isInvoice) {
 			const customer = optionalId(parsedEvent.object.customer);
 			if (customer && (await store.pendingCustomer(customer))) {
@@ -3041,6 +3065,7 @@ export class StripeBillingService
 			const verified = attempt?.status === "activated" ? attempt : await store.find(checkoutId);
 			if (
 				verified?.status !== "activated" ||
+				verified.terms.purchase?.offer.kind === "credit_pack" ||
 				verified.provider_account_id !== (this.dependencies.config.accountIdentity ?? null) ||
 				((isInvoice || parsedEvent.type.startsWith("customer.subscription.")) &&
 					verified.subscription_id !== remoteId)

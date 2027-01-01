@@ -4,6 +4,7 @@ import {
 	marker,
 	matchesSubscription,
 	receipt,
+	verifiedCredit,
 	verifiedStart,
 } from "../../../src/providers/stripe/plan-checkouts";
 
@@ -16,6 +17,7 @@ const checkout: Attempt = {
 	provider_account_id: "acct_example",
 	stripe_customer: "cus_example",
 	session_id: "cs_example",
+	payment_intent_id: null,
 	subscription_id: "sub_example",
 	invoice_id: "in_example",
 	reason: null,
@@ -85,6 +87,13 @@ describe("Stripe plan checkout evidence", () => {
 		const link = "https://checkout.stripe.test/example";
 		expect(receipt(checkout, "buyer", link)).toMatchObject({ canResume: true, url: link });
 		expect(receipt(checkout, "buyer", "javascript:alert()").url).toBeNull();
+
+		for (const invalid of [
+			"https://",
+			"https://user:password@checkout.stripe.test/s",
+			"https://checkout.stripe.test/s\nparam",
+		])
+			expect(receipt(checkout, "buyer", invalid).url).toBeNull();
 		expect(receipt(checkout, "other", link)).toMatchObject({ canResume: false, url: null });
 		expect(receipt({ ...checkout, status: "requires_review" }, "buyer", link).url).toBeNull();
 		expect(JSON.stringify(receipt(checkout))).not.toMatch(
@@ -160,5 +169,133 @@ describe("Stripe plan checkout evidence", () => {
 		expect(verifiedStart(trial, free, { ...trialing, trial_end: 604899 })).toBe(false);
 		expect(verifiedStart(trial, free, { ...trialing, status: "paused" })).toBe(false);
 		expect(verifiedStart(checkout, free, trialing)).toBe(false);
+	});
+});
+
+describe("Stripe self-service credit evidence", () => {
+	const pack: Attempt = {
+		...checkout,
+		plan_version_id: null,
+		subscription_id: null,
+		invoice_id: null,
+		terms: {
+			...checkout.terms,
+			purchase: {
+				offer: {
+					kind: "credit_pack",
+					key: "team",
+					name: "Team credits",
+					version: 2,
+					currency: "USD",
+					unitAmountMinor: 1500,
+					interval: null,
+					intervalCount: null,
+					credits: {
+						featureKey: "exports",
+						quantity: "10",
+						expiresAfterSeconds: null,
+						expiryInterval: null,
+						expiryIntervalCount: 1,
+					},
+				},
+				base: null,
+				permission: "1",
+			},
+		},
+	};
+	const intent = {
+		id: "pi_credits",
+		latest_charge: { id: "ch_credits" },
+		status: "succeeded",
+		customer: pack.stripe_customer,
+		amount_received: 1500,
+		currency: "usd",
+		created: 1800000000,
+		client_secret: "private",
+	};
+	const items = { has_more: false, data: [item] };
+	const paid = {
+		id: pack.session_id,
+		metadata,
+		client_reference_id: pack.account,
+		customer: pack.stripe_customer,
+		status: "complete",
+		mode: "payment",
+		payment_status: "paid",
+		currency: "usd",
+		amount_subtotal: 1500,
+		amount_total: 1500,
+		line_items: items,
+		payment_intent: intent,
+		total_details: { amount_tax: 0, amount_discount: 0, amount_shipping: null },
+	};
+
+	it("requires exactly one matched item, session and successful payment for this buyer", () => {
+		const evidence = verifiedCredit(pack, paid);
+		expect(evidence?.payment_intent).toEqual({ id: intent.id, latest_charge: "ch_credits" });
+		expect(JSON.stringify(evidence)).not.toContain("private");
+		expect(verifiedCredit(checkout, paid)).toBeNull();
+		for (const override of [
+			{ id: "cs_another" },
+			{ metadata: {} },
+			{ client_reference_id: "other" },
+			{ customer: "cus_another" },
+			{ status: "open" },
+			{ mode: "subscription" },
+			{ payment_status: "unpaid" },
+			{ currency: "eur" },
+			{ amount_subtotal: 1499 },
+			{ amount_total: 1499 },
+			{ amount_total: 1501 },
+			{ total_details: { amount_discount: 2 } },
+			{ total_details: { amount_shipping: 10 } },
+			{ line_items: { ...items, has_more: true } },
+			{ line_items: { ...items, data: [item, item] } },
+			{ line_items: { ...items, data: [{ ...item, quantity: 2 }] } },
+			...[
+				{ id: "price_other" },
+				{ currency: "eur" },
+				{ unit_amount: 1499 },
+				{ product: "prod_other" },
+			].map((change) => ({
+				line_items: { ...items, data: [{ ...item, price: { ...price, ...change } }] },
+			})),
+			...[
+				{ id: null },
+				{ latest_charge: null },
+				{ status: "processing" },
+				{ currency: "eur" },
+				{ created: 0 },
+				{ amount_received: 1499 },
+				{ customer: "cus_another" },
+			].map((change) => ({ payment_intent: { ...intent, ...change } })),
+		])
+			expect(verifiedCredit(pack, { ...paid, ...override })).toBeNull();
+	});
+	it("accepts inclusive or exclusive tax only after Stripe finishes the tax calculation", () => {
+		const taxable = { ...pack, terms: { ...pack.terms, tax: true } };
+		const taxed = {
+			...paid,
+			automatic_tax: { enabled: true, status: "complete" },
+			total_details: { ...paid.total_details, amount_tax: 150 },
+		};
+		const exclusive = {
+			...taxed,
+			amount_total: 1650,
+			payment_intent: { ...intent, amount_received: 1650 },
+		};
+		expect(verifiedCredit(taxable, taxed)?.amount_total).toBe(1500);
+		expect(verifiedCredit(taxable, exclusive)?.amount_total).toBe(1650);
+		expect(verifiedCredit(taxable, paid)).toBeNull();
+		expect(verifiedCredit(pack, taxed)).toBeNull();
+		expect(
+			verifiedCredit(taxable, { ...exclusive, automatic_tax: { enabled: true, status: "failed" } }),
+		).toBeNull();
+		expect(
+			verifiedCredit(taxable, {
+				...exclusive,
+				total_details: { ...taxed.total_details, amount_tax: 149 },
+			}),
+		).toBeNull();
 	});
 });

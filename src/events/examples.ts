@@ -506,6 +506,19 @@ export const domainEventExamples: DomainEventExample[] = [
 		),
 	},
 	{
+		description: "A self-service add-on or credit purchase needs operator review.",
+		event: event(
+			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9ec1",
+			"purchase.requires_review",
+			"2026-10-21T08:10:00.000Z",
+			{
+				checkoutId: "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9ec2",
+				planKey: "extra_credits",
+				reason: "payment_unconfirmed",
+			},
+		),
+	},
+	{
 		description: "A checkout needs operator review.",
 		event: event(
 			"0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e55",

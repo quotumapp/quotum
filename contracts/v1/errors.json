@@ -178,6 +178,7 @@
         "src/db/repository/insights.ts",
         "src/db/repository/invoicing.ts",
         "src/db/repository/provider-customer-unlinks.ts",
+        "src/db/repository/purchases.ts",
         "src/db/repository/referrals.ts",
         "src/db/repository/self-service.ts",
         "src/db/repository/usage-operations.ts",
@@ -803,6 +804,7 @@
         "src/db/repository/promotions.ts",
         "src/db/repository/provider-customer-unlinks.ts",
         "src/db/repository/provider-operations.ts",
+        "src/db/repository/purchases.ts",
         "src/db/repository/recurring-pricing.ts",
         "src/db/repository/renewal-changes.ts",
         "src/db/repository/stripe.ts",
@@ -1941,6 +1943,12 @@
       "code": "PURCHASE_NOT_FOUND",
       "sources": [
         "src/db/repository/refund-requests.ts"
+      ]
+    },
+    {
+      "code": "PURCHASE_UNAVAILABLE",
+      "sources": [
+        "src/db/repository/purchases.ts"
       ]
     },
     {

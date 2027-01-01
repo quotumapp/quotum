@@ -354,9 +354,9 @@ export class StripeBillingClient {
 		}
 		return found;
 	}
-	retrieveCheckoutSession(sessionId: string) {
+	retrieveCheckoutSession(sessionId: string, includeLines = false) {
 		return this.stripe.checkout.sessions.retrieve(sessionId, {
-			expand: ["payment_intent", "subscription"],
+			expand: includeLines ? ["payment_intent", "line_items"] : ["payment_intent", "subscription"],
 		});
 	}
 

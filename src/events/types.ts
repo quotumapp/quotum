@@ -178,6 +178,9 @@ export const domainEventDataSchemas = {
 	"plan_change.requires_review": z
 		.object({ changeId: z.string(), planKey: z.string(), reason: z.string() })
 		.strict(),
+	"purchase.requires_review": z
+		.object({ checkoutId: z.string(), planKey: z.string(), reason: z.string() })
+		.strict(),
 	"plan_checkout.requires_review": z
 		.object({ checkoutId: z.string(), planKey: z.string(), reason: z.string() })
 		.strict(),

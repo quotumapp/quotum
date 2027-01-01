@@ -3253,17 +3253,32 @@ CREATE TABLE IF NOT EXISTS plan_checkout_permissions (
  FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id)
 );
 CREATE INDEX IF NOT EXISTS plan_checkout_permission_history ON plan_checkout_permissions(project_id,plan_version_id,id DESC);
+-- Merchants authorize only the exact published add-on version or credit pack.
+CREATE TABLE IF NOT EXISTS purchase_permissions (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, project_id uuid NOT NULL,
+ plan_version_id bigint, topup_option_id bigint, enabled boolean NOT NULL,
+ actor text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id),
+ FOREIGN KEY(project_id,topup_option_id) REFERENCES topup_options(project_id,id),
+ CONSTRAINT purchase_permissions_target CHECK(num_nonnulls(plan_version_id,topup_option_id)=1)
+);
+CREATE INDEX IF NOT EXISTS purchase_permissions_history
+ ON purchase_permissions(project_id,plan_version_id,topup_option_id,id DESC);
+
 CREATE TABLE IF NOT EXISTS plan_checkouts (
  id uuid PRIMARY KEY DEFAULT uuidv7(), project_id uuid NOT NULL, customer_id uuid NOT NULL,
- plan_version_id bigint NOT NULL, actor text NOT NULL, idempotency_key text NOT NULL, alternate_keys text[] NOT NULL DEFAULT '{}',
+ plan_version_id bigint, topup_option_id bigint, actor text NOT NULL, idempotency_key text, alternate_keys text[] NOT NULL DEFAULT '{}',
  request_hash text NOT NULL, terms jsonb NOT NULL, provider_account_id text,
- stripe_customer text, session_id text, subscription_id text, invoice_id text,
- status text NOT NULL CHECK(status IN ('creating','open','processing','activated','expired','failed','requires_review')),
+ stripe_customer text, session_id text, subscription_id text, invoice_id text, payment_intent_id text,
+ status text NOT NULL CHECK(status IN ('quoted','creating','open','processing','activated','expired','failed','requires_review')),
  reason text, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(), review_id uuid, reviews jsonb NOT NULL DEFAULT '[]',
  FOREIGN KEY(project_id,customer_id) REFERENCES customers(project_id,id),
  FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id),
- UNIQUE(project_id,customer_id,idempotency_key), UNIQUE(project_id,session_id), UNIQUE(project_id,subscription_id)
+ FOREIGN KEY(project_id,topup_option_id) REFERENCES topup_options(project_id,id),
+ CONSTRAINT plan_checkouts_target CHECK(num_nonnulls(plan_version_id,topup_option_id)=1),
+ CONSTRAINT plan_checkouts_confirmation CHECK((status='quoted')=(idempotency_key IS NULL)),
+ UNIQUE(project_id,customer_id,idempotency_key), UNIQUE(project_id,session_id), UNIQUE(project_id,subscription_id), UNIQUE(project_id,payment_intent_id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS plan_checkouts_unresolved ON plan_checkouts(project_id,customer_id)
  WHERE status IN ('creating','open','processing','requires_review');

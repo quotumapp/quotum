@@ -301,6 +301,8 @@ export interface GetStripeProviderCustomerInput {
 }
 
 export interface RecordStripeCreditPurchaseProjectionInput {
+	/** Only set after a fresh paid checkout and expanded line-item read. */
+	verifiedCreditCheckoutId?: string;
 	purchaseKind: "consumable" | "non_consumable";
 	billingAccountId: string | null;
 	stripeCustomerId: string | null;

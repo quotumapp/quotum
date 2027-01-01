@@ -7030,21 +7030,55 @@ export const planCheckoutPermissions = pgTable(
 		index("plan_checkout_permission_history").on(t.projectId, t.planVersionId, t.id.desc()),
 	],
 );
+export const purchasePermissions = pgTable(
+	"purchase_permissions",
+	{
+		id: meteringId(),
+		projectId: uuid("project_id").notNull(),
+		planVersionId: bigint("plan_version_id", { mode: "number" }),
+		topupOptionId: bigint("topup_option_id", { mode: "number" }),
+		enabled: boolean("enabled").notNull(),
+		actor: text("actor").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		check(
+			"purchase_permissions_target",
+			sql`num_nonnulls(${t.planVersionId},${t.topupOptionId})=1`,
+		),
+		foreignKey({
+			columns: [t.projectId, t.topupOptionId],
+			foreignColumns: [topupOptions.projectId, topupOptions.id],
+		}),
+		foreignKey({
+			columns: [t.projectId, t.planVersionId],
+			foreignColumns: [planVersions.projectId, planVersions.id],
+		}),
+		index("purchase_permissions_history").on(
+			t.projectId,
+			t.planVersionId,
+			t.topupOptionId,
+			t.id.desc(),
+		),
+	],
+);
 export const planCheckouts = pgTable(
 	"plan_checkouts",
 	{
 		id: uuid("id").primaryKey().default(sql`uuidv7()`),
 		projectId: uuid("project_id").notNull(),
 		customerId: uuid("customer_id").notNull(),
-		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		planVersionId: bigint("plan_version_id", { mode: "number" }),
+		topupOptionId: bigint("topup_option_id", { mode: "number" }),
 		actor: text("actor").notNull(),
-		idempotencyKey: text("idempotency_key").notNull(),
+		idempotencyKey: text("idempotency_key"),
 		alternateKeys: text("alternate_keys").array().notNull().default(sql`'{}'`),
 		requestHash: text("request_hash").notNull(),
 		terms: jsonb("terms").notNull(),
 		providerAccountId: text("provider_account_id"),
 		stripeCustomer: text("stripe_customer"),
 		sessionId: text("session_id"),
+		paymentIntentId: text("payment_intent_id"),
 		subscriptionId: text("subscription_id"),
 		invoiceId: text("invoice_id"),
 		status: text("status").notNull(),
@@ -7056,6 +7090,11 @@ export const planCheckouts = pgTable(
 		reviews: jsonb("reviews").notNull().default([]),
 	},
 	(t) => [
+		check("plan_checkouts_target", sql`num_nonnulls(${t.planVersionId},${t.topupOptionId})=1`),
+		foreignKey({
+			columns: [t.projectId, t.topupOptionId],
+			foreignColumns: [topupOptions.projectId, topupOptions.id],
+		}),
 		foreignKey({
 			columns: [t.projectId, t.planVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
@@ -7064,15 +7103,17 @@ export const planCheckouts = pgTable(
 			columns: [t.projectId, t.customerId],
 			foreignColumns: [customers.projectId, customers.id],
 		}),
+		check("plan_checkouts_confirmation", sql`(${t.status}='quoted')=(${t.idempotencyKey} IS NULL)`),
 		unique().on(t.projectId, t.customerId, t.idempotencyKey),
 		unique().on(t.projectId, t.sessionId),
 		unique().on(t.projectId, t.subscriptionId),
+		unique().on(t.projectId, t.paymentIntentId),
 		uniqueIndex("plan_checkouts_unresolved")
 			.on(t.projectId, t.customerId)
 			.where(sql`${t.status} IN ('creating','open','processing','requires_review')`),
 		check(
 			"plan_checkouts_status_check",
-			sql`${t.status} IN ('creating','open','processing','activated','expired','failed','requires_review')`,
+			sql`${t.status} IN ('quoted','creating','open','processing','activated','expired','failed','requires_review')`,
 		),
 	],
 );
