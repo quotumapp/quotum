@@ -10,14 +10,10 @@ import { meterLimitScopeConflictQuery } from "./meter-limit-scope-guards";
 import { planTrialUsedSql } from "./plan-grants";
 import { executeOne, executeRows, jsonb } from "./query";
 import { checkoutTask, enqueueStoreEventForReplay } from "./store-events";
+import type { QueryExecutor, RecordStripeSubscriptionProjectionInput } from "./types";
 import { selectWebCurrency } from "./web-currency";
 
-function enqueueCheckout(
-	tx: import("./types").QueryExecutor,
-	project: string,
-	checkoutId: string,
-	rearm = false,
-) {
+function enqueueCheckout(tx: QueryExecutor, project: string, checkoutId: string, rearm = false) {
 	return enqueueStoreEventForReplay(tx, project, {
 		provider: "stripe",
 		channel: "web",
@@ -382,10 +378,10 @@ export class PlanCheckoutRepository extends RepositoryModule {
 /** Serialize first access with the buyer's other subscription and grant writes.
  * Only the verified provider read can take this path; Stripe metadata is never authority. */
 export async function claimActivation(
-	tx: import("./types").QueryExecutor,
+	tx: QueryExecutor,
 	project: ProjectInstanceContext,
 	customer: string,
-	input: import("./types").RecordStripeSubscriptionProjectionInput,
+	input: RecordStripeSubscriptionProjectionInput,
 ) {
 	const pid = project.projectInstanceId;
 	await executeRows(
@@ -433,7 +429,7 @@ export async function claimActivation(
 	return { id: row.id, store: line.store };
 }
 export async function pinActivation(
-	tx: import("./types").QueryExecutor,
+	tx: QueryExecutor,
 	pid: string,
 	subscription: string,
 	id: string,
