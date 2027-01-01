@@ -7070,6 +7070,11 @@ export const planCheckouts = pgTable(
 		uniqueIndex("plan_checkouts_unresolved")
 			.on(t.projectId, t.customerId)
 			.where(sql`${t.status} IN ('creating','open','processing','requires_review')`),
+		index("plan_checkouts_unresolved_customer")
+			.on(t.projectId, t.stripeCustomer)
+			.where(
+				sql`${t.stripeCustomer} IS NOT NULL AND ${t.status} IN ('creating','open','processing','requires_review')`,
+			),
 		check(
 			"plan_checkouts_status_check",
 			sql`${t.status} IN ('creating','open','processing','activated','expired','failed','requires_review')`,
@@ -7140,6 +7145,10 @@ export const planChanges = pgTable(
 		uniqueIndex("plan_changes_unresolved")
 			.on(t.projectId, t.customerId)
 			.where(sql`${t.status} IN ('processing','payment_required','scheduled','requires_review')`),
+		index("plan_changes_unresolved_external")
+			.on(t.projectId, sql`(${t.terms}->>'external')`)
+			.where(sql`${t.status} IN ('processing','payment_required','scheduled','requires_review')`),
+		index("plan_changes_quoted_expiry").on(t.expiresAt).where(sql`${t.status} = 'quoted'`),
 		check(
 			"plan_changes_status_check",
 			sql`${t.status} IN ('quoted','processing','payment_required','scheduled','requires_review','applied','expired','failed','cancelled')`,

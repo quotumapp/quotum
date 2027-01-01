@@ -178,6 +178,15 @@ export class PlanCheckoutRepository extends RepositoryModule {
 			) => {
 				const hash = sha256Hex(stableJson({ actor, input }));
 				return this.transaction(async (tx) => {
+					// Match queueSchedules' advisory-before-customer lock order to prevent AB-BA deadlocks.
+					await executeRows(
+						tx,
+						sql`SELECT pg_advisory_xact_lock_shared(hashtextextended('pricing:'||${pid}::text,0))`,
+					);
+					await executeRows(
+						tx,
+						sql`SELECT pg_advisory_xact_lock(hashtextextended('currency:'||${pid}::text||':'||${account},0))`,
+					);
 					const owner = await executeOne<{ id: string }>(
 						tx,
 						sql`
@@ -210,13 +219,21 @@ export class PlanCheckoutRepository extends RepositoryModule {
 						if (open.request_hash === hash) {
 							// A second tab can resume the attempt under its own key. Remember that key
 							// even after expiry so a lost response cannot start a replacement purchase.
-							await executeRows(
+							const appended = await executeOne<{ id: string }>(
 								tx,
 								sql`
 									UPDATE plan_checkouts SET alternate_keys = array_append(alternate_keys, ${key}::text)
 									WHERE project_id = ${pid} AND id = ${open.id}
+										AND coalesce(array_length(alternate_keys, 1), 0) < 32
+									RETURNING id
 								`,
 							);
+							if (!appended)
+								throw new BillingError(
+									"Finish or expire the pending checkout",
+									"PLAN_CHECKOUT_PENDING",
+									409,
+								);
 							return open;
 						}
 						throw new BillingError(

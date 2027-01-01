@@ -24,6 +24,11 @@ history and replace newly seeded OAuth clients with the originals. Preserve chec
 receipts, provider identities, price bindings, customer sessions, outstanding jobs
 and subscriptions. Both new tables start empty. No subscription backfill is needed.
 
+The `003_metering_and_pricing.sql` baseline also defines partial indexes
+`plan_checkouts_unresolved_customer`, `plan_changes_unresolved_external` and
+`plan_changes_quoted_expiry` to keep Stripe webhook lookups and expired-quote
+maintenance bounded.
+
 Rehearse on a separate database and verify the original account, seats, invoice
 history and default-off permissions. Run matching API and worker builds. Before
 enabling changes, qualify payment authentication, failures, expiry, webhook replay,

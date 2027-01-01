@@ -88,7 +88,8 @@ Use `/v1/billing-accounts/{billingAccountId}` as the prefix below.
    private-plan and currency options used for discovery. Show the source and
    destination versions, seats, currency, signed `prorationMinor`, `dueNowMinor`,
    `recurringMinor`, interval, timing, allowance reset and quote expiry.
-   `quoted` lasts at most 15 minutes and ends by renewal.
+   `quoted` lasts at most 15 minutes and ends by renewal (at least 5 minutes
+   before renewal for downgrades so scheduling completes cleanly).
 3. With explicit consent send `POST /plan-changes` with `{"quoteId":"…"}` and
    a new `Idempotency-Key`. Reuse that key and body if the response is lost.
    The buyer, local terms, live prices and provider state are checked again.
@@ -101,16 +102,18 @@ Use `/v1/billing-accounts/{billingAccountId}` as the prefix below.
 An upgrade uses Stripe [pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates)
 with immediate invoicing at the preview's proration time. Access stays on the
 original plan until a matching paid invoice and live subscription are verified.
-When `payment_required` and `canResume` are true, the original buyer can
-`POST /plan-changes/{changeId}/resume`. Redirect only to a returned HTTPS Stripe
+When `payment_required` and `canResume` are true, `confirm` (and its replay)
+and `POST /plan-changes/{changeId}/resume` return the hosted Stripe invoice URL.
+Redirect only to a returned HTTPS Stripe
 invoice URL. Keep it out of logs and storage. A voided, unapplied pending update
 can become `expired`. A definite provider rejection can become `failed`.
 
 A downgrade queues a Stripe schedule for renewal, with no immediate charge or
 proration. Wait for `scheduled`. While `canUndo` is true, any authorized billing
 manager can send `POST /plan-changes/{changeId}/undo` with a fresh idempotency
-key. `cancelled` means Quotum verified release of the change and the original
-subscription remains active. At renewal Quotum verifies payment, the new prices
+key. `cancelled` means Quotum verified release of the change, cleared the local
+schedule lock so follow-up plan changes are available immediately, and kept the
+original subscription active. At renewal Quotum verifies payment, the new prices
 and quantities and releases its schedule. It never cancels the subscription to
 undo a change.
 

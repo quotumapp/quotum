@@ -7,7 +7,7 @@ import type { StripeBillingServiceDependencies } from "./service";
 export type CheckoutCommand =
 	| { kind: "start"; account: string; actor: string; key: string; input: Selection }
 	| {
-			kind: "resume" | "expire" | "reconcile" | "poll";
+			kind: "resume" | "expire" | "reconcile" | "dismiss" | "poll";
 			id: string;
 			account?: string;
 			actor?: string;
@@ -20,6 +20,30 @@ type Context = {
 	customer: (account: string) => Promise<string>;
 	activate: (subscription: Record<string, unknown>, id: string, readAt: Date) => Promise<void>;
 };
+function hasUnsafeUrlChars(value: string) {
+	for (const char of value) {
+		const code = char.codePointAt(0) ?? 0;
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || char === "\\" || /\s/u.test(char))
+			return true;
+	}
+	return false;
+}
+export function safeCheckoutUrl(value: string | null | undefined): string | null {
+	if (!value?.startsWith("https://") || hasUnsafeUrlChars(value)) return null;
+	try {
+		const parsed = new URL(value);
+		if (
+			parsed.protocol !== "https:" ||
+			parsed.username !== "" ||
+			parsed.password !== "" ||
+			(parsed.hostname !== "checkout.stripe.com" && parsed.hostname !== "checkout.stripe.test")
+		)
+			return null;
+		return value;
+	} catch {
+		return null;
+	}
+}
 export function receipt(row: Attempt, actor?: string, url?: string | null) {
 	const own = actor === row.actor;
 	return {
@@ -29,7 +53,7 @@ export function receipt(row: Attempt, actor?: string, url?: string | null) {
 		status: row.status,
 		expiresAt: new Date(row.expires_at).toISOString(),
 		canResume: own && row.status === "open",
-		url: own && row.status === "open" && url?.startsWith("https://") ? url : null,
+		url: own && row.status === "open" ? safeCheckoutUrl(url) : null,
 	};
 }
 const object = (x: unknown): Record<string, unknown> =>
@@ -206,13 +230,86 @@ export async function planCheckout(ctx: Context, cmd: CheckoutCommand) {
 					tax: (config.taxMode ?? "disabled") !== "disabled",
 				})
 			: await store.get(cmd.id, cmd.account);
-	if (cmd.kind === "reconcile" && cmd.actor) await store.audit(row, cmd.actor);
+	if ((cmd.kind === "reconcile" || cmd.kind === "dismiss") && cmd.actor)
+		await store.audit(row, cmd.actor);
 	if (cmd.kind === "resume" && row.actor !== cmd.actor)
 		throw new BillingError("Checkout belongs to another buyer", "CHECKOUT_BUYER_MISMATCH", 403);
+	if (cmd.kind === "dismiss") {
+		if (row.status === "failed" && row.reason === "operator_dismissed") return receipt(row);
+		if (row.status !== "requires_review")
+			throw new BillingError(
+				"Only checkouts requiring review can be dismissed",
+				"PLAN_CHECKOUT_NOT_REVIEWABLE",
+				409,
+			);
+		const isStripeNotFound = (error: unknown) => {
+			const candidate = error as { statusCode?: unknown; code?: unknown } | null;
+			return candidate?.statusCode === 404 || candidate?.code === "resource_missing";
+		};
+		const isInactiveSubscription = (status: unknown) =>
+			status === "canceled" || status === "incomplete_expired";
+		if (identity === row.provider_account_id) {
+			const sessionIds = new Set<string>();
+			if (row.session_id) sessionIds.add(row.session_id);
+			if (!row.session_id && row.stripe_customer && client.findPlanCheckoutSessions) {
+				for (const sid of await client.findPlanCheckoutSessions(
+					row.stripe_customer,
+					row.id,
+					Math.floor(new Date(row.created_at).getTime() / 1000) - 60,
+				))
+					sessionIds.add(sid);
+			}
+			for (const sessionId of sessionIds) {
+				let session: Record<string, unknown> | null = null;
+				try {
+					session = object(await client.retrieveCheckoutSession(sessionId));
+				} catch (error) {
+					if (!isStripeNotFound(error)) throw error;
+				}
+				if (!session) continue;
+				if (session.status === "open")
+					throw new BillingError(
+						"Resolve or expire the active Stripe checkout before dismissing",
+						"PLAN_CHECKOUT_ACTIVE_IN_PROVIDER",
+						409,
+					);
+				const subId = id(session.subscription);
+				if (subId) {
+					let sub: Record<string, unknown> | null = null;
+					try {
+						sub = object(await client.retrieveSubscription(subId));
+					} catch (error) {
+						if (!isStripeNotFound(error)) throw error;
+					}
+					if (sub && !isInactiveSubscription(sub.status))
+						throw new BillingError(
+							"Resolve or cancel the active Stripe subscription before dismissing",
+							"PLAN_CHECKOUT_ACTIVE_IN_PROVIDER",
+							409,
+						);
+				}
+			}
+			if (row.subscription_id) {
+				let sub: Record<string, unknown> | null = null;
+				try {
+					sub = object(await client.retrieveSubscription(row.subscription_id));
+				} catch (error) {
+					if (!isStripeNotFound(error)) throw error;
+				}
+				if (sub && !isInactiveSubscription(sub.status))
+					throw new BillingError(
+						"Resolve or cancel the active Stripe subscription before dismissing",
+						"PLAN_CHECKOUT_ACTIVE_IN_PROVIDER",
+						409,
+					);
+			}
+		}
+		return receipt(await store.update(row, "failed", "operator_dismissed"));
+	}
 	if (finished(row.status) || (row.status === "requires_review" && cmd.kind !== "reconcile"))
 		return receipt(row, cmd.actor);
-	const review = async (reason: string) =>
-		receipt(await store.update(row, "requires_review", reason));
+	const review = async (reason: string, target: Attempt = row) =>
+		receipt(await store.update(target, "requires_review", reason));
 	if (identity !== row.provider_account_id) return review("provider_changed");
 	const clock = async () => (await ctx.dependencies.repository.readStripeClock?.()) ?? new Date();
 	const age = (await clock()).getTime() - new Date(row.created_at).getTime();
@@ -239,7 +336,7 @@ export async function planCheckout(ctx: Context, cmd: CheckoutCommand) {
 						const current = await store.get(row.id);
 						if (current.status !== "creating" || current.stripe_customer === customer)
 							return receipt(current, cmd.actor);
-						return review("customer_mismatch");
+						return review("customer_mismatch", current);
 					}
 					row = await store.get(row.id);
 				}
@@ -325,8 +422,8 @@ export async function planCheckout(ctx: Context, cmd: CheckoutCommand) {
 		const current = await store.get(row.id);
 		if (finished(current.status)) return receipt(current, cmd.actor);
 		if (error instanceof BillingError && error.code === "PLAN_CHECKOUT_CONFLICT")
-			return review("conflicting_subscription");
-		if (age > 3600000) return review("recovery_failed");
+			return review("conflicting_subscription", current);
+		if (age > 3600000) return review("recovery_failed", current);
 		return { ...receipt(current, cmd.actor), canResume: false };
 	}
 }

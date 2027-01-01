@@ -19,7 +19,7 @@ import type { StripeBillingServiceDependencies } from "./service";
 export type ChangeCommand =
 	| { kind: "preview"; account: string; actor: string; input: ChangeSelection }
 	| { kind: "confirm" | "undo"; account: string; actor: string; id: string; key: string }
-	| { kind: "resume" | "reconcile"; account: string; actor: string; id: string }
+	| { kind: "resume" | "reconcile" | "dismiss"; account: string; actor: string; id: string }
 	| { kind: "poll"; id: string; account?: undefined; actor?: undefined };
 type Context = {
 	d: StripeBillingServiceDependencies;
@@ -28,12 +28,45 @@ type Context = {
 	items: (items: SubscriptionChangeOperation["items"]) => Stripe.SubscriptionUpdateParams.Item[];
 	apply: (sub: Record<string, unknown>, id: string, read: Date) => Promise<void>;
 };
+const DOWNGRADE_RENEWAL_LEAD_SECONDS = 300;
 const iso = (n: number) => new Date(n * 1000).toISOString();
 const id = (v: unknown) => (typeof v === "string" ? v : (v as { id?: string } | null)?.id);
-const now = () => Math.floor(Date.now() / 1000);
-export function changeReceipt(row: Change, actor?: string, url?: string | null) {
+async function readClock(c: Context) {
+	return (await c.d.repository.readStripeClock?.()) ?? new Date();
+}
+function hasUnsafeUrlChars(value: string) {
+	for (const char of value) {
+		const code = char.codePointAt(0) ?? 0;
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || char === "\\" || /\s/u.test(char))
+			return true;
+	}
+	return false;
+}
+export function safeInvoiceUrl(value: string | null | undefined): string | null {
+	if (!value?.startsWith("https://") || hasUnsafeUrlChars(value)) return null;
+	try {
+		const parsed = new URL(value);
+		if (
+			parsed.protocol !== "https:" ||
+			parsed.username !== "" ||
+			parsed.password !== "" ||
+			parsed.hostname !== "invoice.stripe.com"
+		)
+			return null;
+		return value;
+	} catch {
+		return null;
+	}
+}
+export function changeReceipt(
+	row: Change,
+	actor?: string,
+	url?: string | null,
+	nowMs = Date.now(),
+) {
 	const t = row.terms;
 	const canResume = row.actor === actor && row.status === "payment_required";
+	const nowSeconds = Math.floor(nowMs / 1000);
 	return {
 		id: row.id,
 		quoteId: row.id,
@@ -56,24 +89,36 @@ export function changeReceipt(row: Change, actor?: string, url?: string | null) 
 		expiresAt: new Date(row.expires_at).toISOString(),
 		allowanceEffect: "reset_plan_keep_purchases",
 		canResume,
-		canUndo: row.status === "scheduled" && !row.undo_key && now() < t.renewal,
-		url: canResume && url && /^https:\/\/invoice\.stripe\.com\//.test(url) ? url : null,
+		canUndo: row.status === "scheduled" && !row.undo_key && nowSeconds < t.renewal,
+		url: canResume ? safeInvoiceUrl(url) : null,
 	};
 }
 type Line = { price: string; quantity: number; id?: string };
-function matches(
+export function matches(
 	items: { price: unknown; quantity?: number | null; id?: string }[],
 	lines: Line[],
 ) {
-	return (
-		items.length === lines.length &&
-		lines.every(
-			(l) =>
-				items.filter(
-					(i) => id(i.price) === l.price && i.quantity === l.quantity && (!l.id || l.id === i.id),
-				).length === 1,
-		)
-	);
+	if (items.length !== lines.length) return false;
+	const remaining = items.slice();
+	for (const line of lines) {
+		const index = remaining.findIndex(
+			(i) =>
+				id(i.price) === line.price &&
+				i.quantity === line.quantity &&
+				(!line.id || line.id === i.id),
+		);
+		if (index < 0) return false;
+		remaining.splice(index, 1);
+	}
+	return true;
+}
+export function renewalAmountMatches(invoice: Stripe.Invoice, expected: number): boolean {
+	const hasTotal = typeof invoice.total === "number";
+	const hasSubtotal = typeof invoice.subtotal === "number";
+	if (hasTotal && invoice.total !== expected) return false;
+	if (hasSubtotal && invoice.subtotal !== expected) return false;
+	if (!hasTotal && !hasSubtotal) return invoice.amount_due === expected;
+	return typeof invoice.amount_due === "number" && invoice.amount_due >= 0;
 }
 function sameCadence(price: Stripe.Price, interval: string, count: number) {
 	const months = interval === "quarter" ? 3 : interval === "semi_annual" ? 6 : 1;
@@ -97,7 +142,13 @@ function clean(s: Stripe.Subscription, external: string, customer: string) {
 		s.items.data.every((i) => !i.discounts?.length && !i.tax_rates?.length)
 	);
 }
-async function prepare(c: Context, account: string, input: ChangeSelection, at = now()) {
+function isStripeNotFound(error: unknown) {
+	const candidate = error as { statusCode?: unknown; code?: unknown } | null;
+	return candidate?.statusCode === 404 || candidate?.code === "resource_missing";
+}
+async function prepare(c: Context, account: string, input: ChangeSelection, requestedAt?: number) {
+	const currentSeconds = Math.floor((await readClock(c)).getTime() / 1000);
+	const at = requestedAt ?? currentSeconds;
 	const { request, offer, plan, sub, items, reviewFingerprint } = await c.store.snapshot(
 		account,
 		input,
@@ -112,7 +163,7 @@ async function prepare(c: Context, account: string, input: ChangeSelection, at =
 		!customer ||
 		!currency ||
 		!Number.isInteger(renewal) ||
-		renewal <= now() ||
+		renewal <= currentSeconds ||
 		identity !== sub.identity ||
 		!client.prices
 	)
@@ -137,7 +188,7 @@ async function prepare(c: Context, account: string, input: ChangeSelection, at =
 	if (
 		!clean(live, sub.external, customer) ||
 		live.status !== "active" ||
-		(live.trial_end != null && live.trial_end > now()) ||
+		(live.trial_end != null && live.trial_end > currentSeconds) ||
 		live.schedule ||
 		live.pending_update ||
 		!invoice?.id ||
@@ -194,6 +245,8 @@ async function prepare(c: Context, account: string, input: ChangeSelection, at =
 	const recurringMinor = lines.reduce((sum, l) => sum + l.amount * l.quantity, 0);
 	if (!Number.isSafeInteger(recurringMinor) || recurringMinor <= 0) staleChange();
 	const action = offer.action === "upgrade" ? "upgrade" : "downgrade";
+	if (action === "downgrade" && renewal - currentSeconds <= DOWNGRADE_RENEWAL_LEAD_SECONDS)
+		staleChange();
 	let schedule: ScheduleContext | undefined,
 		scheduleHash: string | null = null,
 		prorationMinor = 0,
@@ -272,11 +325,12 @@ function review(c: Context, row: Change, reason: string) {
 	return c.store.update(row, "requires_review", reason);
 }
 async function read(c: Context, t: ChangeTerms) {
-	const started = (await c.d.repository.readStripeClock?.()) ?? new Date();
+	const started = await readClock(c);
 	const live = (await c.d.client.retrieveSubscription(t.external)) as Stripe.Subscription;
 	return { live, started };
 }
-async function verifySchedule(c: Context, row: Change, s: Stripe.Subscription) {
+async function verifySchedule(c: Context, row: Change, s: Stripe.Subscription, nowMs: number) {
+	const nowSeconds = Math.floor(nowMs / 1000);
 	const t = row.terms,
 		api = c.d.client.schedules,
 		store = c.d.repository.schedules;
@@ -302,13 +356,13 @@ async function verifySchedule(c: Context, row: Change, s: Stripe.Subscription) {
 				remote.phases.at(-1) !== phase))
 	)
 		return review(c, row, "schedule_drift");
-	const before = now() < t.renewal;
+	const before = nowSeconds < t.renewal;
 	if (before && (!matches(s.items.data, t.original) || s.status !== "active" || s.pending_update))
 		return review(c, row, "subscription_drift");
 	if (before && !row.undo_key)
 		return released ? review(c, row, "unexpected_release") : c.store.update(row, "scheduled");
 	if (!before && !matches(s.items.data, t.lines))
-		return now() < t.renewal + 300 ? row : review(c, row, "transition_unverified");
+		return nowSeconds < t.renewal + 300 ? row : review(c, row, "transition_unverified");
 	if (!before) {
 		const invoice = s.latest_invoice as Stripe.Invoice;
 		if (
@@ -317,14 +371,14 @@ async function verifySchedule(c: Context, row: Change, s: Stripe.Subscription) {
 			invoice.status === "draft" ||
 			invoice.status === "open"
 		)
-			return now() < t.renewal + 86400
+			return nowSeconds < t.renewal + 86400
 				? c.store.update(row, "processing")
 				: review(c, row, "renewal_unpaid");
 		if (
 			invoice.status !== "paid" ||
 			invoice.billing_reason !== "subscription_cycle" ||
-			invoice.amount_due !== t.recurringMinor ||
-			invoice.amount_paid !== t.recurringMinor ||
+			!renewalAmountMatches(invoice, t.recurringMinor) ||
+			invoice.amount_paid !== invoice.amount_due ||
 			invoice.amount_remaining !== 0 ||
 			invoice.currency.toUpperCase() !== t.currency ||
 			id(invoice.customer) !== t.customer ||
@@ -335,7 +389,7 @@ async function verifySchedule(c: Context, row: Change, s: Stripe.Subscription) {
 			return review(c, row, "renewal_unverified");
 	}
 	if (!released) {
-		if (before && now() >= t.renewal) return review(c, row, "renewal_race");
+		if (before && nowSeconds >= t.renewal) return review(c, row, "renewal_race");
 		const result = await api.release(
 			remote.id,
 			{ preserve_cancel_date: false },
@@ -352,22 +406,30 @@ async function verifySchedule(c: Context, row: Change, s: Stripe.Subscription) {
 		after.live.pending_update
 	)
 		return review(c, row, "release_unverified");
+	const afterSeconds = Math.floor(after.started.getTime() / 1000);
 	if (before) {
 		if (
-			now() >= t.renewal ||
+			afterSeconds >= t.renewal ||
 			after.live.status !== "active" ||
 			!matches(after.live.items.data, t.original) ||
 			after.live.items.data.some((i) => i.current_period_end !== t.renewal)
 		)
 			return review(c, row, "renewal_race");
+		await store.markReleased(row.account, row.schedule_id, remote.id);
+		await c.store.clearSchedule(row, remote.id);
 		return c.store.update(row, "cancelled");
 	}
+	await store.markReleased(row.account, row.schedule_id, remote.id);
 	return paid(c, row, after.live, after.started);
 }
 async function paid(c: Context, row: Change, s: Stripe.Subscription, started: Date) {
 	const t = row.terms,
 		invoice = s.latest_invoice as Stripe.Invoice;
-	if (!invoice?.id || invoice.id === t.previousInvoice) return waiting(c, row);
+	if (!invoice?.id || invoice.id === t.previousInvoice) return waiting(c, row, started.getTime());
+	const amountValid =
+		t.action === "upgrade"
+			? invoice.amount_due === t.dueNowMinor
+			: renewalAmountMatches(invoice, t.recurringMinor);
 	if (
 		(row.invoice_id && invoice.id !== row.invoice_id) ||
 		id(invoice.customer) !== t.customer ||
@@ -375,7 +437,7 @@ async function paid(c: Context, row: Change, s: Stripe.Subscription, started: Da
 		invoiceSubscriptionId(invoice as unknown as Record<string, unknown>) !== t.external ||
 		invoice.billing_reason !==
 			(t.action === "upgrade" ? "subscription_update" : "subscription_cycle") ||
-		invoice.amount_due !== (t.action === "upgrade" ? t.dueNowMinor : t.recurringMinor)
+		!amountValid
 	)
 		return review(c, row, "invoice_mismatch");
 	if (
@@ -412,19 +474,23 @@ async function paid(c: Context, row: Change, s: Stripe.Subscription, started: Da
 	await c.apply(s as unknown as Record<string, unknown>, row.id, started);
 	return c.store.get(row.id);
 }
-function waiting(c: Context, row: Change) {
-	return row.dispatched_at && Date.now() - new Date(row.dispatched_at).getTime() > 300000
+function waiting(c: Context, row: Change, nowMs: number) {
+	return row.dispatched_at && nowMs - new Date(row.dispatched_at).getTime() > 300000
 		? review(c, row, "provider_outcome_unknown")
 		: row;
 }
 async function reconcile(c: Context, row: Change, cmd: ChangeCommand) {
 	const t = row.terms;
-	if (t.identity !== (c.d.config.accountIdentity ?? null))
-		return changeReceipt(await review(c, row, "provider_changed"));
+	if (t.identity !== (c.d.config.accountIdentity ?? null)) {
+		const nowMs = (await readClock(c)).getTime();
+		return changeReceipt(await review(c, row, "provider_changed"), cmd.actor, null, nowMs);
+	}
 	const { live, started } = await read(c, t);
+	const nowMs = started.getTime();
 	if (!clean(live, t.external, t.customer))
-		return changeReceipt(await review(c, row, "subscription_drift"));
-	if (t.action === "downgrade") return changeReceipt(await verifySchedule(c, row, live), cmd.actor);
+		return changeReceipt(await review(c, row, "subscription_drift"), cmd.actor, null, nowMs);
+	if (t.action === "downgrade")
+		return changeReceipt(await verifySchedule(c, row, live, nowMs), cmd.actor, null, nowMs);
 	if (
 		!live.pending_update &&
 		row.invoice_id &&
@@ -437,6 +503,8 @@ async function reconcile(c: Context, row: Change, cmd: ChangeCommand) {
 			return changeReceipt(
 				await paid(c, row, { ...live, latest_invoice: original }, started),
 				cmd.actor,
+				null,
+				nowMs,
 			);
 	}
 	if (
@@ -445,19 +513,28 @@ async function reconcile(c: Context, row: Change, cmd: ChangeCommand) {
 			live.pending_update?.metadata?.quotum_plan_change !== row.id &&
 			(!row.invoice_id || row.invoice_id !== id(live.latest_invoice)))
 	)
-		return changeReceipt(await waiting(c, row));
+		return changeReceipt(await waiting(c, row, nowMs), cmd.actor, null, nowMs);
 	const result = await paid(c, row, live, started);
 	const invoice = live.latest_invoice as Stripe.Invoice;
 	return changeReceipt(
 		result,
 		cmd.actor,
-		cmd.kind === "resume" && invoice?.id === result.invoice_id ? invoice.hosted_invoice_url : null,
+		(cmd.kind === "resume" || cmd.kind === "confirm") && invoice?.id === result.invoice_id
+			? invoice.hosted_invoice_url
+			: null,
+		nowMs,
 	);
 }
 export async function planChange(c: Context, cmd: ChangeCommand) {
 	if (cmd.kind === "preview") {
 		const { terms } = await prepare(c, cmd.account, cmd.input);
-		return changeReceipt(await c.store.quote(cmd.account, cmd.actor, terms));
+		const nowMs = (await readClock(c)).getTime();
+		return changeReceipt(
+			await c.store.quote(cmd.account, cmd.actor, terms),
+			cmd.actor,
+			null,
+			nowMs,
+		);
 	}
 	let row = await c.store.get(cmd.id, cmd.account, cmd.kind === "confirm");
 	if ((cmd.kind === "confirm" || cmd.kind === "resume") && row.actor !== cmd.actor)
@@ -466,43 +543,115 @@ export async function planChange(c: Context, cmd: ChangeCommand) {
 			"PLAN_CHANGE_BUYER_MISMATCH",
 			403,
 		);
+	if (cmd.kind === "dismiss") {
+		await c.store.audit(row, cmd.actor);
+		if (row.status === "failed" && row.reason === "operator_dismissed")
+			return changeReceipt(row, cmd.actor, null, (await readClock(c)).getTime());
+		if (row.status !== "requires_review")
+			throw new BillingError(
+				"Only plan changes requiring review can be dismissed",
+				"PLAN_CHANGE_NOT_REVIEWABLE",
+				409,
+			);
+		let providerScheduleId: string | null = null;
+		if (row.schedule_id && c.d.repository.schedules) {
+			const step = await c.d.repository.schedules.detail(row.account, row.schedule_id);
+			providerScheduleId = step.providerScheduleId;
+		}
+		if (row.terms.identity === (c.d.config.accountIdentity ?? null)) {
+			let live: Stripe.Subscription | null = null;
+			try {
+				live = (await c.d.client.retrieveSubscription(row.terms.external)) as Stripe.Subscription;
+			} catch (error) {
+				if (!isStripeNotFound(error)) throw error;
+			}
+			if (
+				live?.pending_update?.metadata?.quotum_plan_change === row.id ||
+				(row.terms.action === "upgrade" &&
+					live?.status === "active" &&
+					matches(live.items.data, row.terms.lines))
+			)
+				throw new BillingError(
+					"Resolve or release the active Stripe plan change before dismissing",
+					"PLAN_CHANGE_ACTIVE_IN_PROVIDER",
+					409,
+				);
+			if (row.schedule_id && providerScheduleId && c.d.client.schedules) {
+				let remote: Stripe.SubscriptionSchedule | null = null;
+				try {
+					remote = await c.d.client.schedules.retrieve(providerScheduleId);
+				} catch (error) {
+					if (!isStripeNotFound(error)) throw error;
+				}
+				if (
+					remote?.metadata?.quotum_schedule === row.schedule_id &&
+					["active", "not_started"].includes(remote.status)
+				)
+					throw new BillingError(
+						"Resolve or release the active Stripe schedule before dismissing",
+						"PLAN_CHANGE_ACTIVE_IN_PROVIDER",
+						409,
+					);
+			}
+		}
+		if (row.schedule_id)
+			await c.d.repository.schedules?.dismissStep(row.account, row.schedule_id, cmd.actor);
+		if (providerScheduleId) await c.store.clearSchedule(row, providerScheduleId);
+		return changeReceipt(
+			await c.store.update(row, "failed", "operator_dismissed"),
+			cmd.actor,
+			null,
+			(await readClock(c)).getTime(),
+		);
+	}
 	if (cmd.kind === "confirm") {
+		const existingKey = await c.store.findByConfirmKey(cmd.account, cmd.key);
+		if (existingKey && existingKey.id !== row.id) conflict();
 		if (row.confirm_key) {
 			if (row.confirm_key !== cmd.key) conflict();
-			return changeReceipt(row, cmd.actor);
-		}
-		if (new Date(row.expires_at).getTime() <= Date.now()) staleChange();
-		const fresh = await prepare(c, cmd.account, row.terms.input, row.terms.at);
-		if (canonicalJson(fresh.terms) !== canonicalJson(row.terms)) staleChange();
-		const won = await c.store.accept(row, cmd.key, fresh.schedule);
-		row = await c.store.get(cmd.id);
-		if (!won || row.terms.action === "downgrade") return changeReceipt(row, cmd.actor);
-		// Only the transaction winner may dispatch. Lost responses are recovered by observation.
-		try {
-			const result = await c.d.client.updateSubscription?.(
-				row.terms.external,
-				{
-					items: fresh.updates,
-					proration_date: row.terms.at,
-					proration_behavior: "always_invoice",
-					payment_behavior: "pending_if_incomplete",
-					metadata: { quotum_plan_change: row.id },
-				},
-				`plan-change-${row.id}`,
-			);
-			const invoice = id((result as { latest_invoice?: unknown } | undefined)?.latest_invoice);
-			if (result?.id === row.terms.external && invoice && invoice !== row.terms.previousInvoice)
-				row = await c.store.update(row, "processing", null, invoice);
-		} catch (error) {
-			if ((error as { type?: string })?.type === "StripeInvalidRequestError")
-				return changeReceipt(await c.store.update(row, "failed", "provider_rejected"));
+			if (row.status !== "payment_required")
+				return changeReceipt(row, cmd.actor, null, (await readClock(c)).getTime());
+		} else {
+			const nowMs = (await readClock(c)).getTime();
+			if (new Date(row.expires_at).getTime() <= nowMs) staleChange();
+			const fresh = await prepare(c, cmd.account, row.terms.input, row.terms.at);
+			if (canonicalJson(fresh.terms) !== canonicalJson(row.terms)) staleChange();
+			const won = await c.store.accept(row, cmd.key, fresh.schedule);
+			row = await c.store.get(cmd.id);
+			if (!won || row.terms.action === "downgrade")
+				return changeReceipt(row, cmd.actor, null, nowMs);
+			// Only the transaction winner may dispatch. Lost responses are recovered by observation.
+			try {
+				const result = await c.d.client.updateSubscription?.(
+					row.terms.external,
+					{
+						items: fresh.updates,
+						proration_date: row.terms.at,
+						proration_behavior: "always_invoice",
+						payment_behavior: "pending_if_incomplete",
+						metadata: { quotum_plan_change: row.id },
+					},
+					`plan-change-${row.id}`,
+				);
+				const invoice = id((result as { latest_invoice?: unknown } | undefined)?.latest_invoice);
+				if (result?.id === row.terms.external && invoice && invoice !== row.terms.previousInvoice)
+					row = await c.store.update(row, "processing", null, invoice);
+			} catch (error) {
+				if ((error as { type?: string })?.type === "StripeInvalidRequestError")
+					return changeReceipt(
+						await c.store.update(row, "failed", "provider_rejected"),
+						cmd.actor,
+						null,
+						nowMs,
+					);
+			}
 		}
 	}
 	if (cmd.kind === "reconcile") await c.store.audit(row, cmd.actor);
 	if (cmd.kind === "undo") {
 		if (row.undo_key) {
 			if (row.undo_key !== cmd.key || row.undo_actor !== cmd.actor) conflict();
-			return changeReceipt(row, cmd.actor);
+			return changeReceipt(row, cmd.actor, null, (await readClock(c)).getTime());
 		}
 		row = await c.store.undo(row, cmd.key, cmd.actor);
 	}
@@ -510,17 +659,23 @@ export async function planChange(c: Context, cmd: ChangeCommand) {
 		!["processing", "payment_required", "scheduled", "requires_review"].includes(row.status) ||
 		(row.status === "requires_review" && cmd.kind !== "reconcile")
 	)
-		return changeReceipt(row, cmd.actor);
+		return changeReceipt(row, cmd.actor, null, (await readClock(c)).getTime());
 	try {
 		return await reconcile(c, row, cmd);
 	} catch {
 		const latest = await c.store.get(row.id);
+		const nowMs = (await readClock(c)).getTime();
 		if (
 			latest.status === "processing" &&
 			latest.dispatched_at &&
-			Date.now() - new Date(latest.dispatched_at).getTime() > 300000
+			nowMs - new Date(latest.dispatched_at).getTime() > 300000
 		)
-			return changeReceipt(await review(c, latest, "verification_unavailable"));
-		return changeReceipt(latest, cmd.actor);
+			return changeReceipt(
+				await review(c, latest, "verification_unavailable"),
+				cmd.actor,
+				null,
+				nowMs,
+			);
+		return changeReceipt(latest, cmd.actor, null, nowMs);
 	}
 }

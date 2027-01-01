@@ -1317,6 +1317,7 @@ export class BillingRepository {
 	async runMeteringMaintenance(limit: number, options?: { retentionBudgetMs?: number }) {
 		const result = await this.metering.runMaintenance(limit, options);
 		await this.customerSessions.purge(limit);
+		await this.planChanges.purgeExpiredQuotes(limit);
 		return result;
 	}
 

@@ -51,6 +51,7 @@ export interface Change {
 	account: string;
 	actor: string;
 	customer_id: string;
+	subscription_id: string;
 	status: (typeof changeStates)[number] | "quoted";
 	terms: ChangeTerms;
 	expires_at: string | Date;
@@ -94,6 +95,16 @@ function enqueue(tx: QueryExecutor, pid: string, id: string, revision: number) {
 }
 export type ChangeStore = ReturnType<PlanChangeRepository["scope"]>;
 export class PlanChangeRepository extends RepositoryModule {
+	async purgeExpiredQuotes(limit: number) {
+		await this.database.execute(sql`
+			DELETE FROM plan_changes o USING (
+				SELECT project_id, id FROM plan_changes
+				WHERE status = 'quoted' AND expires_at <= now()
+				ORDER BY expires_at LIMIT ${limit} FOR UPDATE SKIP LOCKED
+			) old
+			WHERE o.project_id = old.project_id AND o.id = old.id
+		`);
+	}
 	scope(project: ProjectInstanceContext) {
 		const pid = project.projectInstanceId;
 		const select = sql`
@@ -125,6 +136,11 @@ export class PlanChangeRepository extends RepositoryModule {
 		return {
 			get,
 			snapshot,
+			findByConfirmKey: (account: string, key: string) =>
+				executeOne<Change>(
+					this.database,
+					sql`${select} AND c.billing_account_id=${account} AND o.confirm_key=${key}`,
+				),
 			current: (account: string) =>
 				executeOne<Change>(
 					this.database,
@@ -182,12 +198,13 @@ export class PlanChangeRepository extends RepositoryModule {
 					return input;
 				}),
 			quote: async (account: string, actor: string, terms: ChangeTerms) => {
+				const deadline = terms.action === "downgrade" ? terms.renewal - 300 : terms.renewal;
 				const q = await executeOne<{ id: string }>(
 					this.database,
 					sql`
 						INSERT INTO plan_changes(project_id,customer_id,subscription_id,plan_version_id,actor,terms,expires_at)
 						SELECT ${pid},id,${terms.subscription},${terms.target},${actor},${jsonb(terms)},
-						    to_timestamp(${Math.min(terms.at + 900, terms.renewal)})
+						    to_timestamp(${Math.min(terms.at + 900, deadline)})
 						FROM customers
 						WHERE project_id=${pid} AND billing_account_id=${account} AND erased_at IS NULL
 						FOR SHARE
@@ -200,6 +217,17 @@ export class PlanChangeRepository extends RepositoryModule {
 			accept: async (row: Change, key: string, schedule?: ScheduleContext) =>
 				this.transaction(async (tx) => {
 					const t = row.terms;
+					if (schedule) {
+						// Match queueSchedules' advisory-before-customer lock order to prevent AB-BA deadlocks.
+						await executeRows(
+							tx,
+							sql`SELECT pg_advisory_xact_lock_shared(hashtextextended('pricing:'||${pid}::text,0))`,
+						);
+						await executeRows(
+							tx,
+							sql`SELECT pg_advisory_xact_lock(hashtextextended('currency:'||${pid}::text||':'||${row.account},0))`,
+						);
+					}
 					await executeRows(
 						tx,
 						sql`SELECT id FROM customers WHERE project_id=${pid} AND id=${row.customer_id} FOR UPDATE`,
@@ -259,6 +287,17 @@ export class PlanChangeRepository extends RepositoryModule {
 					await enqueue(tx, pid, row.id, 1);
 					return true;
 				}),
+			clearSchedule: async (row: Change, providerScheduleId: string) => {
+				await executeRows(
+					this.database,
+					sql`
+						UPDATE subscriptions
+						SET provider_schedule_id=NULL,updated_at=now()
+						WHERE project_id=${pid} AND id=${row.subscription_id}
+						    AND provider_schedule_id=${providerScheduleId}
+					`,
+				);
+			},
 			undo: async (row: Change, key: string, actor: string) => {
 				await this.transaction(async (tx) => {
 					await executeRows(
@@ -278,7 +317,8 @@ export class PlanChangeRepository extends RepositoryModule {
 							tx,
 							sql`
 								UPDATE plan_changes
-								SET undo_key=${key},undo_actor=${actor},status='processing',revision=revision+1,updated_at=now()
+								SET undo_key=${key},undo_actor=${actor},status='processing',
+								    dispatched_at=clock_timestamp(),revision=revision+1,updated_at=now()
 								WHERE project_id=${pid} AND id=${row.id} AND status='scheduled' AND revision=${row.revision}
 								    AND undo_key IS NULL AND clock_timestamp()<to_timestamp(${row.terms.renewal})
 								RETURNING id
@@ -318,6 +358,7 @@ export class PlanChangeRepository extends RepositoryModule {
 						sql`
 							UPDATE plan_changes
 							SET status=${status},reason=${reason},invoice_id=coalesce(invoice_id,${invoice ?? null}),
+							    dispatched_at=CASE WHEN ${status}='processing' AND status<>'processing' THEN clock_timestamp() ELSE dispatched_at END,
 							    revision=revision+1,updated_at=now()
 							WHERE project_id=${pid} AND id=${row.id} AND revision=${row.revision} AND ${unresolved}
 							RETURNING id

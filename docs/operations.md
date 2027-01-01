@@ -22,8 +22,13 @@ operation and status, including retries. Use receipts for distinct change counts
    mean that Stripe completed the request. Avoid a second payment or cancellation.
 3. Send `POST` to the inspection path plus `/reconcile` with `X-Billing-Actor`.
    The audit records the reviewer. The same verification rules apply, including
-   schedule release for an accepted undo or verified transition. Escalate
-   unresolved evidence with the change ID. Keep the receipt and its hold intact.
+   schedule release for an accepted undo or verified transition. When a change is
+   stuck in `requires_review` with no active Stripe pending update, applied
+   upgrade or active schedule (for example, a downgrade whose renewal window
+   closed before scheduling or an undispatched crash), send `POST` to the
+   inspection path plus `/dismiss` with `X-Billing-Actor` to record the review,
+   cancel any matching stuck schedule step, and release the account hold as
+   `failed` (`operator_dismissed`).
 
 Unresolved changes block erasure under `subscription_change` and Stripe customer
 unlinking under `plan_change`. Erasure removes stored quotes and receipts.
@@ -50,8 +55,11 @@ so closing the browser or missing the first provider event does not abandon the 
    path plus `/reconcile`. Quotum records the actor, reads Stripe again and applies
    the normal activation checks. It cannot force a grant or issue a refund.
    A verified expired session or a matching canceled subscription without activation
-   can release the hold. When evidence is still missing or ambiguous, keep the hold
-   and escalate with the receipt ID. Do not delete the receipt or rotate keys to retry.
+   can release the hold. When Stripe shows no open session and no active
+   subscription for a checkout stuck in `requires_review` (such as zero matches
+   after a lost creation), send `POST` to the inspection path plus `/dismiss`
+   with `X-Billing-Actor` to mark it `failed` (`operator_dismissed`) and release
+   the hold. Do not delete the receipt or rotate keys to retry.
 
 A lost creation response can be retried briefly with identical Stripe parameters
 and the original key. After that window the worker looks for a single matching

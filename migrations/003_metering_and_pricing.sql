@@ -3267,6 +3267,8 @@ CREATE TABLE IF NOT EXISTS plan_checkouts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS plan_checkouts_unresolved ON plan_checkouts(project_id,customer_id)
  WHERE status IN ('creating','open','processing','requires_review');
+CREATE INDEX IF NOT EXISTS plan_checkouts_unresolved_customer ON plan_checkouts(project_id,stripe_customer)
+ WHERE stripe_customer IS NOT NULL AND status IN ('creating','open','processing','requires_review');
 
 -- Switching an existing subscription is a separate decision from starting checkout.
 CREATE TABLE plan_change_permissions (
@@ -3295,3 +3297,6 @@ CREATE TABLE plan_changes (
 CREATE INDEX plan_changes_invoice ON plan_changes(project_id,invoice_id) WHERE invoice_id IS NOT NULL;
 CREATE UNIQUE INDEX plan_changes_unresolved ON plan_changes(project_id,customer_id)
  WHERE status IN ('processing','payment_required','scheduled','requires_review');
+CREATE INDEX plan_changes_unresolved_external ON plan_changes(project_id,(terms->>'external'))
+ WHERE status IN ('processing','payment_required','scheduled','requires_review');
+CREATE INDEX plan_changes_quoted_expiry ON plan_changes(expires_at) WHERE status='quoted';

@@ -39,6 +39,7 @@ const result = z.object({
 	canUndo: z.boolean(),
 	url: z.string().nullable(),
 });
+const empty = z.strictObject({});
 const params = accountParamsSchema.extend({ changeId: z.uuid() });
 const base = "/v1/billing-accounts/:billingAccountId/plan-changes";
 const item = `${base}/:changeId`;
@@ -82,6 +83,7 @@ export function registerPlanChangeRoutes(
 			data: await repo.planChanges.scope(privateProject(project)).permissions(),
 		}),
 		{
+			query: empty,
 			parse: "none",
 			detail: detail(
 				admin,
@@ -99,6 +101,7 @@ export function registerPlanChangeRoutes(
 				.permission(body, requireActor(request.headers)),
 		}),
 		{
+			query: empty,
 			body: planChangePermission,
 			parse: [LENIENT_JSON_PARSE],
 			transform: rejectCallerProjectSelectorBody,
@@ -116,6 +119,7 @@ export function registerPlanChangeRoutes(
 			}),
 		{
 			params: accountParamsSchema,
+			query: empty,
 			body: planBody.extend({ includePrivatePlans: z.boolean().optional() }),
 			parse: [LENIENT_JSON_PARSE],
 			transform: rejectCallerProjectSelectorBody,
@@ -134,6 +138,7 @@ export function registerPlanChangeRoutes(
 			}),
 		{
 			params: accountParamsSchema,
+			query: empty,
 			body: z.strictObject({ quoteId: z.uuid() }),
 			parse: [LENIENT_JSON_PARSE],
 			transform: rejectCallerProjectSelectorBody,
@@ -150,7 +155,7 @@ export function registerPlanChangeRoutes(
 				id: params.changeId,
 				key: requireIdempotencyKey(request.headers.get("idempotency-key")),
 			}),
-		{ params, parse: "none", detail: detail(`${item}/undo`, "undoPlanChange") },
+		{ params, query: empty, parse: "none", detail: detail(`${item}/undo`, "undoPlanChange") },
 	);
 	app.get(
 		`${base}/current`,
@@ -163,6 +168,7 @@ export function registerPlanChangeRoutes(
 		},
 		{
 			params: accountParamsSchema,
+			query: empty,
 			parse: "none",
 			detail: detail(`${base}/current`, "currentPlanChange", result.nullable()),
 		},
@@ -181,12 +187,12 @@ export function registerPlanChangeRoutes(
 				),
 			};
 		},
-		{ params, parse: "none", detail: detail(item, "getPlanChange") },
+		{ params, query: empty, parse: "none", detail: detail(item, "getPlanChange") },
 	);
 	for (const [path, kind, operation] of [
 		[`${item}/resume`, "resume", "resumePlanChange"],
-
 		[`${review}/reconcile`, "reconcile", "reconcilePlanChange"],
+		[`${review}/dismiss`, "dismiss", "dismissPlanChange"],
 	] as const) {
 		app.post(
 			path,
@@ -197,7 +203,7 @@ export function registerPlanChangeRoutes(
 					account: params.billingAccountId,
 					actor: requireActor(request.headers),
 				}),
-			{ params, parse: "none", detail: detail(path, operation) },
+			{ params, query: empty, parse: "none", detail: detail(path, operation) },
 		);
 	}
 	app.get(
@@ -219,6 +225,7 @@ export function registerPlanChangeRoutes(
 		},
 		{
 			params,
+			query: empty,
 			parse: "none",
 			detail: detail(
 				review,

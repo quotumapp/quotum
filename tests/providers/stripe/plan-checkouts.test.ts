@@ -3,7 +3,9 @@ import type { Attempt } from "../../../src/db/repository/plan-checkouts";
 import {
 	marker,
 	matchesSubscription,
+	planCheckout,
 	receipt,
+	safeCheckoutUrl,
 	verifiedStart,
 } from "../../../src/providers/stripe/plan-checkouts";
 
@@ -84,7 +86,13 @@ describe("Stripe plan checkout evidence", () => {
 	it("returns a redirect only to the opening actor for a currently open receipt", () => {
 		const link = "https://checkout.stripe.test/example";
 		expect(receipt(checkout, "buyer", link)).toMatchObject({ canResume: true, url: link });
+		expect(receipt(checkout, "buyer", "https://checkout.stripe.com/c/pay/cs_123").url).toBe(
+			"https://checkout.stripe.com/c/pay/cs_123",
+		);
 		expect(receipt(checkout, "buyer", "javascript:alert()").url).toBeNull();
+		expect(receipt(checkout, "buyer", "https://evil.example/session").url).toBeNull();
+		expect(safeCheckoutUrl("https://user:pass@checkout.stripe.com/c/pay/cs_123")).toBeNull();
+		expect(safeCheckoutUrl("https://checkout.stripe.com/c/pay/cs\n123")).toBeNull();
 		expect(receipt(checkout, "other", link)).toMatchObject({ canResume: false, url: null });
 		expect(receipt({ ...checkout, status: "requires_review" }, "buyer", link).url).toBeNull();
 		expect(JSON.stringify(receipt(checkout))).not.toMatch(
@@ -160,5 +168,208 @@ describe("Stripe plan checkout evidence", () => {
 		expect(verifiedStart(trial, free, { ...trialing, trial_end: 604899 })).toBe(false);
 		expect(verifiedStart(trial, free, { ...trialing, status: "paused" })).toBe(false);
 		expect(verifiedStart(checkout, free, trialing)).toBe(false);
+	});
+
+	it("passes reloaded row to review() on bindCustomer mismatch and catch recovery_failed", async () => {
+		const makeStore = (initial: Attempt, concurrent: Attempt) => {
+			let current = initial;
+			let gets = 0;
+			return {
+				get: async () => {
+					gets += 1;
+					if (gets === 1) return initial;
+					return current;
+				},
+				bindCustomer: async () => {
+					current = concurrent;
+					return false;
+				},
+				update: async (target: Attempt, status: Attempt["status"], reason?: string | null) => {
+					if (
+						target.status === current.status &&
+						target.stripe_customer === current.stripe_customer &&
+						target.session_id === current.session_id
+					) {
+						current = { ...current, status, reason: reason ?? null };
+					}
+					return current;
+				},
+				audit: async () => {},
+			};
+		};
+		const initial: Attempt = {
+			...checkout,
+			status: "creating",
+			stripe_customer: null,
+			session_id: null,
+			subscription_id: null,
+			invoice_id: null,
+			created_at: new Date().toISOString(),
+		};
+		const concurrent: Attempt = { ...initial, stripe_customer: "cus_other" };
+		const store = makeStore(initial, concurrent);
+		const mismatch = await planCheckout(
+			{
+				dependencies: {
+					config: { accountIdentity: "acct_example" },
+					client: {
+						prices: {
+							retrieve: async () => ({
+								id: "price_team",
+								active: true,
+								product: "prod_team",
+								currency: "usd",
+								unit_amount: 1500,
+								recurring: { interval: "month", interval_count: 1, usage_type: "licensed" },
+							}),
+						},
+					},
+					repository: { readStripeClock: async () => new Date() },
+				} as never,
+				store: store as never,
+				success: checkout.terms.success,
+				cancel: checkout.terms.cancel,
+				customer: async () => "cus_example",
+				activate: async () => {},
+			},
+			{ kind: "resume", id: checkout.id, account: checkout.account, actor: checkout.actor },
+		);
+		expect(mismatch.status).toBe("requires_review");
+
+		// Catch recovery_failed uses reloaded row whose session_id changed concurrently
+		const oldOpen: Attempt = {
+			...checkout,
+			status: "open",
+			session_id: "cs_old",
+			created_at: new Date(Date.now() - 3_700_000).toISOString(),
+		};
+		const refreshed: Attempt = { ...oldOpen, status: "processing", session_id: "cs_new" };
+		const catchStore = makeStore(oldOpen, refreshed);
+		const caught = await planCheckout(
+			{
+				dependencies: {
+					config: { accountIdentity: "acct_example" },
+					client: {
+						retrieveCheckoutSession: async () => {
+							await catchStore.bindCustomer();
+							throw new Error("Stripe down");
+						},
+					},
+					repository: { readStripeClock: async () => new Date() },
+				} as never,
+				store: catchStore as never,
+				success: checkout.terms.success,
+				cancel: checkout.terms.cancel,
+				customer: async () => "cus_example",
+				activate: async () => {},
+			},
+			{ kind: "reconcile", id: checkout.id, account: checkout.account, actor: "operator" },
+		);
+		expect(caught.status).toBe("requires_review");
+	});
+
+	it("validates operator dismiss preconditions and is idempotent", async () => {
+		let current: Attempt = {
+			...checkout,
+			status: "requires_review",
+			session_id: null,
+			subscription_id: null,
+		};
+		let sessionStatus = "expired";
+		let subStatus = "canceled";
+		let audits = 0;
+		const store = {
+			get: async () => current,
+			audit: async () => {
+				audits += 1;
+			},
+			update: async (_target: Attempt, status: Attempt["status"], reason?: string | null) => {
+				current = { ...current, status, reason: reason ?? null };
+				return current;
+			},
+		};
+		const ctx = (
+			hasOpenSession: boolean,
+			overrides?: Partial<{
+				retrieveCheckoutSession: () => Promise<unknown>;
+				retrieveSubscription: () => Promise<unknown>;
+			}>,
+		) => ({
+			dependencies: {
+				config: { accountIdentity: "acct_example" },
+				client: {
+					findPlanCheckoutSessions: async () => (hasOpenSession ? ["cs_found"] : []),
+					retrieveCheckoutSession:
+						overrides?.retrieveCheckoutSession ??
+						(async () => ({
+							status: sessionStatus,
+							subscription: sessionStatus === "complete" ? "sub_live" : undefined,
+						})),
+					retrieveSubscription:
+						overrides?.retrieveSubscription ?? (async () => ({ status: subStatus })),
+				},
+				repository: { readStripeClock: async () => new Date() },
+			} as never,
+			store: store as never,
+			success: checkout.terms.success,
+			cancel: checkout.terms.cancel,
+			customer: async () => "cus_example",
+			activate: async () => {},
+		});
+		const cmd = {
+			kind: "dismiss" as const,
+			id: checkout.id,
+			account: checkout.account,
+			actor: "op",
+		};
+
+		current = { ...checkout, status: "open" };
+		await expect(planCheckout(ctx(false), cmd)).rejects.toMatchObject({
+			code: "PLAN_CHECKOUT_NOT_REVIEWABLE",
+			status: 409,
+		});
+
+		current = { ...checkout, status: "requires_review", session_id: null, subscription_id: null };
+		sessionStatus = "open";
+		await expect(planCheckout(ctx(true), cmd)).rejects.toMatchObject({
+			code: "PLAN_CHECKOUT_ACTIVE_IN_PROVIDER",
+			status: 409,
+		});
+
+		sessionStatus = "complete";
+		subStatus = "active";
+		await expect(planCheckout(ctx(true), cmd)).rejects.toMatchObject({
+			code: "PLAN_CHECKOUT_ACTIVE_IN_PROVIDER",
+			status: 409,
+		});
+
+		// Stripe 404 on session lookup is treated as absent and allows dismissal
+		const notFound = Object.assign(new Error("No such checkout.session"), {
+			statusCode: 404,
+			code: "resource_missing",
+		});
+		expect(
+			await planCheckout(
+				ctx(true, {
+					retrieveCheckoutSession: async () => {
+						throw notFound;
+					},
+				}),
+				cmd,
+			),
+		).toMatchObject({ status: "failed" });
+		expect(audits).toBeGreaterThanOrEqual(4);
+		expect(await planCheckout(ctx(false), cmd)).toMatchObject({ status: "failed" });
+
+		// incomplete_expired subscription does not block dismissal
+		current = {
+			...checkout,
+			status: "requires_review",
+			session_id: null,
+			subscription_id: "sub_exp",
+		};
+		sessionStatus = "complete";
+		subStatus = "incomplete_expired";
+		expect(await planCheckout(ctx(true), cmd)).toMatchObject({ status: "failed" });
 	});
 });
