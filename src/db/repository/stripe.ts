@@ -49,7 +49,7 @@ import {
 	recordCheckoutPromotionInTx,
 	reversePromotionRedemptionsForPurchaseInTx,
 } from "./promotions";
-import { creditCheckout } from "./purchases";
+import { creditCheckout, unavailablePurchase } from "./purchases";
 import { executeOne, executeRows, jsonb } from "./query";
 import { advanceServicePeriod } from "./refund-requests";
 import { processedStripeRecordingResult, skippedStripeRecordingResult } from "./results";
@@ -1032,6 +1032,9 @@ p.key AS plan_key,
 				});
 				return skippedStripeRecordingResult();
 			}
+			// Reversal uses the provider product's credit count. A gift product
+			// cannot back a credit allocation, even for a previously accepted quote.
+			if (credit && !(storeProduct.credit_amount > 0)) unavailablePurchase();
 			if (storeProduct.product_type !== input.purchaseKind) {
 				await recordStripeSkippedEventInTransaction(tx, projectId, {
 					eventType: input.eventType,

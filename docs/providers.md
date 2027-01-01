@@ -395,8 +395,8 @@ resubscription starts without the previous token's trial.
 For [add-ons and credit packs](subscriptions.md#buy-add-ons-and-credit-packs)
 use the hosted Checkout settings below. Verify read access to Prices, open
 invoices, customer subscriptions, expanded Checkout line items and the
-PaymentIntent. In sandbox test completion, expiry, duplicate delivery, an
-unpaid return, a refund and recovery after an interrupted browser session.
+PaymentIntent with its latest Charge. In sandbox test completion, expiry, duplicate delivery, an
+unpaid return, refunds before and after fulfillment, and recovery after an interrupted browser session.
 An add-on uses a separate subscription. A pack uses payment mode and the
 existing consumable ledger.
 

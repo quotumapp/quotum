@@ -313,7 +313,9 @@ export function verifiedCredit(row: Attempt, session: Record<string, unknown>) {
 		items = object(session.line_items);
 	const detail = Array.isArray(items.data) && items.data.length === 1 ? object(items.data[0]) : {};
 	const price = object(detail.price),
-		intent = object(session.payment_intent);
+		intent = object(session.payment_intent),
+		charge = object(intent.latest_charge);
+	const refunded = charge.amount_refunded;
 	const currency = row.terms.currency.toLowerCase();
 	const total = session.amount_total;
 	if (
@@ -327,23 +329,48 @@ export function verifiedCredit(row: Attempt, session: Record<string, unknown>) {
 		!row.stripe_customer ||
 		id(session.customer) !== row.stripe_customer ||
 		session.payment_status !== "paid" ||
+		session.currency !== currency ||
+		typeof total !== "number" ||
+		!Number.isSafeInteger(total) ||
+		total <= 0 ||
+		!id(intent) ||
+		intent.status !== "succeeded" ||
+		id(intent.customer) !== row.stripe_customer ||
+		intent.currency !== currency ||
+		intent.amount_received !== total ||
+		!id(charge) ||
+		id(charge.payment_intent) !== id(intent) ||
+		id(charge.customer) !== row.stripe_customer ||
+		charge.status !== "succeeded" ||
+		charge.paid !== true ||
+		charge.captured !== true ||
+		charge.currency !== currency ||
+		charge.amount !== total ||
+		charge.amount_captured !== total ||
+		typeof refunded !== "number" ||
+		!Number.isSafeInteger(refunded) ||
+		refunded < 0 ||
+		refunded > total ||
+		charge.refunded !== (refunded === total) ||
+		typeof charge.disputed !== "boolean" ||
+		typeof intent.created !== "number" ||
+		!Number.isSafeInteger(intent.created) ||
+		intent.created <= 0
+	)
+		return null;
+	// An intent can stay succeeded after reversal. A verified full refund
+	// closes even a mismatched order, without granting or holding the buyer.
+	if (charge.disputed) return "payment_disputed";
+	if (refunded === total) return "payment_refunded";
+	if (refunded > 0) return "payment_partially_refunded";
+	if (
 		!purchaseTotal(row, session) ||
 		items.has_more !== false ||
 		detail.quantity !== 1 ||
 		price.id !== line.price ||
 		id(price.product) !== line.product ||
 		price.unit_amount !== line.amount ||
-		price.currency !== currency ||
-		typeof total !== "number" ||
-		!id(intent) ||
-		intent.status !== "succeeded" ||
-		id(intent.customer) !== row.stripe_customer ||
-		intent.currency !== currency ||
-		intent.amount_received !== total ||
-		!id(intent.latest_charge) ||
-		typeof intent.created !== "number" ||
-		!Number.isSafeInteger(intent.created) ||
-		intent.created <= 0
+		price.currency !== currency
 	)
 		return null;
 	return {
@@ -497,6 +524,9 @@ export async function planCheckout(ctx: Context, cmd: CheckoutCommand) {
 			}
 			const verified = verifiedCredit(row, session);
 			if (!verified) return review("payment_mismatch");
+			if (verified === "payment_refunded")
+				return receipt(await store.update(row, "failed", verified));
+			if (typeof verified === "string") return review(verified);
 			await ctx.credit(verified, row.id);
 			return receipt(await store.get(row.id), cmd.actor);
 		}
@@ -523,6 +553,8 @@ export async function planCheckout(ctx: Context, cmd: CheckoutCommand) {
 	} catch (error) {
 		const current = await store.get(row.id);
 		if (finished(current.status)) return receipt(current, cmd.actor);
+		if (credit && error instanceof BillingError && error.code === "PURCHASE_UNAVAILABLE")
+			return review("credit_product_mismatch");
 		if (error instanceof BillingError && error.code === "PLAN_CHECKOUT_CONFLICT")
 			return review("conflicting_subscription");
 		if (age > 3600000) return review("recovery_failed");

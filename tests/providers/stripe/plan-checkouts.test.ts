@@ -205,7 +205,21 @@ describe("Stripe self-service credit evidence", () => {
 	};
 	const intent = {
 		id: "pi_credits",
-		latest_charge: { id: "ch_credits" },
+		latest_charge: {
+			id: "ch_credits",
+			customer: pack.stripe_customer,
+			payment_intent: "pi_credits",
+			currency: "usd",
+			status: "succeeded",
+			amount: 1500,
+			amount_captured: 1500,
+			amount_refunded: 0,
+			refunded: false,
+			captured: true,
+			paid: true,
+			disputed: false,
+			receipt_url: "private",
+		},
 		status: "succeeded",
 		customer: pack.stripe_customer,
 		amount_received: 1500,
@@ -232,7 +246,9 @@ describe("Stripe self-service credit evidence", () => {
 
 	it("requires exactly one matched item, session and successful payment for this buyer", () => {
 		const evidence = verifiedCredit(pack, paid);
-		expect(evidence?.payment_intent).toEqual({ id: intent.id, latest_charge: "ch_credits" });
+		expect(evidence).toMatchObject({
+			payment_intent: { id: intent.id, latest_charge: "ch_credits" },
+		});
 		expect(JSON.stringify(evidence)).not.toContain("private");
 		expect(verifiedCredit(checkout, paid)).toBeNull();
 		for (const override of [
@@ -263,6 +279,25 @@ describe("Stripe self-service credit evidence", () => {
 			...[
 				{ id: null },
 				{ latest_charge: null },
+				{ latest_charge: "ch_credits" },
+				...[
+					{ id: null },
+					{ payment_intent: "pi_other" },
+					{ customer: "cus_other" },
+					{ currency: "eur" },
+					{ status: "failed" },
+					{ amount: 1501 },
+					{ amount_captured: 1400 },
+					{ captured: false },
+					{ paid: false },
+					{ disputed: undefined },
+					{ refunded: true },
+					{ amount_refunded: 1500 },
+					{ amount_refunded: -1 },
+					{ amount_refunded: 1501 },
+					{ amount_refunded: 0.1 },
+					{ amount_refunded: null },
+				].map((change) => ({ latest_charge: { ...intent.latest_charge, ...change } })),
 				{ status: "processing" },
 				{ currency: "eur" },
 				{ created: 0 },
@@ -282,10 +317,14 @@ describe("Stripe self-service credit evidence", () => {
 		const exclusive = {
 			...taxed,
 			amount_total: 1650,
-			payment_intent: { ...intent, amount_received: 1650 },
+			payment_intent: {
+				...intent,
+				amount_received: 1650,
+				latest_charge: { ...intent.latest_charge, amount: 1650, amount_captured: 1650 },
+			},
 		};
-		expect(verifiedCredit(taxable, taxed)?.amount_total).toBe(1500);
-		expect(verifiedCredit(taxable, exclusive)?.amount_total).toBe(1650);
+		expect(verifiedCredit(taxable, taxed)).toMatchObject({ amount_total: 1500 });
+		expect(verifiedCredit(taxable, exclusive)).toMatchObject({ amount_total: 1650 });
 		expect(verifiedCredit(taxable, paid)).toBeNull();
 		expect(verifiedCredit(pack, taxed)).toBeNull();
 		expect(

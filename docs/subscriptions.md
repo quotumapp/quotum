@@ -101,7 +101,9 @@ Use `/v1/billing-accounts/{billingAccountId}/purchases` as the collection.
    review a new quote after `expired` or `failed` and route `requires_review`
    to [an operator](operations.md#review-a-purchase). Payment for a reserved
    pack uses the original quantity and expiry even if publication changed
-   while the buyer was in Checkout.
+   while the buyer was in Checkout. A fully refunded payment closes an
+   unfulfilled purchase without granting credits. Partial refunds and
+   disputes before fulfillment require review.
 
 The buyer selects one offer at a time. Additional quantities, automatic
 top-ups, gifts, trials and price adjustments use separate workflows.

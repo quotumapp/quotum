@@ -322,6 +322,18 @@ describe("StripeBillingClient", () => {
 		]);
 	});
 
+	it("expands Checkout items and the latest charge for credit fulfillment", async () => {
+		const { calls, client } = stripeFixture();
+		await client.retrieveCheckoutSession("cs_pack", true);
+		expect(calls).toEqual([
+			{
+				method: "checkout.sessions.retrieve",
+				sessionId: "cs_pack",
+				params: { expand: ["payment_intent.latest_charge", "line_items"] },
+			},
+		]);
+	});
+
 	it("retrieves subscriptions with latest invoice expansion", async () => {
 		const { calls, client } = stripeFixture();
 

@@ -83,7 +83,11 @@ using Stripe metadata. Metadata alone never grants paid access.
    total must equal the listed amount with inclusive tax or the listed
    amount plus exclusive tax. Shipping and discounts are unsupported.
    Compare the subscription and paid invoice for an add-on or the succeeded
-   PaymentIntent, charge and credit allocation for a pack.
+   PaymentIntent, charge and credit allocation for a pack. Check the captured
+   amount, refund total and dispute flag on the latest charge. A confirmed
+   full refund closes an unfulfilled receipt as `failed` with reason
+   `payment_refunded`. Partial refunds and disputes require review. Keep
+   credits unavailable until the evidence is consistent.
 2. Resolve the conflict on the original connection. Keep the purchase on
    hold if the evidence is ambiguous. With the same credentials and an
    attributable `X-Billing-Actor`, `POST /reconcile` on that receipt.

@@ -127,7 +127,7 @@ function products(pid: string, selected?: string, owner?: { id: string; account:
       JOIN products prod ON prod.project_id=sp.project_id AND prod.id=sp.product_id AND prod.active
       WHERE sp.provider='stripe' AND sp.channel='web' AND sp.external_price_id<>'' AND sp.external_product_id<>''
         AND offers.currency=upper(sp.currency) AND offers.amount=sp.price_amount AND offers.amount BETWEEN 1 AND 9007199254740991
-        AND ((offers.kind='credit_pack' AND prod.type='consumable' AND sp.billing_period='one_time')
+        AND ((offers.kind='credit_pack' AND prod.type='consumable' AND prod.credit_amount>0 AND sp.billing_period='one_time')
            OR (offers.kind='addon' AND prod.type='subscription' AND sp.billing_period=offers.interval AND sp.billing_period_count=offers.count))
       ORDER BY offers.kind,offers.key,offers.version,offers.currency
     `;

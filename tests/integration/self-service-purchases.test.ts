@@ -97,7 +97,20 @@ function paidPack() {
 		amount_subtotal: 499,
 		payment_intent: {
 			id: "pi_once",
-			latest_charge: "ch_once",
+			latest_charge: {
+				id: "ch_once",
+				customer,
+				payment_intent: "pi_once",
+				currency: "usd",
+				status: "succeeded",
+				amount: 499,
+				amount_captured: 499,
+				amount_refunded: 0,
+				captured: true,
+				paid: true,
+				refunded: false,
+				disputed: false,
+			},
 			customer,
 			status: "succeeded",
 			amount_received: 499,
@@ -545,6 +558,94 @@ localDescribe("self-service add-ons and credit packs", () => {
 		await ctx.sql`UPDATE plans SET active=false WHERE key='reports'`;
 		expect((await resume(r.id)).status).toBe("activated");
 	});
+	it("excludes a gift product bound to a credit pack even when the pack has a positive quantity", async () => {
+		await allow();
+		const q = await preview();
+		await ctx.sql`UPDATE products SET credit_amount=0 WHERE id IN
+			(SELECT product_id FROM store_products WHERE external_price_id='price_credits_10')`;
+		expect(await data(await send(base))).toEqual([]);
+		expect(await data(await send(admin, undefined, operator()))).toEqual([
+			{ ...addon, enabled: false },
+		]);
+		expect((await send(`${base}/preview`, pack)).status).toBe(409);
+		expect((await buy(q.quoteId)).status).toBe(409);
+		expect(fixture.stripe.checkoutSessionParams).toHaveLength(0);
+	});
+	it("does not allocate credits when a paid checkout points to a product that lost its credit backing", async () => {
+		await allow();
+		const q = await preview();
+		await buy(q.quoteId);
+		await ctx.sql`UPDATE products SET credit_amount=0 WHERE id IN
+			(SELECT product_id FROM store_products WHERE external_price_id='price_credits_10')`;
+		paidPack();
+		expect((await resume(q.quoteId)).status).toBe("requires_review");
+		expect(await allocations()).toHaveLength(0);
+	});
+	it("releases an unfulfilled checkout after a confirmed full refund even with a line mismatch", async () => {
+		await allow();
+		const q = await preview();
+		await buy(q.quoteId);
+		paidPack();
+		session.line_items = { has_more: false, data: [{ price: creditPrice, quantity: 2 }] };
+		expect((await resume(q.quoteId)).status).toBe("requires_review");
+		const payment = session.payment_intent as { latest_charge: Record<string, unknown> };
+		Object.assign(payment.latest_charge, { refunded: true, amount_refunded: 499 });
+		const result = await data(await send(`${operatorPath}/${q.quoteId}/reconcile`, {}, operator()));
+		expect(result.status).toBe("failed");
+		expect(
+			(await data(await send(`${operatorPath}/${q.quoteId}`, undefined, operator()))).reason,
+		).toBe("payment_refunded");
+		expect(await data(await send(`${base}/current`))).toBeNull();
+		expect(await allocations()).toHaveLength(0);
+		expect(await ctx.sql`SELECT id FROM purchases WHERE transaction_id='pi_once'`).toHaveLength(0);
+		expect(await data(await send(base))).toMatchObject([pack]);
+	});
+	it("does not credit a refunded or disputed charge even if the PaymentIntent succeeded", async () => {
+		await allow();
+		const q = await preview();
+		await buy(q.quoteId);
+		paidPack();
+		const payment = session.payment_intent as { latest_charge: Record<string, unknown> };
+		payment.latest_charge.amount_refunded = 200;
+		expect((await resume(q.quoteId)).status).toBe("requires_review");
+		const path = `${operatorPath}/${q.quoteId}`;
+		const inspect = async () => data(await send(path, undefined, operator()));
+		const reconcile = async () => data(await send(`${path}/reconcile`, {}, operator()));
+		expect((await inspect()).reason).toBe("payment_partially_refunded");
+		Object.assign(payment.latest_charge, { disputed: true, amount_refunded: 0 });
+		expect((await reconcile()).status).toBe("requires_review");
+		expect((await inspect()).reason).toBe("payment_disputed");
+		Object.assign(payment.latest_charge, { disputed: false, refunded: true, amount_refunded: 499 });
+		expect((await reconcile()).status).toBe("failed");
+		expect(await allocations()).toHaveLength(0);
+	});
+	it("skips a late fulfillment task if Stripe already refunded the charge", async () => {
+		await allow();
+		const q = await preview();
+		await buy(q.quoteId);
+		paidPack();
+		const payment = session.payment_intent as { latest_charge: Record<string, unknown> };
+		Object.assign(payment.latest_charge, { refunded: true, amount_refunded: 499 });
+		const stripe = fixture.projectProviderServices.acme?.stripeBillingService;
+		if (!stripe) throw new Error("Missing Stripe fixture");
+		await stripe.handleVerifiedAppEvent(
+			stripeEvent(
+				"refund.created",
+				stripeRefundObject({
+					charge: "ch_once",
+					payment_intent: "pi_once",
+					created: now + 15,
+					metadata: { billingAccountId: account, productKey: "echo_credits_10" },
+				}),
+				"evt_early_refund",
+			),
+		);
+		await task(q.quoteId);
+		expect((await data(await send(`${base}/${q.quoteId}`))).status).toBe("failed");
+		expect((await data(await buy(q.quoteId))).status).toBe("failed");
+		expect(await allocations()).toHaveLength(0);
+	});
+
 	it("quarantines mismatched paid evidence, audits reconciliation and credits only after a fresh verified read", async () => {
 		await allow();
 		await ctx.sql`INSERT INTO webhook_endpoints(project_id,url,event_types,secret_envelope,created_by,idempotency_key,request_hash)

@@ -82,7 +82,9 @@ A publisher with the usual production step-up can enable **Plans → Add-on
 purchases** for a fixed, public Stripe add-on and **Top-ups → Credit pack
 purchases** for a consumable one-time offer. The add-on must have one
 flat recurring price, no trial and account-level benefits. Both kinds
-need a published Stripe web price and product mapping.
+need a published Stripe web price and product mapping. A credit pack
+requires a consumable product with a positive credit amount so refunds
+can reverse its allocation. Zero-credit gift products are ineligible.
 
 Use `GET /v1/admin/catalog/purchases` with project and operator credentials
 to find exact targets. Add `X-Billing-Actor` and POST a decision such as
