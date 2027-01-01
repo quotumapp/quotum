@@ -312,6 +312,22 @@ localDescribe("provider customer unlinks", () => {
 		expect(await context.sql`SELECT id FROM provider_customer_unlinks`).toHaveLength(0);
 
 		await context.sql`DELETE FROM provider_operations WHERE idempotency_key = 'op-1'`;
+		// A paused self-service Stripe trial is stored expired locally, yet still holds the link.
+		await context.sql`
+			UPDATE subscriptions SET status = 'expired', provider_status = 'paused',
+				expires_at = now() - interval '1 day'
+			WHERE external_subscription_id = 'sub_live'
+		`;
+		expect(await blockedBy()).toEqual({
+			status: 409,
+			code: "PROVIDER_CUSTOMER_LINK_IN_USE",
+			blockers: [{ kind: "subscription", count: 1 }],
+		});
+
+		await context.sql`
+			UPDATE subscriptions SET provider_status = 'canceled'
+			WHERE external_subscription_id = 'sub_live'
+		`;
 		expect((await app.unlink("integration_user", "unlink-free", "cus_integration")).status).toBe(
 			201,
 		);

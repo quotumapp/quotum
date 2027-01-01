@@ -75,6 +75,7 @@ describe("provider customer unlinks", () => {
 		}
 		// A subscription Stripe has ended and a usage invoice that ended failed do not hold the link.
 		expect(blockers).toContain("s.status IN ('active', 'grace_period', 'billing_retry')");
+		expect(blockers).toContain("s.provider_status = 'paused'");
 		expect(blockers).not.toContain("'cancelled'");
 		// Nor does a top-up policy, which an operator has no way to switch off first.
 		expect(blockers).not.toContain("auto_topup_policies");

@@ -1488,3 +1488,52 @@ describe("stripeLiveReadOrder", () => {
 		expect(stripeLiveReadOrder(new Date(0))).toBe(0);
 	});
 });
+
+describe("paused self-service trial subscriptions", () => {
+	it("dates a trial-end pause to trialEnd, but keeps current_period_end after conversion", () => {
+		const trialStart = Math.floor(Date.parse("2026-05-01T00:00:00.000Z") / 1000);
+		const trialEnd = Math.floor(Date.parse("2026-05-08T00:00:00.000Z") / 1000);
+		const paidStart = Math.floor(Date.parse("2026-06-08T00:00:00.000Z") / 1000);
+		const paidEnd = Math.floor(Date.parse("2026-07-08T00:00:00.000Z") / 1000);
+		const metadata = {
+			billingAccountId: "user_1",
+			externalProductId: "prod_premium",
+			externalPriceId: "price_premium_monthly",
+			quotumPlanCheckoutId: "11111111-2222-4333-8444-555555555555",
+		};
+
+		const trialPaused = normalizeStripeSubscription({
+			eventId: "evt_trial_paused",
+			eventType: "customer.subscription.paused",
+			subscription: subscriptionFixture({
+				status: "paused",
+				metadata,
+				trial_start: trialStart,
+				trial_end: trialEnd,
+				items: {
+					data: [{ id: "si_123", current_period_start: trialStart, current_period_end: trialEnd }],
+				},
+			}),
+			now: new Date("2026-05-09T00:00:00.000Z"),
+		});
+		expect(trialPaused.subscriptionStatus).toBe("expired");
+		expect(trialPaused.expiresAt?.toISOString()).toBe("2026-05-08T00:00:00.000Z");
+
+		const paidLaterPaused = normalizeStripeSubscription({
+			eventId: "evt_paid_paused",
+			eventType: "customer.subscription.paused",
+			subscription: subscriptionFixture({
+				status: "paused",
+				metadata,
+				trial_start: trialStart,
+				trial_end: trialEnd,
+				items: {
+					data: [{ id: "si_123", current_period_start: paidStart, current_period_end: paidEnd }],
+				},
+			}),
+			now: new Date("2026-06-15T00:00:00.000Z"),
+		});
+		expect(paidLaterPaused.subscriptionStatus).toBe("expired");
+		expect(paidLaterPaused.expiresAt?.toISOString()).toBe("2026-07-08T00:00:00.000Z");
+	});
+});
