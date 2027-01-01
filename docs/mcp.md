@@ -784,6 +784,10 @@ outcomes. Usage history, usage series, referral history, entitlements, balances,
 subscriptions, purchases, refund requests and provider operation receipts are available through
 the read inventory. Live consume, track, reserve, confirm and release calls are not MCP tools.
 
+The merchant console's [plan change permissions](catalog.md#self-service-plan-changes)
+require publishing authority. MCP exposes no tool for toggling those permissions
+or approving a buyer's quote.
+
 Sandbox-to-production promotion uses three read-only catalog helpers. `compare_catalogs` takes
 `projectKey` only and compares both environments. `validate_catalog` requires `catalog.author` and
 one explicit target. `prepare_catalog_promotion` requires `catalog.author` and the production

@@ -63,6 +63,57 @@ An eligible trial or a period-end change returns `no_charge` with zero due now.
 An `estimate` is advisory. Clear it when the selection changes. Refresh the list
 after `409 PLAN_NOT_AVAILABLE` or `404 BILLING_PLAN_NOT_FOUND`.
 
+## Self-service plan changes
+
+Use a full project credential on your backend. Derive the billing account and
+`X-Billing-Actor` from the signed-in user's current billing role on every request.
+Account sessions can compare offers. Only the trusted backend can quote, confirm,
+read a receipt, resume payment or undo a downgrade.
+
+[Enable both versions](catalog.md#self-service-plan-changes). The buyer must have
+one active Stripe web base subscription on automatic collection. Both plans
+must be paid, with matching currencies, billing intervals and compatible flat
+prices. Preserve all licensed quantities. Active trials, discounts, tax rates,
+automatic tax, metered overage, outstanding invoices, conflicting grants, external
+schedules and pending changes can block a switch. The original renewal date stays
+fixed. A switch resets unused plan allowances and preserves purchased top-ups.
+
+Use `/v1/billing-accounts/{billingAccountId}` as the prefix below.
+
+1. Look for `changeEligible` on `GET /plans`. Use `changeBlockedReason` to explain
+   a disabled action. `checkoutEligible` applies only to a first subscription.
+   Copy the offer's `changeQuantities` unchanged into `quantities`.
+2. Send `POST /plan-changes/preview`, for example
+   `{"planKey":"team","version":2,"quantities":{"seats":7}}`. Include the same
+   private-plan and currency options used for discovery. Show the source and
+   destination versions, seats, currency, signed `prorationMinor`, `dueNowMinor`,
+   `recurringMinor`, interval, timing, allowance reset and quote expiry.
+   `quoted` lasts at most 15 minutes and ends by renewal.
+3. With explicit consent send `POST /plan-changes` with `{"quoteId":"…"}` and
+   a new `Idempotency-Key`. Reuse that key and body if the response is lost.
+   The buyer, local terms, live prices and provider state are checked again.
+   A stale quote needs a fresh preview and fresh consent.
+4. Recover via `GET /plan-changes/current` (one outstanding receipt or `null`)
+   or `GET /plan-changes/{changeId}`. A redirect cannot prove payment.
+   Refresh entitlements after `applied`. Treat `processing` as unresolved.
+   Send `requires_review` to [billing operations](operations.md#review-a-plan-change).
+
+An upgrade uses Stripe [pending updates](https://docs.stripe.com/billing/subscriptions/pending-updates)
+with immediate invoicing at the preview's proration time. Access stays on the
+original plan until a matching paid invoice and live subscription are verified.
+When `payment_required` and `canResume` are true, the original buyer can
+`POST /plan-changes/{changeId}/resume`. Redirect only to a returned HTTPS Stripe
+invoice URL. Keep it out of logs and storage. A voided, unapplied pending update
+can become `expired`. A definite provider rejection can become `failed`.
+
+A downgrade queues a Stripe schedule for renewal, with no immediate charge or
+proration. Wait for `scheduled`. While `canUndo` is true, any authorized billing
+manager can send `POST /plan-changes/{changeId}/undo` with a fresh idempotency
+key. `cancelled` means Quotum verified release of the change and the original
+subscription remains active. At renewal Quotum verifies payment, the new prices
+and quantities and releases its schedule. It never cancels the subscription to
+undo a change.
+
 ## Self-service plan checkout
 
 A merchant can [enable checkout for a published version](catalog.md#self-service-checkout).
@@ -71,7 +122,7 @@ It supports flat recurring prices, including licensed seats, with one currency a
 cadence and up to 20 lines. An offer can include a trial. Check `trialAvailable`,
 `trialRequiresPaymentMethod` and `trialEndBehavior`. A cardless trial can pause or
 cancel when the trial ends without a payment method. A paused subscription stops
-access and blocks a second purchase. Use the commercial flow for plan changes,
+access and blocks a second purchase. Use [plan changes](#self-service-plan-changes) for eligible switches and the commercial flow for
 promotions, add-ons and other pricing models. An entity session cannot buy a plan.
 
 1. Display a listed plan with `checkoutEligible: true` and preview the exact choice.

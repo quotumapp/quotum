@@ -17,6 +17,29 @@ import type {
 import { isUuid, requireNonBlank } from "./validation";
 import { workerRetryAtSql } from "./worker-clock";
 
+// Replay must not persist a pending update's payment link. Ordinary invoice
+// reads still need their links. Handle direct objects and signed event envelopes.
+export function withoutChangeLink(payload: Record<string, unknown>, verified = false) {
+	function strip(value: Record<string, unknown>) {
+		const latest = value.latest_invoice as Record<string, unknown> | null;
+		const result = { ...value };
+		if (verified || value.billing_reason === "subscription_update")
+			delete result.hosted_invoice_url;
+		if (
+			latest &&
+			typeof latest === "object" &&
+			(verified || latest.billing_reason === "subscription_update")
+		) {
+			const { hosted_invoice_url: _link, ...facts } = latest;
+			result.latest_invoice = facts;
+		}
+		return result;
+	}
+	const data = payload.data as { object?: Record<string, unknown> } | null;
+	return data?.object && typeof data.object === "object"
+		? { ...payload, data: { ...data, object: strip(data.object) } }
+		: strip(payload);
+}
 export async function recordStoreEventProcessingResult(
 	executor: QueryExecutor,
 	projectId: string,
@@ -73,7 +96,7 @@ export async function recordStoreEventProcessingResult(
 				${input.purchaseKind},
 				${input.processingStatus},
 				${input.processingError},
-				${jsonb(input.rawPayload)},
+				${jsonb(input.provider === "stripe" ? withoutChangeLink(input.rawPayload) : input.rawPayload)},
 				now(),
 				NULL,
 				NULL
@@ -180,7 +203,7 @@ export async function recordStoreEventProcessingResult(
 			${input.purchaseKind},
 			${input.processingStatus},
 			${input.processingError},
-			${jsonb(input.rawPayload)},
+			${jsonb(input.provider === "stripe" ? withoutChangeLink(input.rawPayload) : input.rawPayload)},
 			now(),
 			NULL,
 			NULL
@@ -305,6 +328,7 @@ export async function recordStripeSkippedEventInTransaction(
 }
 
 /** Internal worker tasks for a single checkout or payment setup. */
+export const changeTask = "quotum.plan_change.reconcile";
 export const checkoutTask = "quotum.plan_checkout.reconcile";
 export const paymentSetupReconcileEventType = "quotum.payment_setup.reconcile";
 
@@ -361,12 +385,15 @@ export async function enqueueStoreEventForReplay(
 				? eventData?.object?.metadata?.quotumPaymentSetupId
 				: null;
 	const checkoutId = input.eventType === checkoutTask ? input.rawPayload.checkoutId : null;
+	const changeId = input.eventType === changeTask ? input.rawPayload.changeId : null;
 	const eventCustomer =
-		input.provider === "stripe" && typeof checkoutId === "string" && isUuid(checkoutId)
-			? drizzleSql`(SELECT customer_id FROM plan_checkouts WHERE project_id = ${projectId} AND id = ${checkoutId}::uuid)`
-			: input.provider === "stripe" && typeof setupId === "string" && isUuid(setupId)
-				? drizzleSql`(SELECT customer_id FROM payment_setup_sessions WHERE project_id = ${projectId} AND id = ${setupId}::uuid)`
-				: drizzleSql`NULL`;
+		input.provider === "stripe" && typeof changeId === "string" && isUuid(changeId)
+			? drizzleSql`(SELECT customer_id FROM plan_changes WHERE project_id=${projectId} AND id=${changeId}::uuid)`
+			: input.provider === "stripe" && typeof checkoutId === "string" && isUuid(checkoutId)
+				? drizzleSql`(SELECT customer_id FROM plan_checkouts WHERE project_id = ${projectId} AND id = ${checkoutId}::uuid)`
+				: input.provider === "stripe" && typeof setupId === "string" && isUuid(setupId)
+					? drizzleSql`(SELECT customer_id FROM payment_setup_sessions WHERE project_id = ${projectId} AND id = ${setupId}::uuid)`
+					: drizzleSql`NULL`;
 	const inserted = await executeOne<{ id: string }>(
 		executor,
 		drizzleSql`
@@ -377,7 +404,7 @@ export async function enqueueStoreEventForReplay(
 			VALUES (
 				${projectId}, ${input.provider}, ${input.channel}, ${input.externalEventId},
 				${eventFingerprint}, ${input.eventType}, ${input.transactionId}, 'pending',
-				${jsonb(input.rawPayload)}, COALESCE(${nextAttemptAt}, now()), ${eventCustomer}
+				${jsonb(input.provider === "stripe" ? withoutChangeLink(input.rawPayload) : input.rawPayload)}, COALESCE(${nextAttemptAt}, now()), ${eventCustomer}
 			)
 			ON CONFLICT ${conflictTarget} DO NOTHING
 			RETURNING id

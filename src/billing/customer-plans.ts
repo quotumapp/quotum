@@ -47,6 +47,68 @@ function blocked(state: PlanSnapshot, plan: Plan, connected: boolean) {
 	if (!hasPrices(plan)) return state.selected ? "currency_unavailable" : "price_unavailable";
 	return null;
 }
+
+function changeOffer(state: PlanSnapshot, plan: Plan, action: string, reason: string | null) {
+	const sub = state.current;
+	const seats = Object.fromEntries(
+		state.items.flatMap((i) =>
+			i.component_kind === "licensed" && i.feature_key
+				? [[i.feature_key, i.quantity] as const]
+				: [],
+		),
+	);
+	const denied = (reason: string) => ({
+		changeEligible: false,
+		changeBlockedReason: reason,
+		changeQuantities: {} as Record<string, number>,
+	});
+	if (!sub || reason || !["upgrade", "downgrade"].includes(action))
+		return denied(reason ?? "not_a_change");
+	if (!sub.permission || !plan.changePermission) return denied("changes_disabled");
+	if (state.pendingChange || state.pendingCheckout) return denied("pending_change");
+	if (
+		!sub.eligible ||
+		!sub.customer ||
+		!sub.renewal ||
+		state.protectedGrant ||
+		!plan.eligible ||
+		plan.prices.length > 20 ||
+		(action === "upgrade" ? plan.upgrade !== "always_invoice" : plan.downgrade !== "none")
+	)
+		return denied("unsupported_terms");
+	const prices = plan.prices;
+	if (
+		!prices.some((p) => p.amount > 0) ||
+		!state.items.some((i) => i.amount > 0) ||
+		prices.length !== state.items.length
+	)
+		return denied("incompatible_prices");
+	for (const p of prices) {
+		const i = state.items.find(
+			(i) => i.component_kind === p.component_kind && i.feature_key === p.feature_key,
+		);
+		if (
+			!i?.price ||
+			!p.store_id ||
+			!p.external_product_id ||
+			i.model !== "flat" ||
+			p.model !== "flat" ||
+			i.currency.toUpperCase() !== p.currency.toUpperCase() ||
+			i.interval !== p.interval ||
+			i.count !== p.count ||
+			p.interval !== prices[0]?.interval ||
+			p.count !== prices[0]?.count
+		)
+			return denied("incompatible_prices");
+		if (
+			i.quantity < p.minimum_quantity ||
+			(p.maximum_quantity !== null && i.quantity > p.maximum_quantity) ||
+			(p.component_kind === "base" && i.quantity !== 1)
+		)
+			return denied("incompatible_quantities");
+	}
+	return { changeEligible: true, changeBlockedReason: null, changeQuantities: seats };
+}
 export function describePlan(state: PlanSnapshot, plan: Plan, connected: boolean) {
 	const sub = state.current;
 	const current =
@@ -70,7 +132,9 @@ export function describePlan(state: PlanSnapshot, plan: Plan, connected: boolean
 	const missingDate = mode === "period_end" && !sub?.renewal;
 	const priced = hasPrices(plan);
 	return {
+		...changeOffer(state, plan, action, reason),
 		checkoutEligible: !!(
+			!state.pendingChange &&
 			action === "activate" &&
 			plan.enabled &&
 			plan.eligible &&
@@ -138,6 +202,10 @@ export function quoteRequest(
 		licensed.some((l) => !l.featureKey || !Object.hasOwn(quantities, l.featureKey))
 	)
 		throw new InvalidRequestError("Provide the licensed quantities for this plan");
+	if (offer.changeEligible && canonicalJson(quantities) !== canonicalJson(offer.changeQuantities)) {
+		offer.changeEligible = false;
+		offer.changeBlockedReason = "incompatible_quantities";
+	}
 	const current = state.current;
 	const target = plan.prices.flatMap((p) =>
 		p.component_kind !== "metered_overage" && p.external_price_id
@@ -163,7 +231,9 @@ export function quoteRequest(
 	// Include the original subscription quantities and renewal date. They affect
 	// proration even if the customer requested the same target and seat count.
 	const fingerprint = canonicalJson({
-		plan,
+		plan: current
+			? { ...plan, enabled: undefined, permission: undefined }
+			: { ...plan, changePermission: undefined, upgrade: undefined, downgrade: undefined },
 		current: current ?? null,
 		items: state.items,
 		selected: state.selected ?? null,

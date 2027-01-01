@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type Stripe from "stripe";
 import { planReads } from "../../src/app/plan-routes";
 import { BillingError } from "../../src/billing/errors";
@@ -7,6 +7,7 @@ import { erasureKeyFromBase64 } from "../../src/shared/erasure-digest";
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
+import { stripeEvent } from "./helpers/fake-provider-clients";
 import {
 	createLocalPostgresContext,
 	describeLocalPostgres,
@@ -18,6 +19,7 @@ import {
 	seedPhase3CatalogMigration,
 	seedPhase3ControlCatalog,
 } from "./helpers/phase3-fixtures";
+import { runStoreEventReplayWorkerOnce } from "./helpers/worker-fixture";
 
 const localDescribe = describeLocalPostgres(describe, describe.skip);
 const account = "migration-stripe",
@@ -731,4 +733,441 @@ localDescribe("self-service plan checkout", () => {
 		expect(result.id).toBe(data.id);
 		expect(stripe.checkoutSessionParams).toHaveLength(1);
 	});
+});
+
+localDescribe("self-service plan changes", () => {
+	const base = `${trusted()}/plan-changes`,
+		admin = "/v1/admin/catalog/plan-changes";
+	const actor = (name = "buyer", key = "change-one") => ({
+		...fixture.authHeaders(),
+		"x-billing-actor": name,
+		"idempotency-key": key,
+	});
+	const operator = () => ({
+		...actor(),
+		"x-billing-operator-key": "billing-integration-operator-key",
+	});
+	const select = { ...request, quantities: { licensed_seats: 7 } };
+	const enable = (version: number, enabled = true) =>
+		send(admin, { planKey, version, enabled }, operator());
+	const quote = async () => success(await send(`${base}/preview`, select, actor()));
+	const confirm = (quoteId: string) => send(base, { quoteId }, actor());
+	const customer = "cus_migration-stripe",
+		external = "sub_migrate_stripe";
+	const renewal = Math.floor(Date.now() / 1000) + 86400 * 20;
+	const price = (id: string) => ({
+		id,
+		active: true,
+		product: id.replace("price_", "prod_"),
+		currency: "usd",
+		billing_scheme: "per_unit",
+		unit_amount: id.includes("v1")
+			? id.endsWith("base")
+				? 1000
+				: 100
+			: id.endsWith("base")
+				? 1500
+				: 150,
+		recurring: { interval: "month", interval_count: 1, usage_type: "licensed" },
+	});
+	const lines = (v: number) =>
+		["base", "seats"].map((kind) => ({
+			id: `si_migrate_${kind}`,
+			quantity: kind === "base" ? 1 : 7,
+			price: price(`price_migrate_v${v}_${kind}`),
+			current_period_end: renewal,
+			current_period_start: renewal - 2592000,
+		}));
+	let sub: Record<string, unknown>, due: number, calls: Stripe.SubscriptionUpdateParams[];
+	const invoice = (status: string) => ({
+		id: "in_switch",
+		created: Math.floor(Date.now() / 1000),
+		billing_reason: "subscription_update",
+		subscription: external,
+		customer,
+		status,
+		amount_due: due,
+		amount_paid: status === "paid" ? due : 0,
+		amount_remaining: status === "paid" ? 0 : due,
+		currency: "usd",
+		hosted_invoice_url: "https://invoice.stripe.com/i/pay",
+	});
+	beforeAll(async () => {
+		ctx = await createLocalPostgresContext();
+	});
+	afterAll(async () => {
+		await ctx.sql.close();
+	});
+	beforeEach(async () => {
+		await resetAndSeedIntegrationData(ctx.sql);
+		await seedPhase3ControlCatalog(ctx.sql);
+		await seedPhase3CatalogMigration(ctx.sql);
+		await linkStripeCustomer(ctx.sql, account);
+		await ctx.sql`UPDATE subscriptions SET current_period_end=to_timestamp(${renewal}) WHERE external_subscription_id='sub_migrate_stripe'`;
+		fixture = createIntegrationApp(ctx);
+		due = 425;
+		calls = [];
+		sub = {
+			id: external,
+			customer,
+			currency: "usd",
+			status: "active",
+			created: renewal - 2592000,
+			items: { data: lines(1) },
+			metadata: { billingAccountId: account },
+			collection_method: "charge_automatically",
+			latest_invoice: { id: "in_before", status: "paid", amount_remaining: 0, customer },
+		};
+		Object.assign(fixture.stripe.client, {
+			prices: { retrieve: async (id: string) => price(id) },
+			retrieveSubscription: async () => sub,
+			previewPlanInvoice: async (i: Stripe.InvoiceCreatePreviewParams) => ({
+				amount_due: due,
+				starting_balance: 0,
+				collection_method: "charge_automatically",
+				due_date: null,
+				automatic_tax: { enabled: false },
+				customer,
+				currency: "usd",
+				lines: {
+					data: [-75, 500].map((amount) => ({
+						amount,
+						period: { start: i.subscription_details?.proration_date },
+						parent: { subscription_item_details: { proration: true, subscription: external } },
+					})),
+				},
+			}),
+			updateSubscription: async (_: string, p: Stripe.SubscriptionUpdateParams) => {
+				calls.push(p);
+				Object.assign(sub, {
+					metadata: { billingAccountId: account, ...p.metadata },
+					pending_update: { subscription_items: lines(2) },
+					latest_invoice: invoice("open"),
+				});
+				throw Error("Response lost");
+			},
+		});
+		await success(await enable(2));
+	});
+	it("requires both permissions, preserved seats and a fresh quote", async () => {
+		expect((await send(`${base}/preview`, select, actor())).status).toBe(409);
+		expect(await success(await send(admin, undefined, operator()))).toContainEqual({
+			planKey,
+			version: 1,
+			sourceOnly: true,
+			enabled: false,
+		});
+		await success(await enable(1));
+		expect((await send(`${base}/preview`, request, actor())).status).toBe(409);
+		const q = await quote();
+		expect(q).toMatchObject({
+			status: "quoted",
+			action: "upgrade",
+			sourceVersion: 1,
+			recurringMinor: 2550,
+			prorationMinor: 425,
+			dueNowMinor: 425,
+		});
+		expect((await send(base, { quoteId: q.id }, actor("other"))).status).toBe(403);
+		due = 444;
+		expect((await confirm(q.id)).status).toBe(409);
+		due = 425;
+		await success(await enable(1, false));
+		expect((await confirm(q.id)).status).toBe(409);
+		expect(calls).toHaveLength(0);
+	});
+	it("recovers a lost update response, keeps old access until payment, and pins exactly once", async () => {
+		await success(await enable(1));
+		const q = await quote();
+		const r = await success(await confirm(q.id));
+		expect(r).toMatchObject({ status: "payment_required", canResume: true, url: null });
+		expect(calls[0]).toMatchObject({
+			proration_date: Date.parse(q.effectiveAt) / 1000,
+			payment_behavior: "pending_if_incomplete",
+			proration_behavior: "always_invoice",
+		});
+		await success(await enable(2, false));
+		expect(await success(await confirm(q.id))).toEqual(r);
+		const path = `${base}/${q.id}/resume`;
+		expect((await send(path, {}, actor("second"))).status).toBe(403);
+		expect((await success(await send(path, {}, actor()))).url).toBe(
+			"https://invoice.stripe.com/i/pay",
+		);
+		expect(
+			(await success(await send(`${base}/current`, undefined, actor("second")))).canResume,
+		).toBe(false);
+		const version = async () =>
+			(
+				await ctx.sql`SELECT v.version FROM subscriptions s JOIN plan_versions v ON v.id=s.plan_version_id WHERE s.external_subscription_id='sub_migrate_stripe'`
+			)[0]?.version;
+		expect(await version()).toBe(1);
+		Object.assign(sub, {
+			items: { data: lines(2) },
+			pending_update: null,
+			latest_invoice: invoice("paid"),
+		});
+		const applied = await success(await send(path, {}, actor()));
+		expect(applied.status).toBe("applied");
+		expect(await version()).toBe(2);
+		expect(
+			await ctx.sql`SELECT 1 FROM billing_invoices WHERE raw_payload::text LIKE '%invoice.stripe.com%'`,
+		).toHaveLength(0);
+		expect(
+			await ctx.sql`SELECT 1 FROM store_events WHERE raw_payload::text LIKE '%invoice.stripe.com%'`,
+		).toHaveLength(0);
+		const delayed = stripeEvent(
+			"invoice.payment_failed",
+			{
+				...invoice("open"),
+				period_start: renewal - 2592000,
+				period_end: renewal,
+				metadata: {
+					billingAccountId: account,
+					externalProductId: "prod_migrate_v1_base",
+					externalPriceId: "price_migrate_v1_base",
+				},
+			},
+			"evt_old_failure",
+			Math.floor(Date.now() / 1000) + 10,
+		);
+		fixture.stripe.setWebhookEvent(delayed);
+		expect(
+			(
+				await testRequest(fixture.app, "/v1/projects/acme/webhooks/stripe", {
+					method: "POST",
+					headers: { "content-type": "application/json", "stripe-signature": "t=1,v1=test" },
+					body: JSON.stringify(delayed),
+				})
+			).status,
+		).toBe(200);
+		await runStoreEventReplayWorkerOnce({
+			env: ctx.env,
+			repository: ctx.repository,
+			providers: {
+				stripe: fixture.projectProviderServices.acme?.stripeBillingService ?? null,
+				apple: null,
+				google: null,
+			},
+		});
+		expect(
+			await ctx.sql`SELECT id FROM subscriptions WHERE status='active' AND external_subscription_id='sub_migrate_stripe'`,
+		).toHaveLength(1);
+		expect(await success(await confirm(q.id))).toEqual(applied);
+		expect(calls).toHaveLength(1);
+		expect(await success(await send(`${base}/current`, undefined, actor()))).toBeNull();
+	});
+	it("blocks a trial, open invoices, discounts and external schedules without dispatch", async () => {
+		await success(await enable(1));
+		for (const field of [
+			{ trial_end: renewal },
+			{ discounts: ["di_1"] },
+			{ schedule: "sched_external" },
+			{ pending_update: {} },
+		]) {
+			const previous = sub;
+			sub = { ...sub, ...field };
+			expect((await send(`${base}/preview`, select, actor())).status).toBe(409);
+			sub = previous;
+		}
+		const q = await quote();
+		Object.assign(fixture.stripe.client, { hasOpenInvoice: async () => true });
+		expect((await confirm(q.id)).status).toBe(409);
+		expect(calls).toHaveLength(0);
+	});
+	it("closes a voided pending invoice, never stores its payment link and permits a fresh quote", async () => {
+		await success(await enable(1));
+		const q = await quote();
+		await success(await confirm(q.id));
+		const event = stripeEvent(
+			"customer.subscription.updated",
+			sub,
+			"evt_change_waiting",
+			Math.floor(Date.now() / 1000),
+		);
+		fixture.stripe.setWebhookEvent(event);
+		const webhook = () =>
+			testRequest(fixture.app, "/v1/projects/acme/webhooks/stripe", {
+				method: "POST",
+				headers: { "content-type": "application/json", "stripe-signature": "t=1,v1=test" },
+				body: JSON.stringify(event),
+			});
+		expect((await webhook()).status).toBe(200);
+		expect((await webhook()).status).toBe(200);
+		const replay = () =>
+			runStoreEventReplayWorkerOnce({
+				env: ctx.env,
+				repository: ctx.repository,
+				providers: {
+					stripe: fixture.projectProviderServices.acme?.stripeBillingService ?? null,
+					apple: null,
+					google: null,
+				},
+			});
+		await replay();
+		expect(
+			await ctx.sql`SELECT 1 FROM store_events WHERE raw_payload::text LIKE '%invoice.stripe.com%'`,
+		).toHaveLength(0);
+		expect((await success(await send(`${base}/current`, undefined, actor()))).status).toBe(
+			"payment_required",
+		);
+		Object.assign(sub, { pending_update: null, latest_invoice: invoice("void") });
+		await ctx.sql`UPDATE store_events SET next_attempt_at=now() WHERE event_type='quotum.plan_change.reconcile'`;
+		await replay();
+		expect((await success(await send(`${base}/${q.id}`, undefined, actor()))).status).toBe(
+			"expired",
+		);
+		expect(await success(await send(`${base}/current`, undefined, actor()))).toBeNull();
+		expect(calls).toHaveLength(1);
+		expect((await quote()).status).toBe("quoted");
+	});
+	it("quarantines a paid invoice with incorrect seats and emits only one review episode", async () => {
+		await success(await enable(1));
+		await ctx.sql`INSERT INTO webhook_endpoints(project_id,url,event_types,secret_envelope,created_by,idempotency_key,request_hash) SELECT id,'https://example.test/endpoint',ARRAY['plan_change.requires_review'],'{}','admin','alert',repeat('a',64) FROM projects WHERE key='acme'`;
+		const q = await quote();
+		await success(await confirm(q.id));
+		Object.assign(sub, {
+			items: { data: lines(2).map((i) => ({ ...i, quantity: 8 })) },
+			pending_update: null,
+			latest_invoice: invoice("paid"),
+		});
+		const inspect = `/v1/admin/billing-accounts/${account}/plan-changes/${q.id}`;
+		for (let i = 0; i < 2; i++)
+			expect((await success(await send(`${inspect}/reconcile`, {}, operator()))).status).toBe(
+				"requires_review",
+			);
+		expect(
+			await ctx.sql`SELECT 1 FROM subscriptions s JOIN plan_versions v ON s.plan_version_id=v.id WHERE s.external_subscription_id='sub_migrate_stripe' AND v.version=1`,
+		).toHaveLength(1);
+		expect((await (await send(inspect, undefined, operator())).json()).data.reason).toBe(
+			"payment_unverified",
+		);
+		expect(
+			await ctx.sql`SELECT id FROM domain_events WHERE type='plan_change.requires_review'`,
+		).toHaveLength(1);
+	});
+	it("matches quarterly prices to Stripe three-month intervals on both versions", async () => {
+		await success(await enable(1));
+		await ctx.sql`UPDATE price_components SET billing_interval='quarter' WHERE plan_version_id IN (SELECT v.id FROM plan_versions v JOIN plans p ON v.plan_id=p.id WHERE p.key='migration-plan')`;
+		const quarterly = (p: ReturnType<typeof price>) => ({
+			...p,
+			recurring: { ...p.recurring, interval_count: 3 },
+		});
+		sub.items = { data: lines(1).map((line) => ({ ...line, price: quarterly(line.price) })) };
+		expect((await send(`${base}/preview`, select, actor())).status).toBe(409);
+		Object.assign(fixture.stripe.client, {
+			prices: { retrieve: async (id: string) => quarterly(price(id)) },
+		});
+		expect((await quote()).interval).toBe("quarter");
+	});
+	it("serializes competing quotes, and never dispatches after quote expiry", async () => {
+		await success(await enable(1));
+		const first = await quote();
+		await ctx.sql`UPDATE plan_changes SET expires_at=now() WHERE id=${first.id}`;
+		expect((await confirm(first.id)).status).toBe(409);
+		const [one, two] = await Promise.all([quote(), quote()]);
+		const results = await Promise.all([
+			confirm(one.id),
+			send(base, { quoteId: two.id }, actor("buyer", "second-key")),
+		]);
+		expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+		expect(calls).toHaveLength(1);
+	});
+	it.each(["undo", "renewal"])(
+		"verifies a downgrade and handles %s without cancelling",
+		async (outcome) => {
+			await ctx.sql`UPDATE plan_versions SET tier_rank=5 WHERE version=2`;
+			await success(await enable(1));
+			let releases = 0;
+			const remote = {
+				id: "sub_sched_x",
+				status: "active",
+				customer,
+				subscription: external,
+				metadata: { quotum_schedule: "" },
+				current_phase: { start_date: renewal - 2592000, end_date: renewal },
+				phases: [{ start_date: renewal - 2592000, end_date: renewal, items: lines(1) }],
+				end_behavior: "release",
+			};
+			Object.assign(fixture.stripe.client, {
+				schedules: {
+					create: async (params: Stripe.SubscriptionScheduleCreateParams) => {
+						expect(params.from_subscription).toBe(external);
+						sub.schedule = remote.id;
+						return remote;
+					},
+					update: async (id: string, params: Stripe.SubscriptionScheduleUpdateParams) => {
+						expect(id).toBe(remote.id);
+						expect(params.proration_behavior).toBe("none");
+						expect(params.phases).toHaveLength(2);
+						expect(params.phases?.[0]?.end_date).toBe(renewal);
+						expect(params.phases?.[1]?.start_date).toBe(renewal);
+						expect(params.phases?.[1]?.items).toContainEqual({
+							price: "price_migrate_v2_seats",
+							quantity: 7,
+						});
+						return Object.assign(remote, params);
+					},
+					retrieve: async () => remote,
+					release: async () => {
+						releases++;
+						sub.schedule = null;
+						return { ...remote, status: "released", released_subscription: external };
+					},
+				},
+			});
+			const q = await quote();
+			expect(q).toMatchObject({ action: "downgrade", dueNowMinor: 0, prorationMinor: 0 });
+			await success(await confirm(q.id));
+			const [job] = await ctx.repository.schedules.claim(1);
+			if (!job) throw Error("Missing schedule");
+			await fixture.projectProviderServices.acme?.stripeBillingService?.processSchedule?.(job);
+			expect(remote.metadata.quotum_schedule).toBe(job.schedule_id);
+
+			const inspect = `/v1/admin/billing-accounts/${account}/plan-changes/${q.id}`;
+			expect((await success(await send(`${inspect}/reconcile`, {}, operator()))).status).toBe(
+				"scheduled",
+			);
+			if (outcome === "renewal") {
+				const clock = spyOn(Date, "now").mockReturnValue((renewal + 1) * 1000);
+				try {
+					const next = {
+						...invoice("paid"),
+						billing_reason: "subscription_cycle",
+						amount_due: 2550,
+						amount_paid: 2550,
+						created: renewal,
+					};
+					sub.items = {
+						data: lines(2).map((i) => ({
+							...i,
+							current_period_start: renewal,
+							current_period_end: renewal + 2592000,
+						})),
+					};
+					sub.latest_invoice = { ...next, status: "draft" };
+					expect((await success(await send(`${inspect}/reconcile`, {}, operator()))).status).toBe(
+						"processing",
+					);
+					expect(releases).toBe(0);
+					sub.latest_invoice = next;
+					expect((await success(await send(`${inspect}/reconcile`, {}, operator()))).status).toBe(
+						"applied",
+					);
+					expect(
+						await ctx.sql`SELECT 1 FROM subscription_changes WHERE id=${q.id} AND status='applied' AND change_kind='downgrade'`,
+					).toHaveLength(1);
+					expect(releases).toBe(1);
+				} finally {
+					clock.mockRestore();
+				}
+				return;
+			}
+			for (let i = 0; i < 2; i++)
+				expect(
+					(await success(await send(`${base}/${q.id}/undo`, {}, actor("manager", "undo")))).status,
+				).toBe("cancelled");
+			expect(releases).toBe(1);
+			expect(calls).toHaveLength(0);
+		},
+	);
 });

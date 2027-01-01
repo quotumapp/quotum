@@ -326,6 +326,7 @@ export interface RecordStripeCreditPurchaseProjectionInput {
 
 export interface RecordStripeSubscriptionProjectionInput {
 	verifiedCheckoutId?: string;
+	verifiedPlanChangeId?: string;
 	billingAccountId: string | null;
 	stripeCustomerId: string | null;
 	stripeSubscriptionId: string;

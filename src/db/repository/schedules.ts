@@ -209,6 +209,13 @@ export async function queueSchedules(
 		tx,
 		sql`SELECT s.id FROM subscriptions s JOIN customers c ON s.project_id=c.project_id AND s.customer_id=c.id WHERE c.project_id=${p} AND c.billing_account_id=${a} ORDER BY s.id FOR UPDATE OF s`,
 	);
+	if (
+		await executeOne(
+			tx,
+			sql`SELECT 1 FROM plan_changes r JOIN customers c ON c.project_id=r.project_id AND c.id=r.customer_id WHERE c.project_id=${p} AND c.billing_account_id=${a} AND r.status IN ('processing','payment_required','scheduled','requires_review')`,
+		)
+	)
+		scheduleConflict("Resolve the active plan change first");
 	const currentFacts = await facts(tx, p, a);
 	if (currentFacts.revision !== context.revision)
 		throw new BillingError("Schedule state changed", "COMMERCIAL_PREVIEW_STALE", 409);

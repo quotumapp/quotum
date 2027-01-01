@@ -43,6 +43,7 @@ import {
 import { meterLimitScopeConflicts } from "./meter-limit-scope-guards";
 import { isEndedSubscriptionStatus, upsertPurchase, upsertSubscription } from "./mutations";
 import { parseNullableNonnegativeInteger, parseStripeWebStoreProductRow } from "./parsers";
+import { applyChange, changeGate } from "./plan-changes";
 import { claimActivation, pinActivation } from "./plan-checkouts";
 import { planTrialUsedSql } from "./plan-grants";
 import {
@@ -55,6 +56,7 @@ import { processedStripeRecordingResult, skippedStripeRecordingResult } from "./
 import {
 	recordStoreEventProcessingResult,
 	recordStripeSkippedEventInTransaction,
+	withoutChangeLink,
 } from "./store-events";
 import {
 	giftNotOnSale,
@@ -1211,8 +1213,13 @@ p.key AS plan_key,
 
 	async recordStripeSubscriptionAndEnqueueProjection(
 		project: ProjectInstanceContext,
-		input: RecordStripeSubscriptionProjectionInput,
+		raw: RecordStripeSubscriptionProjectionInput,
 	): Promise<StripeRecordingResult> {
+		const input = {
+			...raw,
+			rawPayload: withoutChangeLink(raw.rawPayload, !!raw.verifiedPlanChangeId),
+		};
+
 		return await this.skipOnIdentityConflict(
 			project,
 			{
@@ -1289,7 +1296,12 @@ p.key AS plan_key,
 				input.stripeSubscriptionId,
 			);
 
-			if (existingSubscription !== null && isStripeInvoiceEvent(input)) {
+			const change =
+				existingSubscription || input.verifiedPlanChangeId
+					? await changeGate(tx, projectId, resolved.id, input)
+					: null;
+			if (change === "hold") return skippedStripeRecordingResult();
+			if (!change && existingSubscription !== null && isStripeInvoiceEvent(input)) {
 				return await recordExistingSubscriptionInvoice(tx, projectId, {
 					customerId: resolved.id,
 					billingAccountId: resolved.billing_account_id,
@@ -1301,9 +1313,10 @@ p.key AS plan_key,
 			// A new subscription needs a mapping that is on sale. An existing one keeps following its
 			// recorded product and price after that mapping is retired, so a renewal, a cancellation
 			// or a reconciliation still applies instead of being skipped.
-			const activation = input.verifiedCheckoutId
-				? await claimActivation(tx, project, resolved.id, input)
-				: null;
+
+			const activation =
+				change ??
+				(input.verifiedCheckoutId ? await claimActivation(tx, project, resolved.id, input) : null);
 			const storeProduct = activation
 				? await getRecordedStripeStoreProduct(tx, projectId, {
 						storeProductId: activation.store,
@@ -1512,7 +1525,8 @@ p.key AS plan_key,
 				updateProduct: true,
 				identityError: `Stripe subscription identity mismatch for subscription ${input.stripeSubscriptionId}`,
 			});
-			if (activation) await pinActivation(tx, projectId, subscriptionRecordId, activation.id);
+			if (change) await applyChange(tx, projectId, subscriptionRecordId, change.id);
+			else if (activation) await pinActivation(tx, projectId, subscriptionRecordId, activation.id);
 			await materializeSubscriptionAllocations(tx, {
 				preservePlanVersion: !!activation,
 				projectId,

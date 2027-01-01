@@ -674,6 +674,9 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 				}
 				return subscription;
 			},
+			async hasOpenInvoice() {
+				return false;
+			},
 			async listCustomerSubscriptions(customerId: string) {
 				calls.push(`listCustomerSubscriptions:${customerId}`);
 				return [...createdSubscriptions.values()].filter(

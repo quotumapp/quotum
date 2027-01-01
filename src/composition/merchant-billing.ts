@@ -289,6 +289,14 @@ export function createMerchantBillingPort(
 				);
 			case "catalog":
 				return ok(await repo.getPublishedCatalog(project));
+			case "catalog.plan-changes":
+				return ok(await repo.planChanges.scope(project).permissions());
+			case "catalog.plan-changes.set":
+				return ok(
+					await repo.planChanges
+						.scope(project)
+						.permission(parse(planCheckoutPermission, command.body), actor),
+				);
 			case "catalog.self-service":
 				return ok(await repo.planCheckouts.scope(project).permissions());
 			case "catalog.self-service.set":

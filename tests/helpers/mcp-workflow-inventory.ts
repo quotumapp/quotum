@@ -296,6 +296,12 @@ export const BILLING_OPERATION_COVERAGE = {
 	licenses: configurationRead("licenses"),
 	"contracts.terminate": billingAction("contracts.terminate"),
 	contracts: configurationRead("contracts"),
+	"catalog.plan-changes": excluded(
+		"Merchant console reads plan change permissions for current and subscribed versions.",
+	),
+	"catalog.plan-changes.set": excluded(
+		"Publishing authority controls customer subscription changes in the merchant console.",
+	),
 	"catalog.self-service": excluded(
 		"Merchant console reads the account purchase switch for the published version.",
 	),

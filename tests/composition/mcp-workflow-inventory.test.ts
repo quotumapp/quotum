@@ -312,7 +312,7 @@ function configurationResourcesFromSchema(): readonly string[] {
 
 describe("merchant console MCP workflow inventory", () => {
 	it("pins every committed /api operation and resolves billing paths from the operation table", () => {
-		expect(openApiOperations).toHaveLength(167);
+		expect(openApiOperations).toHaveLength(169);
 		expect(openApiOperations.length).toBeGreaterThan(0);
 		expect(new Set(openApiRoutes).size).toBe(openApiRoutes.length);
 		const billingRoutes = openApiOperations
@@ -392,7 +392,9 @@ describe("merchant console MCP workflow inventory", () => {
 			if (
 				[
 					"catalog.self-service",
+					"catalog.plan-changes",
 					"catalog.self-service.set",
+					"catalog.plan-changes.set",
 					"schedules.retry",
 					"invoices.details",
 					"invoices.preferences",
@@ -463,6 +465,8 @@ describe("merchant console MCP workflow inventory", () => {
 			([, coverage]) => coverage.kind === "excluded",
 		);
 		expect(billingExcluded.map(([operation]) => operation).sort()).toEqual([
+			"catalog.plan-changes",
+			"catalog.plan-changes.set",
 			"catalog.self-service",
 			"catalog.self-service.set",
 			"invoices.details",

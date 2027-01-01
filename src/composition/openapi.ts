@@ -353,12 +353,13 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		);
 	if (
 		route.path.startsWith("/v1/billing-accounts/") &&
-		route.path.includes("/plan-checkouts") &&
+		(route.path.includes("/plan-checkouts") || route.path.includes("/plan-changes")) &&
 		!mutation
 	)
 		headers.push(header("X-Billing-Actor", true, { type: "string", minLength: 1, maxLength: 200 }));
 	if (route.path.startsWith("/v1/") && mutation) {
 		const actor =
+			route.path.includes("/plan-changes") ||
 			route.path.includes("/plan-checkouts") ||
 			route.path.endsWith("/catalog/self-service") ||
 			route.path.endsWith("/schedule-operations/:operationId/retry") ||
@@ -380,6 +381,8 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		const paddleCheckout = route.path.endsWith("/providers/paddle/checkout-sessions");
 		const stripeCheckout = route.path.endsWith("/providers/stripe/checkout-sessions");
 		const idempotent =
+			(route.path.startsWith("/v1/billing-accounts/") &&
+				(route.path.endsWith("/plan-changes") || route.path.endsWith("/undo"))) ||
 			route.path.endsWith("/plan-checkouts") ||
 			route.path.endsWith("/schedule-operations/:operationId/retry") ||
 			route.path.endsWith("/invoice-actions") ||

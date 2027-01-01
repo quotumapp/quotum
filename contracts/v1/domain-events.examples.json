@@ -546,6 +546,24 @@
     }
   },
   {
+    "description": "A plan change needs operator review.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2026-10-21T08:10:00.000Z",
+      "data": {
+        "changeId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e56",
+        "planKey": "pro",
+        "reason": "conflicting_subscription"
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e65",
+      "occurredAt": "2026-10-21T08:10:00.000Z",
+      "projectKey": "acme",
+      "type": "plan_change.requires_review",
+      "version": 1
+    }
+  },
+  {
     "description": "A checkout needs operator review.",
     "event": {
       "billingAccountId": "user_42",

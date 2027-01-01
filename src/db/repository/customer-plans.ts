@@ -9,6 +9,11 @@ import { executeOne, executeRows } from "./query";
 import { selectWebCurrency } from "./web-currency";
 
 interface Subscription {
+	sourceKey: string;
+	sourceVersion: number;
+	identity: string | null;
+	permission: string | null;
+	eligible: boolean;
 	id: string;
 	external: string;
 	customer: string | null;
@@ -24,6 +29,9 @@ interface Subscription {
 	pendingAt: string | Date | null;
 }
 interface Plan {
+	changePermission: string | null;
+	upgrade: string;
+	downgrade: string;
 	key: string;
 	name: string;
 	id: string;
@@ -56,6 +64,12 @@ interface Plan {
 	}>;
 }
 interface ActiveItem {
+	price: string;
+	amount: number;
+	currency: string;
+	interval: string;
+	count: number;
+	model: string;
 	component_kind: string;
 	feature_key: string | null;
 	provider_subscription_item_id: string;
@@ -79,10 +93,15 @@ export class CustomerPlanRepository extends RepositoryModule {
 				grant: string | null;
 				protectedGrant: boolean;
 				pendingCheckout: boolean;
+				pendingChange: boolean;
 			}>(
 				tx,
 				sql`
 					SELECT c.id,
+						EXISTS(SELECT 1
+						FROM plan_changes r
+						WHERE r.project_id=c.project_id AND r.customer_id=c.id
+						    AND r.status IN ('processing','payment_required','scheduled','requires_review')) AS "pendingChange",
 						EXISTS (
 							SELECT 1 FROM plan_grants g
 							WHERE g.project_id = c.project_id AND g.customer_id = c.id
@@ -111,7 +130,41 @@ export class CustomerPlanRepository extends RepositoryModule {
 			const subscriptions = await executeRows<Subscription>(
 				tx,
 				sql`
-					SELECT s.id, s.external_subscription_id AS external, s.provider, s.status AS state,
+						SELECT s.id, s.provider_account_id AS identity, v.version AS "sourceVersion", (SELECT key
+						FROM plans
+						WHERE project_id=s.project_id AND id=v.plan_id) AS "sourceKey",
+						(SELECT CASE WHEN enabled THEN id::text END
+						FROM plan_change_permissions
+						WHERE project_id=s.project_id AND plan_version_id=v.id
+						ORDER BY id DESC LIMIT 1) AS permission,
+						(coalesce(s.provider_status,'active')='active' AND s.channel='web' AND s.auto_renew
+						    AND s.current_period_end>now() AND (s.trial_end_at IS NULL OR s.trial_end_at<=now())
+						    AND s.provider_schedule_id IS NULL
+						  AND NOT EXISTS(SELECT 1 FROM billing_invoices inv
+						    WHERE inv.project_id=s.project_id
+						      AND inv.customer_id=s.customer_id
+						      AND inv.status IN ('open','uncollectible','payment_failed'))
+						  AND NOT EXISTS(SELECT 1 FROM payment_setup_sessions setup
+						    WHERE setup.project_id=s.project_id
+						      AND setup.customer_id=s.customer_id
+						      AND setup.status IN ('creating','awaiting_customer','applying_default','needs_attention'))
+						  AND NOT EXISTS(SELECT 1 FROM provider_operations op
+						    WHERE op.project_id=s.project_id
+						      AND op.billing_account_id=${account}
+						      AND op.provider='stripe' AND op.status IN ('prepared','in_flight','reconciling','requires_review'))
+						  AND NOT EXISTS(SELECT 1 FROM plan_items pi
+						    WHERE pi.project_id=s.project_id
+						      AND pi.plan_version_id=v.id
+						      AND (pi.allocation_scope='entity' OR pi.overage_policy='allowed'))
+						  AND NOT EXISTS(SELECT 1 FROM price_components pc
+						    WHERE pc.project_id=s.project_id
+						      AND pc.plan_version_id=v.id
+						      AND pc.component_kind='metered_overage')
+						  AND NOT EXISTS(SELECT 1 FROM catalog_migration_jobs j
+						    WHERE j.project_id=s.project_id
+						      AND j.subscription_id=s.id
+						      AND j.status IN ('pending','processing','waiting_provider'))) AS eligible,
+						s.external_subscription_id AS external, s.provider, s.status AS state,
 						s.cancel_at_period_end AS cancelling, s.current_period_end::text AS renewal,
 						s.plan_version_id::text AS version, v.tier_rank AS rank, s.updated_at::text AS updated,
 						v.visibility = 'customer_specific' AS "privatePlan",
@@ -159,7 +212,12 @@ export class CustomerPlanRepository extends RepositoryModule {
 			const plans = await executeRows<Plan>(
 				tx,
 				sql`
-					SELECT p.key, p.name, v.id::text AS id, v.version, v.tier_rank AS rank,
+						SELECT p.key, p.name, v.id::text AS id, v.version, v.tier_rank AS rank,
+						    v.upgrade_proration_behavior AS upgrade,v.downgrade_proration_behavior AS downgrade,
+						(SELECT CASE WHEN enabled THEN id::text END
+						FROM plan_change_permissions
+						WHERE project_id=p.project_id AND plan_version_id=v.id
+						ORDER BY id DESC LIMIT 1) AS "changePermission",
 						v.trial_days AS days, v.trial_requires_payment_method AS card,
 						v.trial_end_behavior AS "trialEnd",
 						coalesce(perm.enabled, false) AS enabled, perm.id::text AS permission,
@@ -168,7 +226,7 @@ export class CustomerPlanRepository extends RepositoryModule {
 								AND (it.allocation_scope = 'entity' OR it.overage_policy = 'allowed')
 						) AS eligible,
 						${planTrialUsedSql(pid, sql`${owner.id}::uuid`, sql`p.id`)} AS used,
-            EXISTS (${meterLimitScopeConflictQuery({
+						EXISTS (${meterLimitScopeConflictQuery({
 							projectId: pid,
 							customer: { customerId: owner.id },
 							planVersionId: sql`v.id`,
@@ -209,12 +267,19 @@ export class CustomerPlanRepository extends RepositoryModule {
 				`,
 			);
 			const current = subscriptions[0];
-			const items =
-				current && target !== undefined
-					? await executeRows<ActiveItem>(
-							tx,
-							sql`
-								SELECT i.provider_subscription_item_id,pc.component_kind,f.key AS feature_key,i.quantity
+			const items = current
+				? await executeRows<ActiveItem>(
+						tx,
+						sql`
+								SELECT i.provider_subscription_item_id, i.currency, i.unit_amount_minor::float8 AS amount,
+								    pc.billing_interval AS interval,pc.billing_interval_count AS count,pc.pricing_model AS model,
+								(SELECT sp.external_price_id
+								FROM provider_price_bindings b
+								JOIN store_products sp ON sp.project_id=b.project_id AND sp.id=b.store_product_id
+								WHERE b.project_id=i.project_id AND b.price_component_id=pc.id AND b.provider='stripe'
+								    AND upper(sp.currency)=upper(i.currency)
+								ORDER BY b.id DESC LIMIT 1) AS price,
+								pc.component_kind,f.key AS feature_key,i.quantity
 								FROM subscription_items i JOIN price_components pc ON pc.project_id=i.project_id AND pc.id=i.price_component_id
 								LEFT JOIN plan_items pi ON pi.project_id=pc.project_id AND pi.id=pc.plan_item_id
 								LEFT JOIN features f ON f.project_id=pi.project_id AND f.id=pi.feature_id
@@ -222,8 +287,8 @@ export class CustomerPlanRepository extends RepositoryModule {
 									AND i.provider_subscription_item_id IS NOT NULL AND pc.component_kind IN ('base','licensed')
 								ORDER BY i.id
 							`,
-						)
-					: [];
+					)
+				: [];
 			return {
 				current,
 				items,
@@ -234,6 +299,7 @@ export class CustomerPlanRepository extends RepositoryModule {
 				grant: owner.grant,
 				protectedGrant: owner.protectedGrant,
 				pendingCheckout: owner.pendingCheckout,
+				pendingChange: owner.pendingChange,
 				includePrivate,
 				selected,
 			};
