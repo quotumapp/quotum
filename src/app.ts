@@ -26,6 +26,7 @@ import {
 } from "./app/provider-services";
 import { registerReferralRoutes } from "./app/referral-routes";
 import { registerRefundRoutes } from "./app/refund-routes";
+import { registerRenewalChangeRoutes } from "./app/renewal-change-routes";
 import {
 	projectSelectorRejectedError,
 	queryHasCallerProjectSelector,
@@ -613,6 +614,7 @@ export function createApp({
 	});
 	registerPlanRoutes(app, getRepository(), providerRegistry);
 	registerPlanCheckoutRoutes(app, getRepository(), providerRegistry);
+	registerRenewalChangeRoutes(app, getRepository(), providerRegistry, billingMetrics);
 	registerPlanChangeRoutes(app, getRepository(), providerRegistry, billingMetrics);
 	registerSessionManagement(app, getRepository(), createMeteringLimiter());
 	registerInsightsRoutes({

@@ -392,6 +392,10 @@ resubscription starts without the previous token's trial.
 
 ## Stripe
 
+For [renewal controls](subscriptions.md#cancel-or-resume-renewal) the connection
+must be able to list, read and update subscriptions. Verify subscription updates
+and period-end cancellation delivery in sandbox before enabling the feature.
+
 Before enabling [self-service plan checkout](subscriptions.md#self-service-plan-checkout),
 configure hosted Checkout success and cancel URLs on your connection. Include
 `{CHECKOUT_SESSION_ID}` in the success URL. Ensure the credential can read Prices,
@@ -691,7 +695,7 @@ unlink is refused while any of this work is open:
 | --- | --- |
 | `subscription` | A Stripe subscription in `active`, `grace_period` or `billing_retry`. One that Stripe has ended (`cancelled`, `expired`) does not hold it, even with paid time left. |
 | `provider_operation` | A Stripe provider operation in `prepared`, `in_flight`, `reconciling` or `requires_review`. |
-| `plan_change` | A pending plan change in `processing`, `payment_required`, `scheduled` or `requires_review`. |
+| `plan_change` | A pending plan change in `processing`, `payment_required`, `scheduled` or `requires_review`, or a renewal change in `processing` or `requires_review`. |
 | `plan_checkout` | A self-service plan checkout in `creating`, `open`, `processing` or `requires_review`. |
 | `payment_setup` | A hosted payment setup that is neither `completed` nor `expired`. |
 | `auto_topup_job` | An automatic top-up job in `pending`, `processing` or `requires_review`. |

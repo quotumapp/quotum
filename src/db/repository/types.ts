@@ -325,6 +325,7 @@ export interface RecordStripeCreditPurchaseProjectionInput {
 }
 
 export interface RecordStripeSubscriptionProjectionInput {
+	verifiedRenewalId?: string;
 	verifiedCheckoutId?: string;
 	verifiedPlanChangeId?: string;
 	invoiceCreatedAt?: Date;

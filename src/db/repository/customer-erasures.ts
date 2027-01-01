@@ -526,6 +526,7 @@ async function previewOf(
 			SELECT table_name, count FROM (
 				SELECT 'provider_customers' AS table_name, count(*) AS count FROM provider_customers
 					WHERE project_id = ${projectId} AND customer_id = ${customer.id}
+				UNION ALL SELECT 'renewal_changes',count(*) FROM renewal_changes WHERE project_id=${projectId} AND customer_id=${customer.id}
 				UNION ALL SELECT 'plan_changes',count(*) FROM plan_changes WHERE project_id=${projectId} AND customer_id=${customer.id}
 				UNION ALL SELECT 'plan_checkouts', count(*) FROM plan_checkouts WHERE project_id=${projectId} AND customer_id=${customer.id}
 				UNION ALL SELECT 'checkout_requests', count(*) FROM checkout_requests
@@ -600,7 +601,9 @@ async function erasureBlockers(
 				WHERE a.project_id = ${projectId} AND a.billing_account_id = ${customer.billing_account_id}
 					AND a.status = 'executing'
 				UNION ALL
-				SELECT 6, 'subscription_change', count(*) + (SELECT count(*) FROM plan_changes WHERE project_id=${projectId} AND customer_id=${customer.id} AND status IN ('processing','payment_required','scheduled','requires_review'))+ (SELECT count(*) FROM subscription_schedule_steps st WHERE st.project_id=${projectId} AND st.billing_account_id=${customer.billing_account_id} AND status NOT IN ('completed','released','cancelled') AND NOT EXISTS(SELECT 1 FROM subscription_schedule_steps newer WHERE newer.project_id=st.project_id AND newer.schedule_id=st.schedule_id AND newer.id>st.id))
+				SELECT 6, 'subscription_change', count(*)
+					+ (SELECT count(*) FROM renewal_changes WHERE project_id=${projectId} AND customer_id=${customer.id} AND status IN ('processing','requires_review'))
+					+ (SELECT count(*) FROM plan_changes WHERE project_id=${projectId} AND customer_id=${customer.id} AND status IN ('processing','payment_required','scheduled','requires_review'))+ (SELECT count(*) FROM subscription_schedule_steps st WHERE st.project_id=${projectId} AND st.billing_account_id=${customer.billing_account_id} AND status NOT IN ('completed','released','cancelled') AND NOT EXISTS(SELECT 1 FROM subscription_schedule_steps newer WHERE newer.project_id=st.project_id AND newer.schedule_id=st.schedule_id AND newer.id>st.id))
 				FROM subscription_changes sc
 				WHERE sc.project_id = ${projectId} AND sc.customer_id = ${customer.id}
 					AND sc.status IN ('pending', 'processing')

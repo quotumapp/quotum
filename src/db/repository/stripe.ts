@@ -53,6 +53,7 @@ import {
 import { executeOne, executeRows, jsonb } from "./query";
 import { advanceServicePeriod } from "./refund-requests";
 import { processedStripeRecordingResult, skippedStripeRecordingResult } from "./results";
+import { guardCommercialWrite } from "./self-service";
 import {
 	recordStoreEventProcessingResult,
 	recordStripeSkippedEventInTransaction,
@@ -407,6 +408,7 @@ export class StripeBillingRepository extends RepositoryModule {
 		return await this.transaction(async (tx) => {
 			const projectId = project.projectInstanceId;
 			const customer = await ensureCustomer(tx, projectId, input.billingAccountId, null);
+			await guardCommercialWrite(tx, projectId, input.billingAccountId);
 			const planVersionId = input.planVersionId ?? null;
 			const selected = await selectWebCurrency(
 				tx,
@@ -1300,7 +1302,8 @@ p.key AS plan_key,
 				projectId,
 				input.stripeSubscriptionId,
 			);
-
+			if (input.verifiedRenewalId && !existingSubscription)
+				throw new Error("Missing renewal subscription");
 			const change =
 				existingSubscription || input.verifiedPlanChangeId
 					? await changeGate(tx, projectId, resolved.id, input)
@@ -1620,6 +1623,25 @@ p.key AS plan_key,
 					subscription: await readSubscriptionProjection(tx, projectId, subscriptionRecordId),
 				},
 			});
+			// Commit the receipt and the projected renewal flag together. A late poll must
+			// never overwrite a subsequent customer decision or complete a stale observation.
+			if (
+				input.verifiedRenewalId &&
+				!(await executeOne(
+					tx,
+					drizzleSql`
+						UPDATE renewal_changes r SET status='applied',reason=NULL,updated_at=now()
+						FROM subscriptions s
+						WHERE r.project_id=${projectId} AND r.id=${input.verifiedRenewalId} AND r.customer_id=${resolved.id}
+						 AND s.project_id=r.project_id AND s.id=r.subscription_id AND s.customer_id=r.customer_id
+						 AND s.id=${subscriptionRecordId} AND r.status IN ('processing','requires_review')
+						 AND s.cancel_at_period_end=((r.terms->'visible'->>'action')='cancel')
+						 AND s.current_period_end=(r.terms->>'periodEnd')::timestamptz
+						 AND s.status='active' RETURNING r.id
+					`,
+				))
+			)
+				throw new Error("Renewal no longer matches");
 			return processedStripeRecordingResult(resolved.billing_account_id, snapshot);
 		});
 	}

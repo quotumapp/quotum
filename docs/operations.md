@@ -4,6 +4,28 @@
 
 - Sources: [runtime](../src/runtime.ts), [migration runner](../src/migrate.ts), [HTTP app](../src/app.ts), [workers](../src/workers).
 
+## Review a renewal change
+
+Run store event replay and subscribe to signed `renewal_change.requires_review`
+events. Deduplicate delivery IDs. The `quotum.renewal_change.reconcile` task
+checks Stripe after a lost response without repeating the write. After two
+minutes of inconclusive reads the next check requests review. Monitor
+`billing_renewal_changes_total` by operation and result. This includes retries.
+
+1. Use full project and operator credentials to read
+   `GET /v1/admin/billing-accounts/{billingAccountId}/renewal-changes/{changeId}`.
+   Match the external subscription, original Stripe account, action and period.
+   Restore the original connection if it changed and process outstanding webhooks.
+2. Send `POST` to the same path with `/reconcile` appended and an
+   `X-Billing-Actor` identifying the reviewer. This records the reviewer and
+   checks the current Stripe state. Matching evidence applies the setting.
+   An unchanged setting in review closes as `failed`. If the period has passed,
+   matching terminal or later-period evidence closes the obsolete request as
+   `failed`. Check current access separately.
+3. Keep unresolved cases in review. Never retry a cancellation directly in
+   Stripe to settle a receipt. Refresh the subscription and seek fresh consent
+   for another change.
+
 ## Review a plan change
 
 Before opting in, run the subscription schedule and store event replay workers

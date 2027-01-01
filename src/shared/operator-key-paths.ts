@@ -21,7 +21,7 @@ export const operatorKeyPaths = {
 	/** Recovery and reconciliation actions in `src/app/admin-routes.ts`. */
 	admin: (path: string): boolean =>
 		ADMIN_OPERATOR_PATH_PATTERN.test(path) ||
-		/^\/v1\/admin\/billing-accounts\/[^/]+\/(?:plan-checkouts|plan-changes)\/[^/]+(?:\/reconcile)?$/.test(
+		/^\/v1\/admin\/billing-accounts\/[^/]+\/(?:plan-checkouts|plan-changes|renewal-changes)\/[^/]+(?:\/reconcile)?$/.test(
 			path,
 		),
 	/** Every catalog route, reads included; only the published catalog read stays project-keyed. */

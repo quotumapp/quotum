@@ -348,6 +348,7 @@ export async function recordStripeSkippedEventInTransaction(
 }
 
 /** Internal worker tasks for a single checkout or payment setup. */
+export const renewalTask = "quotum.renewal_change.reconcile";
 export const changeTask = "quotum.plan_change.reconcile";
 export const checkoutTask = "quotum.plan_checkout.reconcile";
 export const paymentSetupReconcileEventType = "quotum.payment_setup.reconcile";
@@ -406,14 +407,17 @@ export async function enqueueStoreEventForReplay(
 				: null;
 	const checkoutId = input.eventType === checkoutTask ? input.rawPayload.checkoutId : null;
 	const changeId = input.eventType === changeTask ? input.rawPayload.changeId : null;
+	const renewalId = input.eventType === renewalTask ? input.rawPayload.renewalId : null;
 	const eventCustomer =
-		input.provider === "stripe" && typeof changeId === "string" && isUuid(changeId)
-			? drizzleSql`(SELECT customer_id FROM plan_changes WHERE project_id=${projectId} AND id=${changeId}::uuid)`
-			: input.provider === "stripe" && typeof checkoutId === "string" && isUuid(checkoutId)
-				? drizzleSql`(SELECT customer_id FROM plan_checkouts WHERE project_id = ${projectId} AND id = ${checkoutId}::uuid)`
-				: input.provider === "stripe" && typeof setupId === "string" && isUuid(setupId)
-					? drizzleSql`(SELECT customer_id FROM payment_setup_sessions WHERE project_id = ${projectId} AND id = ${setupId}::uuid)`
-					: drizzleSql`NULL`;
+		input.provider === "stripe" && typeof renewalId === "string" && isUuid(renewalId)
+			? drizzleSql`(SELECT customer_id FROM renewal_changes WHERE project_id=${projectId} AND id=${renewalId}::uuid)`
+			: input.provider === "stripe" && typeof changeId === "string" && isUuid(changeId)
+				? drizzleSql`(SELECT customer_id FROM plan_changes WHERE project_id=${projectId} AND id=${changeId}::uuid)`
+				: input.provider === "stripe" && typeof checkoutId === "string" && isUuid(checkoutId)
+					? drizzleSql`(SELECT customer_id FROM plan_checkouts WHERE project_id = ${projectId} AND id = ${checkoutId}::uuid)`
+					: input.provider === "stripe" && typeof setupId === "string" && isUuid(setupId)
+						? drizzleSql`(SELECT customer_id FROM payment_setup_sessions WHERE project_id = ${projectId} AND id = ${setupId}::uuid)`
+						: drizzleSql`NULL`;
 	const inserted = await executeOne<{ id: string }>(
 		executor,
 		drizzleSql`

@@ -83,11 +83,13 @@ import {
 } from "../../db/repository/identity-conflicts";
 import type { ChangeStore } from "../../db/repository/plan-changes";
 import { type CheckoutStore, finished } from "../../db/repository/plan-checkouts";
+import type { RenewalStore } from "../../db/repository/renewal-changes";
 import type { ScheduleJob, ScheduleStore } from "../../db/repository/schedules";
 import {
 	changeTask,
 	checkoutTask,
 	paymentSetupReconcileEventType,
+	renewalTask,
 } from "../../db/repository/store-events";
 import { type BillingLogger, safelyLogWarn } from "../../observability/logger";
 import type { BillingCadenceUnit } from "../../shared/cadence";
@@ -143,6 +145,7 @@ import {
 	refundEventState,
 	resolveRefundPreview,
 } from "./refunds";
+import { type RenewalCommand, renewalChange } from "./renewal-changes";
 import {
 	assertSetupPlanEligible,
 	type SavedCardPlanContext,
@@ -262,6 +265,7 @@ interface StripeBillingRepositoryDependency
 		RefundRepositoryDependency {
 	readonly schedules?: ScheduleStore;
 	readonly planChanges?: ChangeStore;
+	readonly renewalChanges?: RenewalStore;
 	readonly planCheckouts?: CheckoutStore;
 	listStripeCatalog(): Promise<StripeCatalog>;
 
@@ -504,6 +508,26 @@ export class StripeBillingService
 {
 	constructor(private readonly dependencies: StripeBillingServiceDependencies) {}
 
+	async renewalChange(cmd: RenewalCommand) {
+		const store = this.dependencies.repository.renewalChanges;
+		if (!store) throw new BillingError("Renewal changes unavailable", "NOT_CONFIGURED", 503);
+		return renewalChange(
+			{
+				d: this.dependencies,
+				store,
+				apply: async (sub, id, startedAt) => {
+					const result = await this.recordProviderSubscription(
+						sub as unknown as Record<string, unknown>,
+						`renewal:${id}`,
+						startedAt,
+						{ verifiedRenewalId: id },
+					);
+					if (result.processingStatus !== "processed") throw new Error("Unverified renewal");
+				},
+			},
+			cmd,
+		);
+	}
 	async planChange(cmd: ChangeCommand) {
 		const store = this.dependencies.repository.planChanges;
 		if (!store) throw new BillingError("Changes unavailable", "NOT_CONFIGURED", 503);
@@ -514,13 +538,9 @@ export class StripeBillingService
 				draft: (a, i) => this.commercialPreviewDraft(a, i),
 				items: stripeChangeItems,
 				apply: async (sub, id, read) => {
-					const result = await this.recordProviderSubscription(
-						sub,
-						`change:${id}`,
-						read,
-						undefined,
-						id,
-					);
+					const result = await this.recordProviderSubscription(sub, `change:${id}`, read, {
+						verifiedPlanChangeId: id,
+					});
 					if (result.processingStatus !== "processed") throw new Error("Unverified change");
 				},
 			},
@@ -541,7 +561,9 @@ export class StripeBillingService
 				cancel: this.returnUrl(undefined, config.checkoutCancelUrl),
 				customer: (account) => this.getOrCreateCustomer(account, null),
 				activate: async (sub, id, readAt) => {
-					const result = await this.recordProviderSubscription(sub, `checkout:${id}`, readAt, id);
+					const result = await this.recordProviderSubscription(sub, `checkout:${id}`, readAt, {
+						verifiedCheckoutId: id,
+					});
 					if (result.processingStatus !== "processed") throw new Error("Activation unresolved");
 				},
 			},
@@ -2783,6 +2805,15 @@ export class StripeBillingService
 			throw new BillingError("Store event is not a Stripe web event", "INVALID_REQUEST", 400);
 		}
 
+		if (event.event_type === renewalTask) {
+			const receipt = await this.renewalChange({
+				kind: "poll",
+				id: String(event.raw_payload.renewalId),
+			});
+			return receipt.status === "processing"
+				? { status: "deferred", reason: "renewal_verification", retryDelayMs: 10000 }
+				: { status: "processed" };
+		}
 		if (event.event_type === changeTask) {
 			const r = await this.planChange({ kind: "poll", id: String(event.raw_payload.changeId) });
 			return ["processing", "scheduled", "payment_required"].includes(r.status)
@@ -2871,8 +2902,14 @@ export class StripeBillingService
 		subscription: Record<string, unknown>,
 		eventId: string,
 		readStartedAt?: Date,
-		verifiedCheckoutId?: string,
-		verifiedPlanChangeId?: string,
+		{
+			verifiedCheckoutId,
+			verifiedPlanChangeId,
+			verifiedRenewalId,
+		}: Pick<
+			RecordStripeSubscriptionProjectionInput,
+			"verifiedCheckoutId" | "verifiedPlanChangeId" | "verifiedRenewalId"
+		> = {},
 	): Promise<StripeRecordingResult> {
 		const startedAt =
 			readStartedAt ?? (await this.dependencies.repository.readStripeClock?.()) ?? new Date();
@@ -2889,6 +2926,18 @@ export class StripeBillingService
 				externalEventId: null,
 				projectionContract: this.projectionContract(),
 			}),
+			// Two cancellations separated by a resumption can produce byte-identical
+			// live reads. Scope deduplication to the accepted action, including projection delivery.
+			...(verifiedRenewalId
+				? {
+						verifiedRenewalId,
+						rawPayload: {
+							...JSON.parse(JSON.stringify(command.rawPayload)),
+							quotumRenewalChangeId: verifiedRenewalId,
+						},
+						projectionIdempotencyKey: `stripe:renewal:${verifiedRenewalId}:projection`,
+					}
+				: {}),
 			...((verifiedCheckoutId || verifiedPlanChangeId) && isRecord(subscription.latest_invoice)
 				? {
 						...(verifiedCheckoutId ? { verifiedCheckoutId } : { verifiedPlanChangeId }),

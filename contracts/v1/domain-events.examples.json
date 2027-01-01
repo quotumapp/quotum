@@ -546,6 +546,24 @@
     }
   },
   {
+    "description": "A subscription renewal change needs operator review.",
+    "event": {
+      "billingAccountId": "user_42",
+      "createdAt": "2027-01-01T12:00:00.000Z",
+      "data": {
+        "changeId": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9e57",
+        "planKey": "pro",
+        "reason": "verification_unavailable"
+      },
+      "environment": "production",
+      "id": "0192f3a1-7c4e-7b1a-9d3e-5a6b7c8d9ea4",
+      "occurredAt": "2027-01-01T12:00:00.000Z",
+      "projectKey": "acme",
+      "type": "renewal_change.requires_review",
+      "version": 1
+    }
+  },
+  {
     "description": "A plan change needs operator review.",
     "event": {
       "billingAccountId": "user_42",

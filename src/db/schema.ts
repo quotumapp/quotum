@@ -7146,3 +7146,65 @@ export const planChanges = pgTable(
 		),
 	],
 );
+
+export const selfServicePlanPermissions = pgTable(
+	"self_service_plan_permissions",
+	{
+		id: meteringId(),
+		projectId: uuid("project_id").notNull(),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		operation: text("operation").notNull(),
+		enabled: boolean("enabled").notNull(),
+		actor: text("actor").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		foreignKey({
+			columns: [t.projectId, t.planVersionId],
+			foreignColumns: [planVersions.projectId, planVersions.id],
+		}),
+		index("self_service_permission_history").on(
+			t.projectId,
+			t.planVersionId,
+			t.operation,
+			t.id.desc(),
+		),
+		check("self_service_plan_permissions_operation_check", sql`${t.operation} IN ('renewal')`),
+	],
+);
+export const renewalChanges = pgTable(
+	"renewal_changes",
+	{
+		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		projectId: uuid("project_id").notNull(),
+		customerId: uuid("customer_id").notNull(),
+		subscriptionId: uuid("subscription_id").notNull(),
+		actor: text("actor").notNull(),
+		terms: jsonb("terms").notNull(),
+		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+		status: text("status").notNull().default("quoted"),
+		confirmKey: text("confirm_key"),
+		reason: text("reason"),
+		reviews: jsonb("reviews").notNull().default([]),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		foreignKey({
+			columns: [t.projectId, t.customerId],
+			foreignColumns: [customers.projectId, customers.id],
+		}),
+		foreignKey({
+			columns: [t.projectId, t.subscriptionId],
+			foreignColumns: [subscriptions.projectId, subscriptions.id],
+		}),
+		unique().on(t.projectId, t.customerId, t.confirmKey),
+		uniqueIndex("renewal_changes_unresolved")
+			.on(t.projectId, t.customerId)
+			.where(sql`${t.status} IN ('processing','requires_review')`),
+		check(
+			"renewal_changes_status_check",
+			sql`${t.status} IN ('quoted','processing','applied','failed','requires_review')`,
+		),
+	],
+);

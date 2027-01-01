@@ -122,6 +122,7 @@ import {
 } from "./repository/recurring-pricing";
 import { ReferralRepository } from "./repository/referrals";
 import { RefundRequestRepository } from "./repository/refund-requests";
+import { RenewalRepository } from "./repository/renewal-changes";
 import { ScheduleRepository } from "./repository/schedules";
 import { StoreEventReplayBillingRepository } from "./repository/store-event-replay";
 import {
@@ -275,6 +276,7 @@ export class BillingRepository {
 	readonly controlsEnterprise: ControlsEnterpriseRepository;
 	readonly planCheckouts: PlanCheckoutRepository;
 	readonly planChanges: PlanChangeRepository;
+	readonly renewalChanges: RenewalRepository;
 	readonly customerPlans: CustomerPlanRepository;
 	readonly customerSessions: CustomerSessionRepository;
 	readonly usageApi: UsageApiRepository;
@@ -320,6 +322,7 @@ export class BillingRepository {
 		this.controlsEnterprise = new ControlsEnterpriseRepository(database);
 		this.planCheckouts = new PlanCheckoutRepository(database);
 		this.planChanges = new PlanChangeRepository(database);
+		this.renewalChanges = new RenewalRepository(database);
 		this.customerPlans = new CustomerPlanRepository(database);
 		this.customerSessions = new CustomerSessionRepository(database);
 		this.usageApi = new UsageApiRepository(database);
