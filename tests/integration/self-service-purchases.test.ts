@@ -1,8 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sql";
+import { configureErasureKeyring } from "../../src/db/erasure-keyring";
+
 import { queueSchedules } from "../../src/db/repository/schedules";
 import { guardCommercialWrite } from "../../src/db/repository/self-service";
 import type { TransactionalQueryExecutor } from "../../src/db/repository/types";
+import { erasureKeyFromBase64 } from "../../src/shared/erasure-digest";
+
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
 import { resetAndSeedIntegrationData } from "./helpers/catalog-fixtures";
@@ -369,6 +373,44 @@ localDescribe("self-service add-ons and credit packs", () => {
 			await ctx.sql`SELECT s.id FROM subscriptions s JOIN plan_versions v ON v.project_id=s.project_id
             AND v.id=s.plan_version_id WHERE s.external_subscription_id='sub_extra' AND v.plan_kind='addon'`,
 		).toHaveLength(1);
+	});
+
+	it("protects a standalone pack buyer from erasure and Stripe unlink only while Checkout is unresolved", async () => {
+		await allow();
+		await linkStripeCustomer(ctx.sql, "starter");
+		const path = "/v1/billing-accounts/starter/purchases";
+		const quote = await data(await send(`${path}/preview`, pack));
+		const current = erasureKeyFromBase64("purchases-test", Buffer.alloc(32, 5).toString("base64"));
+		configureErasureKeyring({ current, previous: null }, 30);
+		try {
+			const blockers = async () => {
+				const response = await send(
+					"/v1/admin/customer-erasures/preview",
+					{ billingAccountId: "starter" },
+					operator(),
+				);
+				return (await data(response)).blockers;
+			};
+			expect(await blockers()).toEqual([]);
+			session.customer = "cus_starter";
+			session.client_reference_id = "starter";
+			const r = await data(await send(path, { quoteId: quote.quoteId }));
+			expect(r.status).toBe("open");
+			const unlink = await send(
+				"/v1/admin/provider-customer-unlinks/starter",
+				{ provider: "stripe", externalCustomerId: "cus_starter", reason: "Check purchase blocker" },
+				operator(),
+			);
+			expect(unlink.status).toBe(409);
+			expect((await unlink.json()).error.details.blockers).toEqual([
+				{ kind: "plan_checkout", count: 1 },
+			]);
+			expect(await blockers()).toEqual([{ kind: "checkout", count: 1 }]);
+			expect((await data(await send(`${path}/${r.id}/expire`, {}))).status).toBe("expired");
+			expect(await blockers()).toEqual([]);
+		} finally {
+			configureErasureKeyring(null);
+		}
 	});
 
 	it("blocks concurrent seat and renewal changes during Checkout, then enforces add-on coverage", async () => {

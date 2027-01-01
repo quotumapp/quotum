@@ -93,6 +93,12 @@ using Stripe metadata. Metadata alone never grants paid access.
    refund workflow for a reversal. An activation receipt records the
    original fulfillment even when a later refund removes the balance.
 
+An unconfirmed quote adds no erasure or Stripe unlink blocker.
+After confirmation, an unresolved add-on or credit pack purchase blocks
+erasure under `checkout` and [Stripe unlink](providers.md#unlinking-a-stripe-customer)
+under `plan_checkout`. Once it resolves, check for other blockers such as
+an active subscription.
+
 ## Review a plan checkout
 
 Subscribe to the signed `plan_checkout.requires_review` event before enabling
