@@ -76,6 +76,21 @@ place. A new version requires its own decision. Switching off prevents new
 reservations and preserves outstanding attempts. See
 [self-service plan checkout](subscriptions.md#self-service-plan-checkout).
 
+## Self-service plan changes
+
+In **Plans**, a publisher can enable **Plan changes** for individual versions.
+Enable both the version the customer holds and the version they can move to.
+Use **Older versions with active subscriptions** to let existing customers leave
+a superseded version. Such versions appear as `sourceOnly` and cannot be selected
+as destinations. Production writes use the catalog publishing step-up and audit trail.
+
+Operators can list versions with `GET /v1/admin/catalog/plan-changes` and send
+`{"planKey":"team","version":2,"enabled":true}` by `POST` to the same path.
+Use the operator key and include `X-Billing-Actor` on writes. Each new version
+starts disabled, independently of checkout. Changing either permission invalidates
+unconfirmed quotes. Accepted changes remain recoverable. See
+[buyer consent and recovery](subscriptions.md#self-service-plan-changes).
+
 ## Canonical intent
 
 Preview stores and hashes the canonical intent, and publish compares the canonical intent of what

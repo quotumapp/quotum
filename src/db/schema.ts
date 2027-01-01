@@ -7076,3 +7076,73 @@ export const planCheckouts = pgTable(
 		),
 	],
 );
+
+export const planChangePermissions = pgTable(
+	"plan_change_permissions",
+	{
+		id: meteringId(),
+		projectId: uuid("project_id").notNull(),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		enabled: boolean("enabled").notNull(),
+		actor: text("actor").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		foreignKey({
+			columns: [t.projectId, t.planVersionId],
+			foreignColumns: [planVersions.projectId, planVersions.id],
+		}),
+		index("plan_change_permission_history").on(t.projectId, t.planVersionId, t.id.desc()),
+	],
+);
+export const planChanges = pgTable(
+	"plan_changes",
+	{
+		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		projectId: uuid("project_id").notNull(),
+		customerId: uuid("customer_id").notNull(),
+		subscriptionId: uuid("subscription_id").notNull(),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		actor: text("actor").notNull(),
+		terms: jsonb("terms").notNull(),
+		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+		status: text("status").notNull().default("quoted"),
+		confirmKey: text("confirm_key"),
+		undoKey: text("undo_key"),
+		undoActor: text("undo_actor"),
+		invoiceId: text("invoice_id"),
+		scheduleId: uuid("schedule_id"),
+		reason: text("reason"),
+		revision: integer("revision").notNull().default(0),
+		dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+		reviews: jsonb("reviews").notNull().default([]),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+		updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		foreignKey({
+			columns: [t.projectId, t.customerId],
+			foreignColumns: [customers.projectId, customers.id],
+		}),
+		foreignKey({
+			columns: [t.projectId, t.subscriptionId],
+			foreignColumns: [subscriptions.projectId, subscriptions.id],
+		}),
+		foreignKey({
+			columns: [t.projectId, t.planVersionId],
+			foreignColumns: [planVersions.projectId, planVersions.id],
+		}),
+		unique().on(t.projectId, t.customerId, t.confirmKey),
+		unique().on(t.projectId, t.customerId, t.undoKey),
+		index("plan_changes_invoice")
+			.on(t.projectId, t.invoiceId)
+			.where(sql`${t.invoiceId} IS NOT NULL`),
+		uniqueIndex("plan_changes_unresolved")
+			.on(t.projectId, t.customerId)
+			.where(sql`${t.status} IN ('processing','payment_required','scheduled','requires_review')`),
+		check(
+			"plan_changes_status_check",
+			sql`${t.status} IN ('quoted','processing','payment_required','scheduled','requires_review','applied','expired','failed','cancelled')`,
+		),
+	],
+);

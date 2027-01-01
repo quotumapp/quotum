@@ -84,6 +84,7 @@ interface StripeClientLike {
 		list?(params: Stripe.SubscriptionListParams): Promise<Stripe.ApiList<Stripe.Subscription>>;
 	};
 	invoices?: {
+		list?: Stripe["invoices"]["list"];
 		createPreview?: Stripe["invoices"]["createPreview"];
 		listLineItems?(
 			invoiceId: string,
@@ -362,6 +363,11 @@ export class StripeBillingClient {
 	async previewPlanInvoice(params: Stripe.InvoiceCreatePreviewParams) {
 		if (!this.stripe.invoices?.createPreview) throw new Error("Invoice estimate unavailable");
 		return this.stripe.invoices.createPreview(params, { timeout: 5000, maxNetworkRetries: 0 });
+	}
+	async hasOpenInvoice(customer: string) {
+		if (!this.stripe.invoices?.list) throw new Error("Stripe invoice listing is unavailable");
+		const page = await this.stripe.invoices.list({ customer, status: "open", limit: 1 });
+		return page.data.length > 0 || page.has_more;
 	}
 	retrieveSubscription(subscriptionId: string) {
 		return this.stripe.subscriptions.retrieve(subscriptionId, {

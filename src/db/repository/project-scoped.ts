@@ -66,6 +66,9 @@ export class ProjectScopedBillingRepository {
 	get planCheckouts() {
 		return this.repository.planCheckouts.scope(this.project);
 	}
+	get planChanges() {
+		return this.repository.planChanges.scope(this.project);
+	}
 	get schedules() {
 		return this.repository.schedules.scope(this.project);
 	}

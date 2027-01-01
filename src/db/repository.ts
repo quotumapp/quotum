@@ -104,6 +104,7 @@ import {
 	type RecordPaymentSetupPlanOutcomeInput,
 	type ReservePaymentSetupInput,
 } from "./repository/payment-setup";
+import { PlanChangeRepository } from "./repository/plan-changes";
 import { PlanCheckoutRepository } from "./repository/plan-checkouts";
 import { PlanGrantRepository } from "./repository/plan-grants";
 import { ProjectScopedBillingRepository } from "./repository/project-scoped";
@@ -273,6 +274,7 @@ export class BillingRepository {
 	readonly customers: CustomerManagement;
 	readonly controlsEnterprise: ControlsEnterpriseRepository;
 	readonly planCheckouts: PlanCheckoutRepository;
+	readonly planChanges: PlanChangeRepository;
 	readonly customerPlans: CustomerPlanRepository;
 	readonly customerSessions: CustomerSessionRepository;
 	readonly usageApi: UsageApiRepository;
@@ -317,6 +319,7 @@ export class BillingRepository {
 		this.customers = new CustomerManagement(database);
 		this.controlsEnterprise = new ControlsEnterpriseRepository(database);
 		this.planCheckouts = new PlanCheckoutRepository(database);
+		this.planChanges = new PlanChangeRepository(database);
 		this.customerPlans = new CustomerPlanRepository(database);
 		this.customerSessions = new CustomerSessionRepository(database);
 		this.usageApi = new UsageApiRepository(database);

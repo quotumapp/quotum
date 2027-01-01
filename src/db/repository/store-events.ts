@@ -6,6 +6,7 @@ import type {
 	PurchaseKind,
 	StoreEventProcessingStatus,
 } from "../../billing/types";
+import { invoiceSubscriptionId } from "../../providers/stripe/normalizer";
 import { canonicalJson } from "../../shared/canonical-json";
 import { IdentityConflictError } from "./identity-conflicts";
 import { executeOne, jsonb } from "./query";
@@ -17,6 +18,48 @@ import type {
 import { isUuid, requireNonBlank } from "./validation";
 import { workerRetryAtSql } from "./worker-clock";
 
+// Replay must not persist a pending update's payment link. Ordinary invoice
+// reads still need their links. Handle direct objects and signed event envelopes.
+export async function withoutChangeLink(
+	executor: QueryExecutor,
+	projectId: string,
+	payload: Record<string, unknown>,
+	verified = false,
+) {
+	const data = payload.data as { object?: Record<string, unknown> } | null;
+	const wrapped = data?.object && typeof data.object === "object";
+	const value = wrapped ? (data.object ?? payload) : payload;
+	const latest = value.latest_invoice;
+	const nested = !!latest && typeof latest === "object";
+	const invoice = nested ? (latest as Record<string, unknown>) : value;
+	if (!invoice.hosted_invoice_url) return payload;
+	if (!verified) {
+		const subscription =
+			nested && typeof value.id === "string" ? value.id : invoiceSubscriptionId(invoice);
+		const invoiceId = typeof invoice.id === "string" ? invoice.id : null;
+		// An operator-initiated update also uses subscription_update. Only withhold a
+		// link belonging to a known change or a possible in-flight buyer upgrade.
+		if (
+			!(await executeOne(
+				executor,
+				drizzleSql`
+					SELECT 1 FROM plan_changes
+					WHERE project_id=${projectId} AND (
+					  invoice_id=${invoiceId} OR
+					  (invoice_id IS NULL AND terms->>'external'=${subscription}
+					    AND terms->>'action'='upgrade' AND (terms->>'previousInvoice') IS DISTINCT FROM ${invoiceId}
+					    AND ${invoice.billing_reason === "subscription_update"}
+					    AND status IN ('processing','payment_required','requires_review'))
+					) LIMIT 1
+				`,
+			))
+		)
+			return payload;
+	}
+	const { hosted_invoice_url: _link, ...facts } = invoice;
+	const result = nested ? { ...value, latest_invoice: facts } : facts;
+	return wrapped ? { ...payload, data: { ...data, object: result } } : result;
+}
 export async function recordStoreEventProcessingResult(
 	executor: QueryExecutor,
 	projectId: string,
@@ -73,7 +116,7 @@ export async function recordStoreEventProcessingResult(
 				${input.purchaseKind},
 				${input.processingStatus},
 				${input.processingError},
-				${jsonb(input.rawPayload)},
+				${jsonb(input.provider === "stripe" ? await withoutChangeLink(executor, projectId, input.rawPayload) : input.rawPayload)},
 				now(),
 				NULL,
 				NULL
@@ -180,7 +223,7 @@ export async function recordStoreEventProcessingResult(
 			${input.purchaseKind},
 			${input.processingStatus},
 			${input.processingError},
-			${jsonb(input.rawPayload)},
+			${jsonb(input.provider === "stripe" ? await withoutChangeLink(executor, projectId, input.rawPayload) : input.rawPayload)},
 			now(),
 			NULL,
 			NULL
@@ -305,6 +348,7 @@ export async function recordStripeSkippedEventInTransaction(
 }
 
 /** Internal worker tasks for a single checkout or payment setup. */
+export const changeTask = "quotum.plan_change.reconcile";
 export const checkoutTask = "quotum.plan_checkout.reconcile";
 export const paymentSetupReconcileEventType = "quotum.payment_setup.reconcile";
 
@@ -361,12 +405,15 @@ export async function enqueueStoreEventForReplay(
 				? eventData?.object?.metadata?.quotumPaymentSetupId
 				: null;
 	const checkoutId = input.eventType === checkoutTask ? input.rawPayload.checkoutId : null;
+	const changeId = input.eventType === changeTask ? input.rawPayload.changeId : null;
 	const eventCustomer =
-		input.provider === "stripe" && typeof checkoutId === "string" && isUuid(checkoutId)
-			? drizzleSql`(SELECT customer_id FROM plan_checkouts WHERE project_id = ${projectId} AND id = ${checkoutId}::uuid)`
-			: input.provider === "stripe" && typeof setupId === "string" && isUuid(setupId)
-				? drizzleSql`(SELECT customer_id FROM payment_setup_sessions WHERE project_id = ${projectId} AND id = ${setupId}::uuid)`
-				: drizzleSql`NULL`;
+		input.provider === "stripe" && typeof changeId === "string" && isUuid(changeId)
+			? drizzleSql`(SELECT customer_id FROM plan_changes WHERE project_id=${projectId} AND id=${changeId}::uuid)`
+			: input.provider === "stripe" && typeof checkoutId === "string" && isUuid(checkoutId)
+				? drizzleSql`(SELECT customer_id FROM plan_checkouts WHERE project_id = ${projectId} AND id = ${checkoutId}::uuid)`
+				: input.provider === "stripe" && typeof setupId === "string" && isUuid(setupId)
+					? drizzleSql`(SELECT customer_id FROM payment_setup_sessions WHERE project_id = ${projectId} AND id = ${setupId}::uuid)`
+					: drizzleSql`NULL`;
 	const inserted = await executeOne<{ id: string }>(
 		executor,
 		drizzleSql`
@@ -377,7 +424,7 @@ export async function enqueueStoreEventForReplay(
 			VALUES (
 				${projectId}, ${input.provider}, ${input.channel}, ${input.externalEventId},
 				${eventFingerprint}, ${input.eventType}, ${input.transactionId}, 'pending',
-				${jsonb(input.rawPayload)}, COALESCE(${nextAttemptAt}, now()), ${eventCustomer}
+				${jsonb(input.provider === "stripe" ? await withoutChangeLink(executor, projectId, input.rawPayload) : input.rawPayload)}, COALESCE(${nextAttemptAt}, now()), ${eventCustomer}
 			)
 			ON CONFLICT ${conflictTarget} DO NOTHING
 			RETURNING id

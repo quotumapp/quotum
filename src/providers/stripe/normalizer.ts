@@ -949,7 +949,7 @@ function optionalBoolean(value: unknown): boolean | null {
 	return typeof value === "boolean" ? value : null;
 }
 
-function dateFromStripeSeconds(value: unknown, name: string): Date {
+export function dateFromStripeSeconds(value: unknown, name: string): Date {
 	if (typeof value !== "number" || !Number.isFinite(value)) {
 		throw new Error(`${name} is required`);
 	}

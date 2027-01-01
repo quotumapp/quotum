@@ -794,6 +794,7 @@
         "src/db/repository/customer-erasures.ts",
         "src/db/repository/paddle-checkouts.ts",
         "src/db/repository/paddle.ts",
+        "src/db/repository/plan-changes.ts",
         "src/db/repository/plan-checkouts.ts",
         "src/db/repository/plan-grants.ts",
         "src/db/repository/promotion-code-batches.ts",
@@ -1486,6 +1487,24 @@
       "code": "PERSISTENCE_CONFLICT",
       "sources": [
         "src/billing/errors.ts"
+      ]
+    },
+    {
+      "code": "PLAN_CHANGE_BUYER_MISMATCH",
+      "sources": [
+        "src/providers/stripe/plan-changes.ts"
+      ]
+    },
+    {
+      "code": "PLAN_CHANGE_NOT_FOUND",
+      "sources": [
+        "src/db/repository/plan-changes.ts"
+      ]
+    },
+    {
+      "code": "PLAN_CHANGE_UNAVAILABLE",
+      "sources": [
+        "src/db/repository/plan-changes.ts"
       ]
     },
     {
@@ -2362,6 +2381,7 @@
     {
       "code": "SUBSCRIPTION_CHANGE_PENDING",
       "sources": [
+        "src/db/repository/promotions.ts",
         "src/db/repository/recurring-pricing.ts",
         "src/providers/stripe/service.ts"
       ]

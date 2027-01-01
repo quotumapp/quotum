@@ -4,6 +4,31 @@
 
 - Sources: [runtime](../src/runtime.ts), [migration runner](../src/migrate.ts), [HTTP app](../src/app.ts), [workers](../src/workers).
 
+## Review a plan change
+
+Before opting in, run the subscription schedule and store event replay workers
+and subscribe to the signed `plan_change.requires_review` event. Deduplicate
+delivery IDs. A `quotum.plan_change.reconcile` task follows accepted requests
+even if the browser closes. `billing_plan_changes_total` counts API results by
+operation and status, including retries. Use receipts for distinct change counts.
+
+1. With the full project and operator keys, inspect
+   `GET /v1/admin/billing-accounts/{billingAccountId}/plan-changes/{changeId}`.
+   Check `reason`, `subscriptionId`, `invoiceId` and the local `scheduleId`.
+2. In the original Stripe account and mode, match the customer, subscription,
+   invoice, amount, currency, seats, prices and renewal boundary. Compare
+   `quotum_plan_change` on an upgrade or `quotum_schedule` on a downgrade.
+   Confirm that payment or release really occurred. A missing response can
+   mean that Stripe completed the request. Avoid a second payment or cancellation.
+3. Send `POST` to the inspection path plus `/reconcile` with `X-Billing-Actor`.
+   The audit records the reviewer. The same verification rules apply, including
+   schedule release for an accepted undo or verified transition. Escalate
+   unresolved evidence with the change ID. Keep the receipt and its hold intact.
+
+Unresolved changes block erasure under `subscription_change` and Stripe customer
+unlinking under `plan_change`. Erasure removes stored quotes and receipts.
+Disabling either plan stops fresh approvals while accepted changes continue.
+
 ## Review a plan checkout
 
 Subscribe to the signed `plan_checkout.requires_review` event before enabling

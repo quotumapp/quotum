@@ -691,6 +691,7 @@ unlink is refused while any of this work is open:
 | --- | --- |
 | `subscription` | A Stripe subscription in `active`, `grace_period` or `billing_retry`. One that Stripe has ended (`cancelled`, `expired`) does not hold it, even with paid time left. |
 | `provider_operation` | A Stripe provider operation in `prepared`, `in_flight`, `reconciling` or `requires_review`. |
+| `plan_change` | A pending plan change in `processing`, `payment_required`, `scheduled` or `requires_review`. |
 | `plan_checkout` | A self-service plan checkout in `creating`, `open`, `processing` or `requires_review`. |
 | `payment_setup` | A hosted payment setup that is neither `completed` nor `expired`. |
 | `auto_topup_job` | An automatic top-up job in `pending`, `processing` or `requires_review`. |

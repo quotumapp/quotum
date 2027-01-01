@@ -690,7 +690,11 @@ export class ReferralRepository extends RepositoryModule implements ReferralServ
 			this.database,
 			drizzleSql`
 				SELECT subscription.external_subscription_id, plan.key AS plan_key, EXISTS (
-					SELECT 1 FROM subscription_changes change
+					SELECT 1 FROM plan_changes pending
+				WHERE pending.project_id=subscription.project_id AND pending.subscription_id=subscription.id
+				AND pending.status IN ('processing','scheduled','payment_required','requires_review')
+				UNION ALL
+				SELECT 1 FROM subscription_changes change
 					WHERE change.project_id = subscription.project_id
 						AND change.subscription_id = subscription.id
 						AND change.status IN ('pending', 'processing')

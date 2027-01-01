@@ -21,6 +21,7 @@ export const providerCustomerUnlinkBlockerKinds = [
 	"auto_topup_job",
 	"usage_invoice",
 	"plan_checkout",
+	"plan_change",
 ] as const;
 
 export type ProviderCustomerUnlinkBlockerKind = (typeof providerCustomerUnlinkBlockerKinds)[number];

@@ -81,9 +81,14 @@ import {
 	isStripeIdentityConflictReason,
 	stripeIdentityConflictReason,
 } from "../../db/repository/identity-conflicts";
+import type { ChangeStore } from "../../db/repository/plan-changes";
 import { type CheckoutStore, finished } from "../../db/repository/plan-checkouts";
 import type { ScheduleJob, ScheduleStore } from "../../db/repository/schedules";
-import { checkoutTask, paymentSetupReconcileEventType } from "../../db/repository/store-events";
+import {
+	changeTask,
+	checkoutTask,
+	paymentSetupReconcileEventType,
+} from "../../db/repository/store-events";
 import { type BillingLogger, safelyLogWarn } from "../../observability/logger";
 import type { BillingCadenceUnit } from "../../shared/cadence";
 import type { PreviewOptions } from "../../shared/preview-lifetime";
@@ -100,6 +105,7 @@ import { requireNonBlank } from "../validation";
 import { assertAddOnMeterLimitsCombine, assertMeterLimitScopesAgree } from "./add-on-meter-limits";
 import { stripeCapabilities } from "./capabilities";
 import {
+	dateFromStripeSeconds,
 	invoiceSubscriptionId,
 	normalizeStripeCheckoutSession,
 	normalizeStripeCheckoutSessionTermination,
@@ -125,6 +131,7 @@ import {
 	paymentSetupPreviewFacts,
 	reconcilePaymentSetup,
 } from "./payment-setup";
+import { type ChangeCommand, planChange } from "./plan-changes";
 import { type CheckoutCommand, marker, planCheckout } from "./plan-checkouts";
 import { estimatePlanChange } from "./plan-estimate";
 import { type StripePromotionClient, syncPromotionStripeObject } from "./promotions";
@@ -171,6 +178,7 @@ export interface StripeBillingClientDependency
 	extends PaymentSetupClientDependency,
 		RefundClientDependency {
 	findPlanCheckoutSessions?(customer: string, id: string, since: number): Promise<string[]>;
+	hasOpenInvoice?(customer: string): Promise<boolean>;
 	previewPlanInvoice?(params: Stripe.InvoiceCreatePreviewParams): Promise<Stripe.Invoice>;
 	prices?: Pick<Stripe["prices"], "retrieve"> | undefined;
 	schedules?:
@@ -253,6 +261,7 @@ interface StripeBillingRepositoryDependency
 	extends PaymentSetupRepositoryDependency,
 		RefundRepositoryDependency {
 	readonly schedules?: ScheduleStore;
+	readonly planChanges?: ChangeStore;
 	readonly planCheckouts?: CheckoutStore;
 	listStripeCatalog(): Promise<StripeCatalog>;
 
@@ -495,6 +504,29 @@ export class StripeBillingService
 {
 	constructor(private readonly dependencies: StripeBillingServiceDependencies) {}
 
+	async planChange(cmd: ChangeCommand) {
+		const store = this.dependencies.repository.planChanges;
+		if (!store) throw new BillingError("Changes unavailable", "NOT_CONFIGURED", 503);
+		return planChange(
+			{
+				d: this.dependencies,
+				store,
+				draft: (a, i) => this.commercialPreviewDraft(a, i),
+				items: stripeChangeItems,
+				apply: async (sub, id, read) => {
+					const result = await this.recordProviderSubscription(
+						sub,
+						`change:${id}`,
+						read,
+						undefined,
+						id,
+					);
+					if (result.processingStatus !== "processed") throw new Error("Unverified change");
+				},
+			},
+			cmd,
+		);
+	}
 	async planCheckout(cmd: CheckoutCommand) {
 		const { repository, config } = this.dependencies;
 		if (!repository.planCheckouts)
@@ -2751,6 +2783,21 @@ export class StripeBillingService
 			throw new BillingError("Store event is not a Stripe web event", "INVALID_REQUEST", 400);
 		}
 
+		if (event.event_type === changeTask) {
+			const r = await this.planChange({ kind: "poll", id: String(event.raw_payload.changeId) });
+			return ["processing", "scheduled", "payment_required"].includes(r.status)
+				? {
+						status: "deferred",
+						reason: "plan_change_waiting",
+						retryDelayMs:
+							r.status === "scheduled"
+								? Math.min(3600000, Math.max(10000, Date.parse(r.effectiveAt) - Date.now()))
+								: r.status === "payment_required"
+									? 60000
+									: 10000,
+					}
+				: { status: "processed" };
+		}
 		if (event.event_type === checkoutTask) {
 			const id = String(event.raw_payload.checkoutId);
 			const r = await this.planCheckout({ kind: "poll", id });
@@ -2825,6 +2872,7 @@ export class StripeBillingService
 		eventId: string,
 		readStartedAt?: Date,
 		verifiedCheckoutId?: string,
+		verifiedPlanChangeId?: string,
 	): Promise<StripeRecordingResult> {
 		const startedAt =
 			readStartedAt ?? (await this.dependencies.repository.readStripeClock?.()) ?? new Date();
@@ -2841,13 +2889,21 @@ export class StripeBillingService
 				externalEventId: null,
 				projectionContract: this.projectionContract(),
 			}),
-			...(verifiedCheckoutId && isRecord(subscription.latest_invoice)
+			...((verifiedCheckoutId || verifiedPlanChangeId) && isRecord(subscription.latest_invoice)
 				? {
-						verifiedCheckoutId,
+						...(verifiedCheckoutId ? { verifiedCheckoutId } : { verifiedPlanChangeId }),
 						invoiceStatus: "paid",
 						invoiceCurrency: String(subscription.latest_invoice.currency),
 						invoiceAmountPaid: Number(subscription.latest_invoice.amount_paid ?? 0),
 						invoicePaidAt: stripeInvoicePaidAt(subscription.latest_invoice),
+						...(verifiedPlanChangeId
+							? {
+									invoiceCreatedAt: dateFromStripeSeconds(
+										subscription.latest_invoice.created,
+										"Stripe invoice created time",
+									),
+								}
+							: {}),
 					}
 				: {}),
 			...this.providerAccount(),
@@ -2910,9 +2966,15 @@ export class StripeBillingService
 		const store = this.dependencies.repository.planCheckouts;
 		const isInvoice =
 			parsedEvent.type === "invoice.paid" || parsedEvent.type === "invoice.payment_failed";
-		const remoteId = isInvoice
+		const changeInvoice = isInvoice || parsedEvent.type === "invoice.voided";
+		const remoteId = changeInvoice
 			? invoiceSubscriptionId(parsedEvent.object)
 			: optionalId(parsedEvent.object.id);
+		if (remoteId && (changeInvoice || parsedEvent.type.startsWith("customer.subscription."))) {
+			const change = await this.dependencies.repository.planChanges?.pending(remoteId);
+			if (change && change.terms.identity === (this.dependencies.config.accountIdentity ?? null))
+				await this.planChange({ kind: "poll", id: change.id });
+		}
 		if (!checkoutId && store && remoteId && isInvoice) {
 			const customer = optionalId(parsedEvent.object.customer);
 			if (customer && (await store.pendingCustomer(customer))) {

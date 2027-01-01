@@ -14,6 +14,23 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Self-service Stripe plan changes
+
+**Upgrade requires backup and restore.** The `003_metering_and_pricing.sql`
+baseline adds `plan_change_permissions` and `plan_changes`. For data from v0.52.0,
+stop writers and workers and use steps 1, 2 and 4 of the
+[fresh database procedure](#stored-job-provider-identity). Keep the new migration
+history and replace newly seeded OAuth clients with the originals. Preserve checkout
+receipts, provider identities, price bindings, customer sessions, outstanding jobs
+and subscriptions. Both new tables start empty. No subscription backfill is needed.
+
+Rehearse on a separate database and verify the original account, seats, invoice
+history and default-off permissions. Run matching API and worker builds. Before
+enabling changes, qualify payment authentication, failures, expiry, webhook replay,
+renewal and undo with Stripe in sandbox. For rollback restore the original backup
+and binaries. Reconcile every Stripe action since the backup before reopening writes.
+A database restore cannot undo charges or schedule changes.
+
 ## Self-service Stripe plan checkout
 
 **Upgrade requires backup and restore.** The `003_metering_and_pricing.sql`

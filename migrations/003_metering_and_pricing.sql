@@ -3267,3 +3267,31 @@ CREATE TABLE IF NOT EXISTS plan_checkouts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS plan_checkouts_unresolved ON plan_checkouts(project_id,customer_id)
  WHERE status IN ('creating','open','processing','requires_review');
+
+-- Switching an existing subscription is a separate decision from starting checkout.
+CREATE TABLE plan_change_permissions (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, project_id uuid NOT NULL,
+ plan_version_id bigint NOT NULL, enabled boolean NOT NULL, actor text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id)
+);
+CREATE INDEX plan_change_permission_history ON plan_change_permissions(project_id,plan_version_id,id DESC);
+
+-- The quote becomes the durable receipt. Only accepted changes hold the account.
+CREATE TABLE plan_changes (
+ id uuid PRIMARY KEY DEFAULT uuidv7(), project_id uuid NOT NULL, customer_id uuid NOT NULL,
+ subscription_id uuid NOT NULL, plan_version_id bigint NOT NULL,
+ actor text NOT NULL, terms jsonb NOT NULL, expires_at timestamptz NOT NULL,
+ status text NOT NULL DEFAULT 'quoted' CHECK(status IN ('quoted','processing','payment_required','scheduled','requires_review','applied','expired','failed','cancelled')),
+ confirm_key text, undo_key text, undo_actor text, invoice_id text, schedule_id uuid,
+ reason text, revision integer NOT NULL DEFAULT 0, dispatched_at timestamptz,
+ reviews jsonb NOT NULL DEFAULT '[]', created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ FOREIGN KEY(project_id,customer_id) REFERENCES customers(project_id,id),
+ FOREIGN KEY(project_id,subscription_id) REFERENCES subscriptions(project_id,id),
+ FOREIGN KEY(project_id,plan_version_id) REFERENCES plan_versions(project_id,id),
+ UNIQUE(project_id,customer_id,confirm_key), UNIQUE(project_id,customer_id,undo_key)
+);
+CREATE INDEX plan_changes_invoice ON plan_changes(project_id,invoice_id) WHERE invoice_id IS NOT NULL;
+CREATE UNIQUE INDEX plan_changes_unresolved ON plan_changes(project_id,customer_id)
+ WHERE status IN ('processing','payment_required','scheduled','requires_review');
