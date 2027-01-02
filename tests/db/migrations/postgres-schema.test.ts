@@ -26,9 +26,9 @@ describe("baseline schema files", () => {
 			expect(read(file)).not.toMatch(/^\s*ALTER TABLE \w+\s+(ADD|DROP) COLUMN/m);
 	});
 
-	it("declares its one extension and the billing projects table in the platform file", () => {
-		expect(platform).toContain("CREATE EXTENSION IF NOT EXISTS pg_trgm");
-		expect(files.flatMap((file) => read(file).match(/CREATE EXTENSION/g) ?? [])).toHaveLength(1);
+	it("declares no extensions and the billing projects table in the platform file", () => {
+		expect(platform).not.toContain("pg_trgm");
+		expect(files.flatMap((file) => read(file).match(/CREATE EXTENSION/g) ?? [])).toHaveLength(0);
 		expect(platform).toMatch(/CREATE TABLE(?: IF NOT EXISTS)? projects \(/);
 		expect(platform).toContain("idx_billing_projects_key");
 		expect(platform).not.toContain("CREATE SCHEMA IF NOT EXISTS billing");
@@ -68,7 +68,8 @@ describe("baseline schema files", () => {
 		}
 		expect(billingCore).toContain("billing_account_id TEXT NOT NULL");
 		expect(billingCore).not.toContain("app_user_id");
-		expect(billingCore).toContain("idx_billing_customers_billing_account_id_trgm");
+		expect(billingCore).not.toContain("gin_trgm_ops");
+		expect(billingCore).toContain("idx_billing_customers_billing_account_id_prefix");
 		expect(billingCore).toContain("idx_billing_projection_sync_jobs_idempotency");
 		expect(billingCore).toContain("idx_billing_subscriptions_provider_reconciliation_due");
 		expect(billingCore).toContain("idx_billing_subscriptions_expiry_due");

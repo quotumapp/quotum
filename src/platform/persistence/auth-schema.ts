@@ -107,7 +107,6 @@ export const twoFactor = pgTable(
 		backupCodesRemaining: integer("backup_codes_remaining").notNull().default(0),
 	},
 	(table) => [
-		index("auth_two_factors_user_idx").on(table.userId),
 		uniqueIndex("auth_two_factors_user_unique").on(table.userId),
 		index("auth_two_factors_secret_idx").on(table.secret),
 	],

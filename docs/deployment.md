@@ -284,8 +284,9 @@ cannot restart against new-only settings. This change needs no database migratio
 ## Postgres
 
 Quotum requires PostgreSQL 18 or newer: the billing baselines default their UUID keys to
-`uuidv7()`. On an older server `quotum migrate` fails at the first billing baseline. The only
-extension is `pg_trgm`, which the platform baseline creates.
+`uuidv7()`. On an older server `quotum migrate` fails at the first billing baseline. No PostgreSQL
+extensions are required; customer and admin search uses built-in `text_pattern_ops` B-tree prefix
+indexes rather than `pg_trgm`.
 
 Requests and workers share one runtime pool, capped at 20 connections per process by default.
 Replicas each own a pool, so size their combined connection budget against the database's capacity

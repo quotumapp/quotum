@@ -88,6 +88,8 @@ export class AdminBillingRepository implements AdminBillingReader {
 		input: AdminCustomerSearchInput,
 	): Promise<AdminListResult<AdminCustomerSearchResult>> {
 		const cursor = input.cursor === null ? null : decodeAdminCursor(input.cursor);
+		// Prefix-only case-insensitive search (`query%`); backed by tenant-scoped
+		// `(project_id, lower(col) text_pattern_ops)` B-tree indexes (no pg_trgm).
 		const query = `${escapeLike(input.query)}%`;
 		const customerProject = projectFilter(project, "c");
 		const rows = await executeRows<AdminCustomerSearchResult & AdminRowIdentity>(
@@ -110,7 +112,7 @@ export class AdminBillingRepository implements AdminBillingReader {
 						c.billing_account_id AS "matchedValue"
 					FROM customers c
 					WHERE ${customerProject}
-						AND c.billing_account_id ILIKE ${query}
+						AND lower(c.billing_account_id) LIKE lower(${query})
 
 					UNION ALL
 
@@ -151,7 +153,7 @@ export class AdminBillingRepository implements AdminBillingReader {
 					FROM provider_customers pc
 					JOIN customers c ON c.id = pc.customer_id AND c.project_id = pc.project_id
 					WHERE ${customerProject}
-						AND pc.external_customer_id ILIKE ${query}
+						AND lower(pc.external_customer_id) LIKE lower(${query})
 
 					UNION ALL
 
@@ -172,7 +174,7 @@ export class AdminBillingRepository implements AdminBillingReader {
 					FROM purchases pu
 					JOIN customers c ON c.id = pu.customer_id AND c.project_id = pu.project_id
 					WHERE ${customerProject}
-						AND pu.transaction_id ILIKE ${query}
+						AND lower(pu.transaction_id) LIKE lower(${query})
 
 					UNION ALL
 
@@ -193,7 +195,7 @@ export class AdminBillingRepository implements AdminBillingReader {
 					FROM purchases pu
 					JOIN customers c ON c.id = pu.customer_id AND c.project_id = pu.project_id
 					WHERE ${customerProject}
-						AND pu.original_transaction_id ILIKE ${query}
+						AND lower(pu.original_transaction_id) LIKE lower(${query})
 
 					UNION ALL
 
@@ -241,7 +243,7 @@ export class AdminBillingRepository implements AdminBillingReader {
 					FROM entitlements e
 					JOIN customers c ON c.id = e.customer_id AND c.project_id = e.project_id
 					WHERE ${customerProject}
-						AND e.entitlement_key ILIKE ${query}
+						AND lower(e.entitlement_key) LIKE lower(${query})
 				), unique_matches AS (
 					SELECT DISTINCT ON (id)
 						customer,

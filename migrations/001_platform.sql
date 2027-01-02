@@ -1,8 +1,6 @@
 -- Baseline schema. Before 1.0 these files evolve in place; recreate databases instead of migrating.
 -- Platform: organizations, logical projects, project instances, credentials, and customer connections.
 
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
-
 CREATE TABLE platform_organizations (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	slug TEXT COLLATE "C" NOT NULL,
@@ -46,9 +44,6 @@ CREATE TABLE platform_projects (
 	CONSTRAINT platform_projects_organization_key_unique UNIQUE (organization_id, key)
 );
 
-CREATE INDEX idx_platform_projects_organization
-	ON platform_projects (organization_id);
-
 CREATE TABLE IF NOT EXISTS projects (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	key TEXT NOT NULL,
@@ -91,9 +86,6 @@ CREATE INDEX IF NOT EXISTS idx_billing_projects_published_catalog_revision
 	ON projects (published_catalog_revision_id)
 	WHERE published_catalog_revision_id IS NOT NULL;
 
-CREATE INDEX idx_billing_projects_platform_project
-	ON projects (platform_project_id);
-
 CREATE TABLE platform_project_api_credentials (
 	id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 	project_instance_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
@@ -124,10 +116,6 @@ CREATE UNIQUE INDEX idx_platform_project_api_credentials_secret_verifier
 
 CREATE INDEX idx_platform_project_api_credentials_instance
 	ON platform_project_api_credentials (project_instance_id);
-
-CREATE INDEX idx_platform_project_api_credentials_active_instance
-	ON platform_project_api_credentials (project_instance_id, created_at DESC)
-	WHERE revoked_at IS NULL;
 
 -- One live credential of each kind per instance; rotation revokes before it inserts.
 CREATE UNIQUE INDEX idx_platform_project_api_credentials_active_access
