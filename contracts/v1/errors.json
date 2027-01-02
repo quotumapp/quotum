@@ -302,7 +302,8 @@
     {
       "code": "BUYER_BILLING_DISABLED",
       "sources": [
-        "src/db/repository/buyer-billing.ts"
+        "src/db/repository/buyer-billing.ts",
+        "src/providers/stripe/buyer-invoices.ts"
       ]
     },
     {
@@ -985,9 +986,21 @@
       ]
     },
     {
+      "code": "INVOICE_HISTORY_REQUIRED",
+      "sources": [
+        "src/db/repository/buyer-billing.ts"
+      ]
+    },
+    {
       "code": "INVOICE_LINK_UNAVAILABLE",
       "sources": [
         "src/providers/stripe/buyer-invoices.ts"
+      ]
+    },
+    {
+      "code": "INVOICE_MIRROR_REQUIRED",
+      "sources": [
+        "src/db/repository/buyer-billing.ts"
       ]
     },
     {

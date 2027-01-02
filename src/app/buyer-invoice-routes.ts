@@ -2,7 +2,7 @@ import { z } from "zod";
 import { issuedStates } from "../db/repository/buyer-invoices";
 import type { ProjectInstanceContext } from "../projects/context";
 import type { ProviderRegistry } from "../providers/registry";
-import type { InvoiceCommand } from "../providers/stripe/buyer-invoices";
+import type { InvoiceRequest } from "../providers/stripe/buyer-invoices";
 import { LENIENT_JSON_PARSE, operationDetail } from "../shared/http";
 import { accountParamsSchema } from "./contracts/usage-api";
 import { invoicesQuerySchema, parseInvoiceCursor } from "./insights-routes";
@@ -49,6 +49,7 @@ const invoice = summary.extend({
 	linesTruncated: z.boolean(),
 	lines: line.array(),
 	canDownloadPdf: z.boolean(),
+	canPay: z.boolean(),
 });
 const link = z.strictObject({ url: z.string() });
 function detail(path: string, operationId: string, schema: z.ZodType) {
@@ -57,22 +58,29 @@ function detail(path: string, operationId: string, schema: z.ZodType) {
 		operationId,
 		tags: ["customer"],
 		description:
-			"Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Bearer links require an explicit action and must never be logged or stored.",
+			"Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Payments require explicit opt-in, a verified outstanding invoice and customer confirmation on Stripe. Bearer links require an explicit action and must never be logged or stored.",
 		responses: { 200: z.object({ success: z.literal(true), data: schema }) },
 	});
 }
-export function registerBuyerInvoiceRoutes(app: BillingElysia, registry: ProviderRegistry) {
+export function registerBuyerInvoiceRoutes(
+	app: BillingElysia,
+	registry: ProviderRegistry,
+	mirror: readonly string[],
+) {
 	async function execute(
 		p: ProjectInstanceContext,
 		request: Request,
 		set: { headers: Record<string, unknown> },
-		cmd: InvoiceCommand,
+		cmd: InvoiceRequest,
 	) {
 		set.headers["cache-control"] = "no-store";
 		requireActor(request.headers);
 		const stripe = await registry.service(p, "stripe", "new");
 		if (!stripe?.buyerInvoice) throw stripeNotConfigured();
-		return { success: true, data: await stripe.buyerInvoice(cmd) };
+		return {
+			success: true,
+			data: await stripe.buyerInvoice({ ...cmd, mirror: mirror.includes(p.projectInstanceId) }),
+		};
 	}
 	app.get(
 		base,
@@ -105,20 +113,24 @@ export function registerBuyerInvoiceRoutes(app: BillingElysia, registry: Provide
 			}),
 		{ parse: "none", params, detail: detail(item, "getBuyerInvoice", invoice) },
 	);
-	app.post(
-		`${item}/pdf`,
-		({ project, params, request, set }) =>
-			execute(privateProject(project), request, set, {
-				kind: "pdf",
-				account: params.billingAccountId,
-				id: params.invoiceId,
-			}),
-		{
-			parse: [LENIENT_JSON_PARSE],
-			transform: rejectCallerProjectSelectorBody,
-			body: z.strictObject({}),
-			params,
-			detail: detail(`${item}/pdf`, "getBuyerInvoicePdf", link),
-		},
-	);
+	for (const [action, kind, operation] of [
+		["pdf", "pdf", "getBuyerInvoicePdf"],
+		["payment-link", "pay", "getBuyerInvoicePaymentLink"],
+	] as const)
+		app.post(
+			`${item}/${action}`,
+			({ project, params, request, set }) =>
+				execute(privateProject(project), request, set, {
+					kind,
+					account: params.billingAccountId,
+					id: params.invoiceId,
+				}),
+			{
+				parse: [LENIENT_JSON_PARSE],
+				transform: rejectCallerProjectSelectorBody,
+				body: z.strictObject({}),
+				params,
+				detail: detail(`${item}/${action}`, operation, link),
+			},
+		);
 }

@@ -54045,9 +54045,13 @@
                           "action": {
                             "enum": [
                               "payment_methods",
-                              "invoice_history"
+                              "invoice_history",
+                              "invoice_payments"
                             ],
                             "type": "string"
+                          },
+                          "available": {
+                            "type": "boolean"
                           },
                           "enabled": {
                             "type": "boolean"
@@ -54175,7 +54179,8 @@
                   "action": {
                     "enum": [
                       "payment_methods",
-                      "invoice_history"
+                      "invoice_history",
+                      "invoice_payments"
                     ],
                     "type": "string"
                   },
@@ -54206,9 +54211,13 @@
                           "action": {
                             "enum": [
                               "payment_methods",
-                              "invoice_history"
+                              "invoice_history",
+                              "invoice_payments"
                             ],
                             "type": "string"
+                          },
+                          "available": {
+                            "type": "boolean"
                           },
                           "enabled": {
                             "type": "boolean"
@@ -78386,7 +78395,7 @@
     },
     "/v1/admin/catalog/customer-billing": {
       "get": {
-        "description": "Set customer billing permissions independently for this project environment. All actions default to off.",
+        "description": "Invoice payments require invoice history and a configured invoice mirror. Set customer billing permissions for this project environment. All actions default to off.",
         "operationId": "listBuyerBillingPermissions",
         "responses": {
           "200": {
@@ -78401,9 +78410,13 @@
                           "action": {
                             "enum": [
                               "payment_methods",
-                              "invoice_history"
+                              "invoice_history",
+                              "invoice_payments"
                             ],
                             "type": "string"
+                          },
+                          "available": {
+                            "type": "boolean"
                           },
                           "enabled": {
                             "type": "boolean"
@@ -78515,7 +78528,7 @@
         ]
       },
       "post": {
-        "description": "Set customer billing permissions independently for this project environment. All actions default to off.",
+        "description": "Invoice payments require invoice history and a configured invoice mirror. Set customer billing permissions for this project environment. All actions default to off.",
         "operationId": "setBuyerBillingPermission",
         "parameters": [
           {
@@ -78531,7 +78544,8 @@
                   "action": {
                     "enum": [
                       "payment_methods",
-                      "invoice_history"
+                      "invoice_history",
+                      "invoice_payments"
                     ],
                     "type": "string"
                   },
@@ -78562,9 +78576,13 @@
                           "action": {
                             "enum": [
                               "payment_methods",
-                              "invoice_history"
+                              "invoice_history",
+                              "invoice_payments"
                             ],
                             "type": "string"
+                          },
+                          "available": {
+                            "type": "boolean"
                           },
                           "enabled": {
                             "type": "boolean"
@@ -107481,7 +107499,7 @@
     },
     "/v1/billing-accounts/{billingAccountId}/self-service/invoices": {
       "get": {
-        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Bearer links require an explicit action and must never be logged or stored.",
+        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Payments require explicit opt-in, a verified outstanding invoice and customer confirmation on Stripe. Bearer links require an explicit action and must never be logged or stored.",
         "operationId": "listBuyerInvoices",
         "parameters": [
           {
@@ -107726,7 +107744,7 @@
     },
     "/v1/billing-accounts/{billingAccountId}/self-service/invoices/{invoiceId}": {
       "get": {
-        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Bearer links require an explicit action and must never be logged or stored.",
+        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Payments require explicit opt-in, a verified outstanding invoice and customer confirmation on Stripe. Bearer links require an explicit action and must never be logged or stored.",
         "operationId": "getBuyerInvoice",
         "parameters": [
           {
@@ -107767,6 +107785,9 @@
                           ]
                         },
                         "canDownloadPdf": {
+                          "type": "boolean"
+                        },
+                        "canPay": {
                           "type": "boolean"
                         },
                         "collectionMethod": {
@@ -107951,7 +107972,8 @@
                         "refundedMinor",
                         "linesTruncated",
                         "lines",
-                        "canDownloadPdf"
+                        "canDownloadPdf",
+                        "canPay"
                       ],
                       "type": "object"
                     },
@@ -108037,9 +108059,136 @@
         ]
       }
     },
+    "/v1/billing-accounts/{billingAccountId}/self-service/invoices/{invoiceId}/payment-link": {
+      "post": {
+        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Payments require explicit opt-in, a verified outstanding invoice and customer confirmation on Stripe. Bearer links require an explicit action and must never be logged or stored.",
+        "operationId": "getBuyerInvoicePaymentLink",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathInvoiceId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "url"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "POST /v1/billing-accounts/{billingAccountId}/self-service/invoices/{invoiceId}/payment-link",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
     "/v1/billing-accounts/{billingAccountId}/self-service/invoices/{invoiceId}/pdf": {
       "post": {
-        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Bearer links require an explicit action and must never be logged or stored.",
+        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Payments require explicit opt-in, a verified outstanding invoice and customer confirmation on Stripe. Bearer links require an explicit action and must never be logged or stored.",
         "operationId": "getBuyerInvoicePdf",
         "parameters": [
           {

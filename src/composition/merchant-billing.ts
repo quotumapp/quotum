@@ -300,12 +300,20 @@ export function createMerchantBillingPort(
 						.permission(parse(planCheckoutPermission, command.body), actor),
 				);
 			case "catalog.customer-billing":
-				return ok(await repo.buyerBilling.scope(project).permissions());
+				return ok(
+					await repo.buyerBilling
+						.scope(project)
+						.permissions(input.invoicing?.enabled.includes(project.projectInstanceId)),
+				);
 			case "catalog.customer-billing.set":
 				return ok(
 					await repo.buyerBilling
 						.scope(project)
-						.setPermission(parse(buyerPermissionBody, command.body), actor),
+						.setPermission(
+							parse(buyerPermissionBody, command.body),
+							actor,
+							input.invoicing?.enabled.includes(project.projectInstanceId),
+						),
 				);
 			case "catalog.purchases":
 				return ok(await repo.planCheckouts.scope(project).purchasePermissions());

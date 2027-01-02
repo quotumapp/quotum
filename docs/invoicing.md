@@ -18,6 +18,10 @@ to see its lines, payments, credits and operation history.
    Keep the signed Stripe webhook endpoint current with
    [the setup event list](../src/composition/stripe-setup/schema.ts), including invoice
    creation, updates, finalization, payment, failure, voids, uncollectible status and credit notes.
+   Include `invoice.sent` and `invoice.payment_action_required` on existing endpoints for
+   [manager payments](subscriptions.md#pay-an-outstanding-invoice). A verified event and a fresh
+   Stripe read establish delivery or the affected automatic collection attempt. An older open
+   record without this evidence stays view-only. A periodic mirror refresh never infers it.
 3. Set `BILLING_INVOICE_PROJECTS` on the API and worker processes to the comma-separated
    project **instance UUIDs** for the rollout. Leave it unset to keep new invoice actions off.
    A production instance has a different UUID from its sandbox. Verify the flag through

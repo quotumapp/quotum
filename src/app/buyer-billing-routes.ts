@@ -57,7 +57,7 @@ function detail(path: string, operationId: string, schema: z.ZodType) {
 		tags: [path === admin ? "admin" : "customer"],
 		description:
 			path === admin
-				? "Set customer billing permissions independently for this project environment. All actions default to off."
+				? "Invoice payments require invoice history and a configured invoice mirror. Set customer billing permissions for this project environment. All actions default to off."
 				: "Trusted backend only. Authorize a billing manager and supply their stable X-Billing-Actor. Only confirmation (with Idempotency-Key) and resume return a Stripe setup URL. Saving a card updates the account default for future charges. Subscription overrides remain in place.",
 		responses: { 200: z.object({ success: z.literal(true), data: schema }) },
 	});
@@ -67,16 +67,23 @@ export function registerBuyerBillingRoutes(
 	app: BillingElysia,
 	repo: BillingRepository,
 	registry: ProviderRegistry,
+	mirror: readonly string[],
 ) {
 	app.get(
 		admin,
 		async ({ project }) => ({
 			success: true,
-			data: await repo.buyerBilling.scope(privateProject(project)).permissions(),
+			data: await repo.buyerBilling
+				.scope(privateProject(project))
+				.permissions(mirror.includes(privateProject(project).projectInstanceId)),
 		}),
 		{
 			parse: "none",
-			detail: detail(admin, "listBuyerBillingPermissions", buyerPermissionBody.array()),
+			detail: detail(
+				admin,
+				"listBuyerBillingPermissions",
+				buyerPermissionBody.extend({ available: z.boolean().optional() }).array(),
+			),
 		},
 	);
 	app.post(
@@ -85,13 +92,21 @@ export function registerBuyerBillingRoutes(
 			success: true,
 			data: await repo.buyerBilling
 				.scope(privateProject(project))
-				.setPermission(body, requireActor(request.headers)),
+				.setPermission(
+					body,
+					requireActor(request.headers),
+					mirror.includes(privateProject(project).projectInstanceId),
+				),
 		}),
 		{
 			parse: [LENIENT_JSON_PARSE],
 			body: buyerPermissionBody,
 			transform: rejectCallerProjectSelectorBody,
-			detail: detail(admin, "setBuyerBillingPermission", buyerPermissionBody.array()),
+			detail: detail(
+				admin,
+				"setBuyerBillingPermission",
+				buyerPermissionBody.extend({ available: z.boolean().optional() }).array(),
+			),
 		},
 	);
 

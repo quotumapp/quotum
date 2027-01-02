@@ -26,6 +26,7 @@ interface SeededStoreProduct {
 }
 
 export const publicBillingTableResetOrder = [
+	"buyer_invoice_payment_signals",
 	"buyer_billing_permissions",
 	"webhook_deliveries",
 	"domain_events",
@@ -205,6 +206,7 @@ export async function resetPublicBillingTables(sql: SQL): Promise<void> {
 	await sql`UPDATE projects SET published_catalog_revision_id = NULL`;
 	await sql`
 		TRUNCATE TABLE
+			buyer_invoice_payment_signals,
 			buyer_billing_permissions,
 			webhook_deliveries,
 			domain_events,

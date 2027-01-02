@@ -75,6 +75,11 @@ list the settings. `POST` to the same path with `X-Billing-Actor` and
 [account card updates](subscriptions.md#update-the-account-card).
 Set `{"action":"invoice_history","enabled":true}` separately to allow
 [issued invoice details and downloads](subscriptions.md#inspect-issued-invoices).
+`{"action":"invoice_payments","enabled":true}` additionally allows
+[hosted invoice payment](subscriptions.md#pay-an-outstanding-invoice). Enable
+the [Stripe invoice mirror](invoicing.md) and Invoice history first. The
+payment row reports `available` for the mirror. Disabling history also turns
+off payments. Turning history back on leaves payments off.
 The response lists the current settings. Disabling an action blocks new
 requests. Links already issued can still finish. Keep reconciliation running.
 

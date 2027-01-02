@@ -145,6 +145,8 @@ export const stripeSetupEvents = [
 	"credit_note.voided",
 	"invoice.paid",
 	"invoice.payment_failed",
+	"invoice.sent",
+	"invoice.payment_action_required",
 	"customer.subscription.created",
 	"customer.subscription.updated",
 	"customer.subscription.deleted",

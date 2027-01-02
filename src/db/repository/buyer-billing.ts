@@ -6,7 +6,7 @@ import { type InvoiceSelection, issuedInvoices } from "./buyer-invoices";
 import { executeOne, executeRows } from "./query";
 import type { QueryExecutor } from "./types";
 
-export const buyerActions = ["payment_methods", "invoice_history"] as const;
+export const buyerActions = ["payment_methods", "invoice_history", "invoice_payments"] as const;
 export type BuyerAction = (typeof buyerActions)[number];
 export type BuyerStore = ReturnType<BuyerBillingRepository["scope"]>;
 
@@ -19,10 +19,11 @@ async function latest(db: QueryExecutor, pid: string) {
 	);
 }
 
-function listing(rows: Awaited<ReturnType<typeof latest>>) {
+function listing(rows: Awaited<ReturnType<typeof latest>>, mirror: boolean) {
 	return buyerActions.map((action) => ({
 		action,
 		enabled: rows.find((row) => row.action === action)?.enabled ?? false,
+		...(action === "invoice_payments" ? { available: mirror } : {}),
 	}));
 }
 
@@ -75,14 +76,42 @@ export class BuyerBillingRepository extends RepositoryModule {
 			pid = project.projectInstanceId;
 		return {
 			livemode: project.environment === "production",
-			permissions: async () => listing(await latest(db, pid)),
-			setPermission: (change: { action: BuyerAction; enabled: boolean }, actor: string) =>
+			permissions: async (mirror = false) => listing(await latest(db, pid), mirror),
+			paymentPermission: async () =>
+				(await latest(db, pid)).find((p) => p.action === "invoice_payments" && p.enabled)?.id,
+			setPermission: (
+				change: { action: BuyerAction; enabled: boolean },
+				actor: string,
+				mirror = false,
+			) =>
 				this.transaction(async (tx) => {
 					// Serialize decisions across publisher identities. Never reinstate an earlier review on re-enable.
 					await tx.execute(sql`SELECT id FROM projects WHERE id=${pid} FOR NO KEY UPDATE`);
+					if (change.action === "invoice_payments" && change.enabled) {
+						if (!mirror)
+							throw new BillingError(
+								"Enable the Stripe invoice mirror first",
+								"INVOICE_MIRROR_REQUIRED",
+								409,
+							);
+						if (!(await latest(tx, pid)).some((p) => p.action === "invoice_history" && p.enabled))
+							throw new BillingError(
+								"Enable invoice history before invoice payments",
+								"INVOICE_HISTORY_REQUIRED",
+								409,
+							);
+					}
+					if (
+						change.action === "invoice_history" &&
+						!change.enabled &&
+						(await latest(tx, pid)).some((p) => p.action === "invoice_payments" && p.enabled)
+					)
+						await tx.execute(
+							sql`INSERT INTO buyer_billing_permissions(project_id,action,enabled,actor) VALUES(${pid},'invoice_payments',false,${actor})`,
+						);
 					await tx.execute(sql`INSERT INTO buyer_billing_permissions(project_id,action,enabled,actor)
  VALUES(${pid},${change.action},${change.enabled},${actor})`);
-					return listing(await latest(tx, pid));
+					return listing(await latest(tx, pid), mirror);
 				}),
 			permission: (action: BuyerAction) => buyerPermission(db, pid, action),
 			owner: (account: string, identity: string | null) => billingOwner(db, pid, account, identity),

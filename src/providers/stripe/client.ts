@@ -466,9 +466,13 @@ export class StripeBillingClient {
 	}
 
 	// Buyer links only need current invoice facts, even if the invoice has many pages of lines.
-	async retrieveBuyerInvoice(invoiceId: string) {
+	async retrieveBuyerInvoice(invoiceId: string, payments = false) {
 		if (!this.stripe.invoices?.retrieve) throw new Error("Invoice retrieval unavailable");
-		return this.stripe.invoices.retrieve(invoiceId, {}, { timeout: 5000, maxNetworkRetries: 0 });
+		return this.stripe.invoices.retrieve(
+			invoiceId,
+			payments ? { expand: ["payments.data.payment.payment_intent"] } : {},
+			{ timeout: 5000, maxNetworkRetries: 0 },
+		);
 	}
 
 	async retrieveInvoice(invoiceId: string) {

@@ -287,7 +287,8 @@ runtime using [self-hosting](self-hosting.md) and [headless connection setup](pr
 2. Create an `rk_live_` key with the permission recipe, including **Events: Read**, and a persistent
    public HTTPS Stripe webhook endpoint. Use that endpoint's signing secret for the connection.
    Select snapshot events for your account. Include the four Checkout events above plus
-   `invoice.paid`, `invoice.payment_failed`, `customer.subscription.created`,
+   `invoice.paid`, `invoice.payment_failed`, `invoice.payment_action_required`, `invoice.sent`,
+   `customer.subscription.created`,
    `customer.subscription.updated`, `customer.subscription.deleted`,
    `customer.subscription.trial_will_end`, `refund.created`, `refund.updated`, `refund.failed`,
    `charge.refunded` and `charge.dispute.created` for the supported subscription/refund lifecycle.
