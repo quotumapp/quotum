@@ -106,6 +106,8 @@ export class CustomerManagement extends RepositoryModule {
 		const asc = input.sort === "oldest";
 		const pos = pageKey(input);
 		const dir = asc ? sql`ASC` : sql`DESC`;
+		// Prefix-only case-insensitive search (`q%`); backed by tenant-scoped
+		// `(project_id, lower(col) text_pattern_ops)` B-tree indexes (no pg_trgm).
 		const prefix = input.q ? `${input.q.replace(/[\\%_]/g, "\\$&")}%` : null;
 		const rows = await executeRows<DirectoryItem>(
 			this.database,
@@ -126,8 +128,8 @@ export class CustomerManagement extends RepositoryModule {
  ${input.to ? sql`AND c.created_at<${input.to}::timestamptz` : sql``}
  ${
 		prefix
-			? sql`AND (c.billing_account_id ILIKE ${prefix} OR c.name ILIKE ${prefix} OR c.email ILIKE ${prefix} OR c.id::text LIKE ${prefix}
- OR EXISTS (SELECT 1 FROM provider_customers pc WHERE pc.project_id=c.project_id AND pc.customer_id=c.id AND pc.external_customer_id ILIKE ${prefix}))`
+			? sql`AND (lower(c.billing_account_id) LIKE lower(${prefix}) OR lower(c.name) LIKE lower(${prefix}) OR c.email ILIKE ${prefix} OR c.id::text LIKE ${prefix}
+ OR EXISTS (SELECT 1 FROM provider_customers pc WHERE pc.project_id=c.project_id AND pc.customer_id=c.id AND lower(pc.external_customer_id) LIKE lower(${prefix})))`
 			: sql``
  }
  ${

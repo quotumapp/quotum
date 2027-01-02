@@ -93,8 +93,6 @@ CREATE TABLE platform_auth_two_factors (
 	backup_codes_remaining integer NOT NULL DEFAULT 0
 );
 
-CREATE INDEX platform_auth_two_factors_user_idx ON platform_auth_two_factors(user_id);
-
 CREATE UNIQUE INDEX platform_auth_two_factors_user_unique ON platform_auth_two_factors(user_id);
 
 CREATE INDEX platform_auth_two_factors_secret_idx ON platform_auth_two_factors(secret);
@@ -268,7 +266,7 @@ CREATE TABLE platform_onboarding_drafts (
 	updated_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX platform_drafts_org_idx ON platform_onboarding_drafts(organization_id);
+CREATE INDEX platform_drafts_org_idx ON platform_onboarding_drafts(organization_id) WHERE organization_id IS NOT NULL;
 
 CREATE TABLE platform_provisioning_operations (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -344,9 +342,9 @@ CREATE TABLE platform_audit_events (
 	created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX platform_audit_principal_idx ON platform_audit_events(principal_id,created_at);
+CREATE INDEX platform_audit_principal_idx ON platform_audit_events(principal_id,created_at) WHERE principal_id IS NOT NULL;
 
-CREATE INDEX platform_audit_org_idx ON platform_audit_events(organization_id,created_at);
+CREATE INDEX platform_audit_org_idx ON platform_audit_events(organization_id,created_at) WHERE organization_id IS NOT NULL;
 
 CREATE TABLE platform_rate_limits (
 	key_hash text PRIMARY KEY,
@@ -451,7 +449,7 @@ CREATE TABLE platform_auth_oauth_clients (
 	metadata jsonb
 );
 
-CREATE INDEX platform_auth_oauth_clients_user_id_idx ON platform_auth_oauth_clients(user_id);
+CREATE INDEX platform_auth_oauth_clients_user_id_idx ON platform_auth_oauth_clients(user_id) WHERE user_id IS NOT NULL;
 
 INSERT INTO platform_auth_oauth_clients(client_id,name,redirect_uris,scopes,grant_types,response_types,token_endpoint_auth_method,require_p_k_c_e,skip_consent,created_at,updated_at)
 VALUES
@@ -511,11 +509,11 @@ CREATE TABLE platform_auth_oauth_refresh_tokens (
 
 CREATE INDEX platform_auth_oauth_refresh_tokens_client_id_idx ON platform_auth_oauth_refresh_tokens(client_id);
 
-CREATE INDEX platform_auth_oauth_refresh_tokens_session_id_idx ON platform_auth_oauth_refresh_tokens(session_id);
+CREATE INDEX platform_auth_oauth_refresh_tokens_session_id_idx ON platform_auth_oauth_refresh_tokens(session_id) WHERE session_id IS NOT NULL;
 
 CREATE INDEX platform_auth_oauth_refresh_tokens_user_id_idx ON platform_auth_oauth_refresh_tokens(user_id);
 
-CREATE INDEX platform_auth_oauth_refresh_tokens_authorization_code_id_idx ON platform_auth_oauth_refresh_tokens(authorization_code_id);
+CREATE INDEX platform_auth_oauth_refresh_tokens_authorization_code_id_idx ON platform_auth_oauth_refresh_tokens(authorization_code_id) WHERE authorization_code_id IS NOT NULL;
 
 CREATE TABLE platform_auth_oauth_access_tokens (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -537,13 +535,13 @@ CREATE TABLE platform_auth_oauth_access_tokens (
 
 CREATE INDEX platform_auth_oauth_access_tokens_client_id_idx ON platform_auth_oauth_access_tokens(client_id);
 
-CREATE INDEX platform_auth_oauth_access_tokens_session_id_idx ON platform_auth_oauth_access_tokens(session_id);
+CREATE INDEX platform_auth_oauth_access_tokens_session_id_idx ON platform_auth_oauth_access_tokens(session_id) WHERE session_id IS NOT NULL;
 
-CREATE INDEX platform_auth_oauth_access_tokens_user_id_idx ON platform_auth_oauth_access_tokens(user_id);
+CREATE INDEX platform_auth_oauth_access_tokens_user_id_idx ON platform_auth_oauth_access_tokens(user_id) WHERE user_id IS NOT NULL;
 
-CREATE INDEX platform_auth_oauth_access_tokens_authorization_code_id_idx ON platform_auth_oauth_access_tokens(authorization_code_id);
+CREATE INDEX platform_auth_oauth_access_tokens_authorization_code_id_idx ON platform_auth_oauth_access_tokens(authorization_code_id) WHERE authorization_code_id IS NOT NULL;
 
-CREATE INDEX platform_auth_oauth_access_tokens_refresh_id_idx ON platform_auth_oauth_access_tokens(refresh_id);
+CREATE INDEX platform_auth_oauth_access_tokens_refresh_id_idx ON platform_auth_oauth_access_tokens(refresh_id) WHERE refresh_id IS NOT NULL;
 
 CREATE TABLE platform_auth_oauth_consents (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -559,7 +557,7 @@ CREATE TABLE platform_auth_oauth_consents (
 
 CREATE INDEX platform_auth_oauth_consents_client_id_idx ON platform_auth_oauth_consents(client_id);
 
-CREATE INDEX platform_auth_oauth_consents_user_id_idx ON platform_auth_oauth_consents(user_id);
+CREATE INDEX platform_auth_oauth_consents_user_id_idx ON platform_auth_oauth_consents(user_id) WHERE user_id IS NOT NULL;
 
 CREATE TABLE platform_auth_oauth_client_assertions (
 	id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

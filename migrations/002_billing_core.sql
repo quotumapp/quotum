@@ -85,7 +85,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_paddle_checkout_reservations_open
 	ON paddle_checkout_reservations (project_id, billing_account_id) WHERE closed_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS customers (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	billing_account_id TEXT NOT NULL,
 	email TEXT,
@@ -105,22 +105,25 @@ CREATE TABLE IF NOT EXISTS customers (
 	-- stays after erasure: it names the partner rather than the person, and keeps the totals correct.
 	affiliate_key TEXT,
 	affiliate_key_set_at TIMESTAMPTZ,
-	CONSTRAINT customers_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT customers_erased_check CHECK (
 		erased_at IS NULL OR (email IS NULL AND name IS NULL AND metadata = '{}'::jsonb AND invoice_preferences = '{}'::jsonb)
 	),
 	CONSTRAINT customers_affiliate_key_check CHECK (
 		(affiliate_key IS NULL) = (affiliate_key_set_at IS NULL)
 	)
+,
+	PRIMARY KEY (id, project_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_customer_directory ON customers (project_id, created_at, id) WHERE erased_at IS NULL;
-CREATE INDEX IF NOT EXISTS idx_customer_name_search ON customers USING gin (name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_customer_name_prefix
+	ON customers (project_id, lower(name) text_pattern_ops)
+	WHERE name IS NOT NULL AND erased_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS customer_changes (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+	customer_id UUID NOT NULL,
 	action TEXT NOT NULL,
 	actor TEXT NOT NULL,
 	version INTEGER NOT NULL,
@@ -132,7 +135,7 @@ CREATE INDEX IF NOT EXISTS idx_customer_changes ON customer_changes (project_id,
 CREATE TABLE IF NOT EXISTS pricing_reviews (
  id UUID PRIMARY KEY DEFAULT uuidv7(),
  project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
- customer_id UUID REFERENCES customers(id) ON DELETE RESTRICT,
+ customer_id UUID,
  actor TEXT NOT NULL,
  request_hash TEXT NOT NULL,
  idempotency_hash TEXT NOT NULL,
@@ -144,7 +147,7 @@ CREATE TABLE IF NOT EXISTS pricing_reviews (
 );
 
 CREATE TABLE IF NOT EXISTS products (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	key TEXT NOT NULL,
 	entitlement_key TEXT NOT NULL,
@@ -156,13 +159,13 @@ CREATE TABLE IF NOT EXISTS products (
 	metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT products_project_id_id_unique UNIQUE (project_id, id)
+	PRIMARY KEY (id, project_id)
 );
 
 CREATE TABLE IF NOT EXISTS store_products (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	product_id UUID NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+	product_id UUID NOT NULL,
 	provider TEXT NOT NULL CHECK (provider IN ('apple', 'google', 'stripe', 'paddle')),
 	channel TEXT NOT NULL CHECK (channel IN ('ios', 'android', 'web')),
 	external_product_id TEXT NOT NULL,
@@ -177,25 +180,25 @@ CREATE TABLE IF NOT EXISTS store_products (
 	metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT store_products_project_id_id_unique UNIQUE (project_id, id),
-	CONSTRAINT store_products_project_product_fk FOREIGN KEY (project_id, product_id) REFERENCES products(project_id, id),
+	CONSTRAINT store_products_project_product_fk FOREIGN KEY (project_id, product_id) REFERENCES products(project_id, id) ON DELETE RESTRICT,
 	CONSTRAINT store_products_billing_period_count_check CHECK (
 		billing_period_count BETWEEN 1 AND 1000
 		AND (billing_period <> 'one_time' OR billing_period_count = 1)
 	)
+,
+	PRIMARY KEY (id, project_id)
 );
 
 CREATE TABLE IF NOT EXISTS provider_customers (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+	customer_id UUID NOT NULL,
 	provider TEXT NOT NULL CHECK (provider IN ('apple', 'google', 'stripe', 'paddle')),
 	provider_account_id TEXT,
 	external_customer_id TEXT NOT NULL,
 	metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT provider_customers_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT provider_customers_project_customer_fk FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE CASCADE
 );
 
@@ -215,7 +218,6 @@ CREATE TABLE IF NOT EXISTS provider_customer_unlinks (
 	idempotency_key TEXT COLLATE "C" NOT NULL CHECK (char_length(idempotency_key) BETWEEN 1 AND 255),
 	request_hash TEXT COLLATE "C" NOT NULL CHECK (char_length(request_hash) = 64),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT provider_customer_unlinks_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT provider_customer_unlinks_idempotency_unique
 		UNIQUE (project_id, customer_id, idempotency_key),
 	CONSTRAINT provider_customer_unlinks_project_customer_fk FOREIGN KEY (project_id, customer_id)
@@ -228,7 +230,7 @@ CREATE TABLE IF NOT EXISTS provider_customer_unlinks (
 -- else; it is cleared when the operation completes. `request_hash` is keyed, never a plain hash of
 -- a body that contains the id.
 CREATE TABLE IF NOT EXISTS customer_erasures (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	customer_id UUID NOT NULL,
 	state TEXT NOT NULL DEFAULT 'running',
@@ -249,7 +251,6 @@ CREATE TABLE IF NOT EXISTS customer_erasures (
 	tombstone_expires_at TIMESTAMPTZ NOT NULL,
 	requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	completed_at TIMESTAMPTZ,
-	CONSTRAINT customer_erasures_project_id_id_unique UNIQUE (project_id, id),
 	-- An account is erased once: its external id is rewritten, so no second request can find it.
 	CONSTRAINT customer_erasures_customer_unique UNIQUE (project_id, customer_id),
 	CONSTRAINT customer_erasures_idempotency_unique UNIQUE (project_id, idempotency_key),
@@ -283,6 +284,8 @@ CREATE TABLE IF NOT EXISTS customer_erasures (
 	),
 	CONSTRAINT customer_erasures_counts_check CHECK (jsonb_typeof(counts) = 'object'),
 	CONSTRAINT customer_erasures_cursor_check CHECK (jsonb_typeof(cursor) = 'object')
+,
+	PRIMARY KEY (id, project_id)
 );
 
 -- Keeps an erased billing account id from being created again until `expires_at`. The id itself is
@@ -302,11 +305,11 @@ CREATE TABLE IF NOT EXISTS customer_erasure_tombstones (
 );
 
 CREATE TABLE IF NOT EXISTS subscriptions (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-	product_id UUID NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
-	store_product_id UUID NOT NULL REFERENCES store_products(id) ON DELETE RESTRICT,
+	customer_id UUID NOT NULL,
+	product_id UUID NOT NULL,
+	store_product_id UUID NOT NULL,
 	provider TEXT NOT NULL CHECK (provider IN ('apple', 'google', 'stripe', 'paddle')),
 	channel TEXT NOT NULL CHECK (channel IN ('ios', 'android', 'web')),
 	provider_account_id TEXT,
@@ -345,10 +348,10 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 	provider_schedule_id TEXT,
 	entity_id BIGINT,
 	scope_mode TEXT NOT NULL DEFAULT 'account',
-	CONSTRAINT subscriptions_project_id_id_unique UNIQUE (project_id, id),
+	PRIMARY KEY (id, project_id),
 	CONSTRAINT subscriptions_project_customer_fk FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE CASCADE,
-	CONSTRAINT subscriptions_project_product_fk FOREIGN KEY (project_id, product_id) REFERENCES products(project_id, id),
-	CONSTRAINT subscriptions_project_store_product_fk FOREIGN KEY (project_id, store_product_id) REFERENCES store_products(project_id, id),
+	CONSTRAINT subscriptions_project_product_fk FOREIGN KEY (project_id, product_id) REFERENCES products(project_id, id) ON DELETE RESTRICT,
+	CONSTRAINT subscriptions_project_store_product_fk FOREIGN KEY (project_id, store_product_id) REFERENCES store_products(project_id, id) ON DELETE RESTRICT,
 	CONSTRAINT subscriptions_trial_bounds_check CHECK (
 		(trial_start_at IS NULL AND trial_end_at IS NULL)
 		OR (trial_start_at IS NOT NULL AND trial_end_at IS NOT NULL AND trial_end_at > trial_start_at)
@@ -364,12 +367,12 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 );
 
 CREATE TABLE IF NOT EXISTS purchases (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-	product_id UUID NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
-	store_product_id UUID REFERENCES store_products(id) ON DELETE SET NULL,
-	subscription_id UUID REFERENCES subscriptions(id) ON DELETE SET NULL,
+	customer_id UUID NOT NULL,
+	product_id UUID NOT NULL,
+	store_product_id UUID,
+	subscription_id UUID,
 	provider TEXT NOT NULL CHECK (provider IN ('apple', 'google', 'stripe', 'paddle')),
 	channel TEXT NOT NULL CHECK (channel IN ('ios', 'android', 'web')),
 	purchase_kind TEXT NOT NULL CHECK (purchase_kind IN ('subscription', 'consumable', 'non_consumable')),
@@ -386,36 +389,36 @@ CREATE TABLE IF NOT EXISTS purchases (
 	raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT purchases_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT purchases_project_customer_fk FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE CASCADE,
-	CONSTRAINT purchases_project_product_fk FOREIGN KEY (project_id, product_id) REFERENCES products(project_id, id),
-	CONSTRAINT purchases_project_store_product_fk FOREIGN KEY (project_id, store_product_id) REFERENCES store_products(project_id, id) ON DELETE SET NULL,
-	CONSTRAINT purchases_project_subscription_fk FOREIGN KEY (project_id, subscription_id) REFERENCES subscriptions(project_id, id) ON DELETE SET NULL,
+	CONSTRAINT purchases_project_product_fk FOREIGN KEY (project_id, product_id) REFERENCES products(project_id, id) ON DELETE RESTRICT,
+	CONSTRAINT purchases_project_store_product_fk FOREIGN KEY (project_id, store_product_id) REFERENCES store_products(project_id, id) ON DELETE SET NULL (store_product_id),
+	CONSTRAINT purchases_project_subscription_fk FOREIGN KEY (project_id, subscription_id) REFERENCES subscriptions(project_id, id) ON DELETE SET NULL (subscription_id),
 	CONSTRAINT purchases_reversed_amount_check CHECK (reversed_amount >= 0),
 	CONSTRAINT purchases_reversed_credit_amount_check CHECK (reversed_credit_amount >= 0),
 	CONSTRAINT purchases_amount_paid_minor_check CHECK (amount_paid_minor IS NULL OR amount_paid_minor >= 0),
 	CONSTRAINT purchases_currency_check CHECK (currency IS NULL OR char_length(currency) = 3)
+,
+	PRIMARY KEY (id, project_id)
 );
 
 CREATE TABLE IF NOT EXISTS entitlements (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+	customer_id UUID NOT NULL,
 	entitlement_key TEXT NOT NULL,
 	active BOOLEAN NOT NULL DEFAULT false,
 	expires_at TIMESTAMPTZ,
-	source_subscription_id UUID REFERENCES subscriptions(id) ON DELETE SET NULL,
-	source_purchase_id UUID REFERENCES purchases(id) ON DELETE SET NULL,
+	source_subscription_id UUID,
+	source_purchase_id UUID,
 	-- Composite FK to plan_grants is added in 003_metering_and_pricing.sql.
 	source_plan_grant_id UUID,
 	metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
 	computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT entitlements_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT entitlements_project_customer_fk FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE CASCADE,
-	CONSTRAINT entitlements_project_subscription_fk FOREIGN KEY (project_id, source_subscription_id) REFERENCES subscriptions(project_id, id) ON DELETE SET NULL,
-	CONSTRAINT entitlements_project_purchase_fk FOREIGN KEY (project_id, source_purchase_id) REFERENCES purchases(project_id, id) ON DELETE SET NULL
+	CONSTRAINT entitlements_project_subscription_fk FOREIGN KEY (project_id, source_subscription_id) REFERENCES subscriptions(project_id, id) ON DELETE SET NULL (source_subscription_id),
+	CONSTRAINT entitlements_project_purchase_fk FOREIGN KEY (project_id, source_purchase_id) REFERENCES purchases(project_id, id) ON DELETE SET NULL (source_purchase_id)
 );
 
 CREATE TABLE IF NOT EXISTS store_events (
@@ -426,8 +429,8 @@ CREATE TABLE IF NOT EXISTS store_events (
 	external_event_id TEXT,
 	event_fingerprint TEXT,
 	event_type TEXT NOT NULL,
-	customer_id UUID REFERENCES customers(id) ON DELETE SET NULL,
-	store_product_id UUID REFERENCES store_products(id) ON DELETE SET NULL,
+	customer_id UUID,
+	store_product_id UUID,
 	transaction_id TEXT,
 	purchase_kind TEXT CHECK (purchase_kind IS NULL OR purchase_kind IN ('subscription', 'consumable', 'non_consumable')),
 	processing_status TEXT NOT NULL DEFAULT 'pending',
@@ -440,9 +443,8 @@ CREATE TABLE IF NOT EXISTS store_events (
 	locked_by TEXT,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT store_events_project_id_id_unique UNIQUE (project_id, id),
-	CONSTRAINT store_events_project_customer_fk FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE SET NULL,
-	CONSTRAINT store_events_project_store_product_fk FOREIGN KEY (project_id, store_product_id) REFERENCES store_products(project_id, id) ON DELETE SET NULL,
+	CONSTRAINT store_events_project_customer_fk FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE SET NULL (customer_id),
+	CONSTRAINT store_events_project_store_product_fk FOREIGN KEY (project_id, store_product_id) REFERENCES store_products(project_id, id) ON DELETE SET NULL (store_product_id),
 	CONSTRAINT store_events_processing_status_check CHECK (
 		processing_status IN ('pending', 'processing', 'processed', 'skipped', 'failed')
 	)
@@ -451,7 +453,7 @@ CREATE TABLE IF NOT EXISTS store_events (
 CREATE TABLE IF NOT EXISTS projection_sync_jobs (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+	customer_id UUID NOT NULL,
 	idempotency_key TEXT NOT NULL,
 	reason TEXT NOT NULL,
 	-- Usage-driven jobs carry no stored payload; the worker builds it when it delivers.
@@ -465,7 +467,6 @@ CREATE TABLE IF NOT EXISTS projection_sync_jobs (
 	locked_by TEXT,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT projection_sync_jobs_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT projection_sync_jobs_project_customer_fk FOREIGN KEY (project_id, customer_id) REFERENCES customers(project_id, id) ON DELETE CASCADE,
 	CONSTRAINT projection_sync_jobs_reason_check CHECK (
 		reason IN ('purchase_verified', 'provider_webhook', 'expiry_reconciliation', 'provider_reconciliation', 'usage_changed')
@@ -589,59 +590,29 @@ CREATE INDEX IF NOT EXISTS idx_customer_erasure_tombstones_expiry
 	ON customer_erasure_tombstones (expires_at);
 
 CREATE INDEX IF NOT EXISTS idx_billing_store_events_customer_id
-	ON store_events (customer_id);
-
-CREATE INDEX IF NOT EXISTS idx_billing_store_events_store_product_id
-	ON store_events (store_product_id);
+	ON store_events (project_id, customer_id)
+	WHERE customer_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_billing_projection_sync_jobs_customer_id
 	ON projection_sync_jobs (customer_id);
 
-CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_customer_status
-	ON subscriptions (customer_id, status);
-
-CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_customer_expires
-	ON subscriptions (customer_id, expires_at);
-
-CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_product_id
-	ON subscriptions (product_id);
-
-CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_store_product_id
-	ON subscriptions (store_product_id);
+CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_customer_status_expires
+	ON subscriptions (project_id, customer_id, status, expires_at);
 
 CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_latest_transaction
-	ON subscriptions (latest_transaction_id);
+	ON subscriptions (project_id, latest_transaction_id)
+	WHERE latest_transaction_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_billing_purchases_customer_created
 	ON purchases (customer_id, created_at);
 
-CREATE INDEX IF NOT EXISTS idx_billing_purchases_product_id
-	ON purchases (product_id);
-
-CREATE INDEX IF NOT EXISTS idx_billing_purchases_store_product_id
-	ON purchases (store_product_id);
-
 CREATE INDEX IF NOT EXISTS idx_billing_purchases_subscription_id
-	ON purchases (subscription_id);
+	ON purchases (project_id, subscription_id)
+	WHERE subscription_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_billing_purchases_original_transaction
-	ON purchases (original_transaction_id);
-
-CREATE INDEX IF NOT EXISTS idx_billing_entitlements_source_subscription_id
-	ON entitlements (source_subscription_id);
-
-CREATE INDEX IF NOT EXISTS idx_billing_entitlements_source_purchase_id
-	ON entitlements (source_purchase_id);
-
-CREATE INDEX IF NOT EXISTS idx_billing_entitlements_source_plan_grant_id
-	ON entitlements (source_plan_grant_id)
-	WHERE source_plan_grant_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_billing_entitlements_key_customer
-	ON entitlements (entitlement_key, customer_id);
-
-CREATE INDEX IF NOT EXISTS idx_billing_provider_customers_external_customer_id
-	ON provider_customers (external_customer_id);
+	ON purchases (project_id, original_transaction_id)
+	WHERE original_transaction_id IS NOT NULL;
 
 -- A Google voided-purchase or RTDN event finds its purchase by order id, and the admin purchase
 -- list filters by it. The predicate is `IS NOT NULL` on the indexed expression because
@@ -655,26 +626,21 @@ CREATE INDEX IF NOT EXISTS idx_billing_purchases_raw_payload_latest_order_id
 	ON purchases ((raw_payload->>'latestOrderId'))
 	WHERE (raw_payload->>'latestOrderId') IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_billing_customers_billing_account_id_trgm
-	ON customers USING gin (billing_account_id gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_billing_customers_billing_account_id_prefix
+	ON customers (project_id, lower(billing_account_id) text_pattern_ops);
 
-CREATE INDEX IF NOT EXISTS idx_billing_provider_customers_external_customer_id_trgm
-	ON provider_customers USING gin (external_customer_id gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_billing_provider_customers_external_id_prefix
+	ON provider_customers (project_id, lower(external_customer_id) text_pattern_ops);
 
-CREATE INDEX IF NOT EXISTS idx_billing_purchases_transaction_id_trgm
-	ON purchases USING gin (transaction_id gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_billing_purchases_transaction_id_prefix
+	ON purchases (project_id, lower(transaction_id) text_pattern_ops);
 
-CREATE INDEX IF NOT EXISTS idx_billing_purchases_original_transaction_id_trgm
-	ON purchases USING gin (original_transaction_id gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_billing_purchases_original_transaction_id_prefix
+	ON purchases (project_id, lower(original_transaction_id) text_pattern_ops)
+	WHERE original_transaction_id IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_external_subscription_id_trgm
-	ON subscriptions USING gin (external_subscription_id gin_trgm_ops);
-
-CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_latest_transaction_id_trgm
-	ON subscriptions USING gin (latest_transaction_id gin_trgm_ops);
-
-CREATE INDEX IF NOT EXISTS idx_billing_entitlements_entitlement_key_trgm
-	ON entitlements USING gin (entitlement_key gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_billing_entitlements_entitlement_key_prefix
+	ON entitlements (project_id, lower(entitlement_key) text_pattern_ops);
 
 CREATE TABLE IF NOT EXISTS checkout_requests (
  selected_currency TEXT,
@@ -682,8 +648,8 @@ CREATE TABLE IF NOT EXISTS checkout_requests (
  currency_released_at TIMESTAMPTZ,
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-	store_product_id UUID REFERENCES store_products(id) ON DELETE RESTRICT,
+	customer_id UUID NOT NULL,
+	store_product_id UUID,
 	provider TEXT NOT NULL CHECK (provider = 'stripe'),
 	provider_account_id TEXT,
 	idempotency_key TEXT NOT NULL CHECK (
@@ -698,14 +664,13 @@ CREATE TABLE IF NOT EXISTS checkout_requests (
 	plan_version_id BIGINT,
 	requested_quantities JSONB NOT NULL DEFAULT '{}'::jsonb,
 	requested_addon_plan_version_ids BIGINT[] NOT NULL DEFAULT '{}',
-	CONSTRAINT checkout_requests_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT checkout_requests_project_customer_fk
 		FOREIGN KEY (project_id, customer_id)
 		REFERENCES customers(project_id, id)
 		ON DELETE CASCADE,
 	CONSTRAINT checkout_requests_project_store_product_fk
 		FOREIGN KEY (project_id, store_product_id)
-		REFERENCES store_products(project_id, id),
+		REFERENCES store_products(project_id, id) ON DELETE RESTRICT,
 	CONSTRAINT checkout_requests_target_check CHECK (
 		(store_product_id IS NOT NULL AND plan_version_id IS NULL)
 		OR (store_product_id IS NULL AND plan_version_id IS NOT NULL)
@@ -716,10 +681,10 @@ CREATE TABLE IF NOT EXISTS checkout_requests (
 );
 
 CREATE TABLE IF NOT EXISTS credit_grants (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-	subscription_id UUID REFERENCES subscriptions(id) ON DELETE SET NULL,
+	customer_id UUID NOT NULL,
+	subscription_id UUID,
 	grant_key TEXT NOT NULL,
 	grant_kind TEXT NOT NULL CHECK (grant_kind IN ('monthly', 'upgrade', 'topup')),
 	credits INTEGER NOT NULL CHECK (credits > 0),
@@ -728,25 +693,25 @@ CREATE TABLE IF NOT EXISTS credit_grants (
 	source_event_id TEXT NOT NULL,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT credit_grants_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT credit_grants_project_customer_fk
 		FOREIGN KEY (project_id, customer_id)
 		REFERENCES customers(project_id, id)
 		ON DELETE CASCADE,
 	CONSTRAINT credit_grants_project_subscription_fk
 		FOREIGN KEY (project_id, subscription_id)
-		REFERENCES subscriptions(project_id, id)
-		ON DELETE NO ACTION,
+		REFERENCES subscriptions(project_id, id) ON DELETE SET NULL (subscription_id),
 	CONSTRAINT credit_grants_expiry_check CHECK (
 		(grant_kind = 'topup' AND expires_at IS NULL AND subscription_id IS NULL)
 		OR (grant_kind IN ('monthly', 'upgrade') AND expires_at IS NOT NULL)
 	)
+,
+	PRIMARY KEY (id, project_id)
 );
 
 CREATE TABLE IF NOT EXISTS credit_grant_provider_objects (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	grant_id UUID NOT NULL REFERENCES credit_grants(id) ON DELETE CASCADE,
+	grant_id UUID NOT NULL,
 	provider TEXT NOT NULL CHECK (provider IN ('apple', 'google', 'stripe', 'paddle')),
 	provider_object_id TEXT NOT NULL,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -759,15 +724,14 @@ CREATE TABLE IF NOT EXISTS credit_grant_provider_objects (
 CREATE TABLE IF NOT EXISTS credit_reversals (
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-	grant_id UUID NOT NULL REFERENCES credit_grants(id) ON DELETE RESTRICT,
+	customer_id UUID NOT NULL,
+	grant_id UUID NOT NULL,
 	reversal_key TEXT NOT NULL,
 	reason TEXT NOT NULL CHECK (reason IN ('refund', 'dispute', 'void')),
 	expected_credits INTEGER NOT NULL CHECK (expected_credits > 0),
 	source_event_id TEXT NOT NULL,
 	provider_object_id TEXT NOT NULL,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT credit_reversals_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT credit_reversals_project_customer_fk
 		FOREIGN KEY (project_id, customer_id)
 		REFERENCES customers(project_id, id)
@@ -782,8 +746,8 @@ CREATE TABLE IF NOT EXISTS billing_invoices (
 	ar JSONB NOT NULL DEFAULT '{}'::jsonb,
 	id UUID PRIMARY KEY DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
-	customer_id UUID NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-	subscription_id UUID REFERENCES subscriptions(id) ON DELETE SET NULL,
+	customer_id UUID NOT NULL,
+	subscription_id UUID,
 	external_invoice_id TEXT NOT NULL,
 	external_subscription_id TEXT,
 	status TEXT NOT NULL,
@@ -797,15 +761,13 @@ CREATE TABLE IF NOT EXISTS billing_invoices (
 	raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT billing_invoices_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT billing_invoices_project_customer_fk
 		FOREIGN KEY (project_id, customer_id)
 		REFERENCES customers(project_id, id)
 		ON DELETE CASCADE,
 	CONSTRAINT billing_invoices_project_subscription_fk
 		FOREIGN KEY (project_id, subscription_id)
-		REFERENCES subscriptions(project_id, id)
-		ON DELETE NO ACTION
+		REFERENCES subscriptions(project_id, id) ON DELETE SET NULL (subscription_id)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_checkout_requests_idempotency
@@ -819,7 +781,8 @@ CREATE INDEX IF NOT EXISTS idx_billing_checkout_requests_customer_created
 	ON checkout_requests (customer_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_billing_checkout_requests_store_product_id
-	ON checkout_requests (store_product_id);
+	ON checkout_requests (store_product_id)
+	WHERE store_product_id IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_credit_grants_key
 	ON credit_grants (project_id, grant_key);
@@ -846,9 +809,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_credit_reversals_first_grant
 CREATE INDEX IF NOT EXISTS idx_billing_credit_reversals_customer_created
 	ON credit_reversals (customer_id, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS idx_billing_credit_reversals_grant_id
-	ON credit_reversals (grant_id);
-
 CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_invoices_external
 	ON billing_invoices (project_id, external_invoice_id);
 
@@ -858,9 +818,6 @@ CREATE INDEX IF NOT EXISTS idx_billing_invoices_customer_created
 CREATE INDEX IF NOT EXISTS idx_billing_invoices_subscription_id
 	ON billing_invoices (subscription_id)
 	WHERE subscription_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_last_provider_event
-	ON subscriptions (project_id, provider, last_provider_event_created);
 
 CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_plan_version
 	ON subscriptions (plan_version_id)
@@ -875,7 +832,7 @@ CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_entity
 -- an enabled endpoint subscribes to the type; the delivery worker then fans the event out to one
 -- delivery per subscribed endpoint, each with its own retry state.
 CREATE TABLE IF NOT EXISTS webhook_endpoints (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	url TEXT NOT NULL CHECK (char_length(url) BETWEEN 9 AND 2048),
 	description TEXT CHECK (description IS NULL OR char_length(description) BETWEEN 1 AND 500),
@@ -901,16 +858,17 @@ CREATE TABLE IF NOT EXISTS webhook_endpoints (
 	request_hash TEXT COLLATE "C" NOT NULL CHECK (char_length(request_hash) = 64),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT webhook_endpoints_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT webhook_endpoints_idempotency_unique UNIQUE (project_id, idempotency_key),
 	CONSTRAINT webhook_endpoints_disabled_check CHECK ((disabled_reason IS NULL) = enabled),
 	CONSTRAINT webhook_endpoints_previous_secret_check CHECK (
 		(previous_secret_envelope IS NULL) = (previous_secret_expires_at IS NULL)
 	)
+,
+	PRIMARY KEY (id, project_id)
 );
 
 CREATE TABLE IF NOT EXISTS domain_events (
-	id UUID PRIMARY KEY DEFAULT uuidv7(),
+	id UUID DEFAULT uuidv7(),
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
 	-- The billing account the event is about, when it is about one; erasure deletes its events.
 	customer_id UUID,
@@ -924,7 +882,7 @@ CREATE TABLE IF NOT EXISTS domain_events (
 	-- Set once the event has been fanned out to its endpoints' deliveries.
 	dispatched_at TIMESTAMPTZ,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT domain_events_project_id_id_unique UNIQUE (project_id, id),
+	PRIMARY KEY (id, project_id),
 	CONSTRAINT domain_events_source_unique UNIQUE (project_id, source_key),
 	CONSTRAINT domain_events_project_customer_fk FOREIGN KEY (project_id, customer_id)
 		REFERENCES customers(project_id, id) ON DELETE CASCADE
@@ -948,7 +906,6 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 	delivered_at TIMESTAMPTZ,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-	CONSTRAINT webhook_deliveries_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT webhook_deliveries_event_endpoint_unique UNIQUE (project_id, event_id, endpoint_id),
 	CONSTRAINT webhook_deliveries_project_event_fk FOREIGN KEY (project_id, event_id)
 		REFERENCES domain_events(project_id, id) ON DELETE CASCADE,

@@ -220,7 +220,6 @@ export const projects = pgTable(
 			.on(table.publishedCatalogRevisionId)
 			.where(sql`(published_catalog_revision_id IS NOT NULL)`),
 		uniqueIndex("idx_billing_projects_key").on(table.key),
-		index("idx_billing_projects_platform_project").on(table.platformProjectId),
 		unique("projects_platform_project_environment_unique").on(
 			table.platformProjectId,
 			table.environment,
@@ -231,7 +230,7 @@ export const projects = pgTable(
 export const customers = pgTable(
 	"customers",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -252,7 +251,9 @@ export const customers = pgTable(
 		index("idx_customer_directory")
 			.on(table.projectId, table.createdAt, table.id)
 			.where(sql`${table.erasedAt} IS NULL`),
-		index("idx_customer_name_search").using("gin", table.name.op("gin_trgm_ops")),
+		index("idx_customer_name_prefix")
+			.on(table.projectId, sql`lower(${table.name})`)
+			.where(sql`${table.name} IS NOT NULL AND ${table.erasedAt} IS NULL`),
 		check("customers_projection_sequence_check", sql`((projection_sequence >= 0))`),
 		check(
 			"customers_erased_check",
@@ -262,18 +263,18 @@ export const customers = pgTable(
 			"customers_affiliate_key_check",
 			sql`(${table.affiliateKey} IS NULL) = (${table.affiliateKeySetAt} IS NULL)`,
 		),
-		index("idx_billing_customers_billing_account_id_trgm").using(
-			"gin",
-			table.billingAccountId.op("gin_trgm_ops"),
+		index("idx_billing_customers_billing_account_id_prefix").on(
+			table.projectId,
+			sql`lower(${table.billingAccountId})`,
 		),
 		index("idx_billing_customers_affiliate_key")
 			.on(table.projectId, table.affiliateKey, table.id)
 			.where(sql`${table.affiliateKey} IS NOT NULL`),
-		unique("customers_project_id_id_unique").on(table.projectId, table.id),
 		uniqueIndex("idx_billing_customers_billing_account_id").on(
 			table.projectId,
 			table.billingAccountId,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -284,9 +285,7 @@ export const customerChanges = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
 		action: text("action").notNull(),
 		actor: text("actor").notNull(),
 		version: integer("version").notNull(),
@@ -307,7 +306,7 @@ export const pricingReviews = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id").references(() => customers.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id"),
 		actor: text("actor").notNull(),
 		requestHash: text("request_hash").notNull(),
 		idempotencyHash: text("idempotency_hash").notNull(),
@@ -327,7 +326,7 @@ export const pricingReviews = pgTable(
 export const products = pgTable(
 	"products",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -342,26 +341,24 @@ export const products = pgTable(
 		...timestampColumns(),
 	},
 	(table): PgTableExtraConfigValue[] => [
-		unique("products_project_id_id_unique").on(table.projectId, table.id),
 		uniqueIndex("idx_billing_products_key").on(table.projectId, table.key),
 		check("products_credit_amount_check", sql`${table.creditAmount} >= 0`),
 		check(
 			"products_type_check",
 			sql`${table.type} IN ('subscription', 'consumable', 'non_consumable')`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const storeProducts = pgTable(
 	"store_products",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		productId: uuid("product_id")
-			.notNull()
-			.references(() => products.id, { onDelete: "restrict" }),
+		productId: uuid("product_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		channel: text("channel").$type<BillingChannel>().notNull(),
 		externalProductId: text("external_product_id").notNull(),
@@ -375,12 +372,11 @@ export const storeProducts = pgTable(
 		...timestampColumns(),
 	},
 	(table): PgTableExtraConfigValue[] => [
-		unique("store_products_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "store_products_project_product_fk",
 			columns: [table.projectId, table.productId],
 			foreignColumns: [products.projectId, products.id],
-		}),
+		}).onDelete("restrict"),
 		uniqueIndex("idx_billing_store_products_price")
 			.on(table.projectId, table.provider, table.externalProductId, table.externalPriceId)
 			.where(sql`${table.externalPriceId} IS NOT NULL`),
@@ -401,6 +397,7 @@ export const storeProducts = pgTable(
 			"store_products_billing_period_count_check",
 			sql`${table.billingPeriodCount} BETWEEN 1 AND 1000 AND (${table.billingPeriod} <> 'one_time' OR ${table.billingPeriodCount} = 1)`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -411,9 +408,7 @@ export const providerCustomers = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		providerAccountId: text("provider_account_id"),
 		externalCustomerId: text("external_customer_id").notNull(),
@@ -421,11 +416,10 @@ export const providerCustomers = pgTable(
 		...timestampColumns(),
 	},
 	(table): PgTableExtraConfigValue[] => [
-		index("idx_billing_provider_customers_external_customer_id_trgm").using(
-			"gin",
-			table.externalCustomerId.op("gin_trgm_ops"),
+		index("idx_billing_provider_customers_external_id_prefix").on(
+			table.projectId,
+			sql`lower(${table.externalCustomerId})`,
 		),
-		unique("provider_customers_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "provider_customers_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -440,7 +434,6 @@ export const providerCustomers = pgTable(
 			.on(table.projectId, table.customerId, table.provider)
 			.where(sql`${table.provider} = 'stripe'`),
 		index("idx_billing_provider_customers_customer_id").on(table.customerId),
-		index("idx_billing_provider_customers_external_customer_id").on(table.externalCustomerId),
 		check(
 			"provider_customers_provider_check",
 			sql`${table.provider} IN ('apple', 'google', 'stripe', 'paddle')`,
@@ -487,7 +480,6 @@ export const providerCustomerUnlinks = pgTable(
 			"provider_customer_unlinks_request_hash_check",
 			sql`char_length(${table.requestHash}) = 64`,
 		),
-		unique("provider_customer_unlinks_project_id_id_unique").on(table.projectId, table.id),
 		unique("provider_customer_unlinks_idempotency_unique").on(
 			table.projectId,
 			table.customerId,
@@ -518,7 +510,7 @@ export type CustomerErasureAcknowledgement = "forfeit_paid_balances" | "forfeit_
 export const customerErasures = pgTable(
 	"customer_erasures",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -583,7 +575,6 @@ export const customerErasures = pgTable(
 		),
 		check("customer_erasures_counts_check", sql`jsonb_typeof(${table.counts}) = 'object'`),
 		check("customer_erasures_cursor_check", sql`jsonb_typeof(${table.cursor}) = 'object'`),
-		unique("customer_erasures_project_id_id_unique").on(table.projectId, table.id),
 		unique("customer_erasures_customer_unique").on(table.projectId, table.customerId),
 		unique("customer_erasures_idempotency_unique").on(table.projectId, table.idempotencyKey),
 		foreignKey({
@@ -594,6 +585,7 @@ export const customerErasures = pgTable(
 		index("idx_customer_erasures_claim")
 			.on(table.nextAttemptAt)
 			.where(sql`${table.state} IN ('requested', 'running', 'verifying')`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -632,19 +624,13 @@ export const customerErasureTombstones = pgTable(
 export const subscriptions = pgTable(
 	"subscriptions",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		productId: uuid("product_id")
-			.notNull()
-			.references(() => products.id, { onDelete: "restrict" }),
-		storeProductId: uuid("store_product_id")
-			.notNull()
-			.references(() => storeProducts.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		productId: uuid("product_id").notNull(),
+		storeProductId: uuid("store_product_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		channel: text("channel").$type<BillingChannel>().notNull(),
 		providerAccountId: text("provider_account_id"),
@@ -722,18 +708,9 @@ export const subscriptions = pgTable(
 			columns: [table.projectId, table.entityId],
 			foreignColumns: [entities.projectId, entities.id],
 		}).onDelete("restrict"),
-		index("idx_billing_subscriptions_latest_transaction_id_trgm").using(
-			"gin",
-			table.latestTransactionId.op("gin_trgm_ops"),
-		),
 		index("idx_billing_subscriptions_plan_version")
 			.on(table.planVersionId)
 			.where(sql`(plan_version_id IS NOT NULL)`),
-		index("idx_billing_subscriptions_external_subscription_id_trgm").using(
-			"gin",
-			table.externalSubscriptionId.op("gin_trgm_ops"),
-		),
-		unique("subscriptions_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "subscriptions_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -743,30 +720,23 @@ export const subscriptions = pgTable(
 			name: "subscriptions_project_product_fk",
 			columns: [table.projectId, table.productId],
 			foreignColumns: [products.projectId, products.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "subscriptions_project_store_product_fk",
 			columns: [table.projectId, table.storeProductId],
 			foreignColumns: [storeProducts.projectId, storeProducts.id],
-		}),
+		}).onDelete("restrict"),
 		uniqueIndex("idx_billing_subscriptions_external").on(
 			table.projectId,
 			table.provider,
 			table.externalSubscriptionId,
 		),
-		index("idx_billing_subscriptions_customer_status").on(table.customerId, table.status),
-		index("idx_billing_subscriptions_customer_expires").on(table.customerId, table.expiresAt),
-		index("idx_billing_subscriptions_product_id").on(table.productId),
-		index("idx_billing_subscriptions_store_product_id").on(table.storeProductId),
-		index("idx_billing_subscriptions_latest_transaction").on(table.latestTransactionId),
+		index("idx_billing_subscriptions_latest_transaction")
+			.on(table.projectId, table.latestTransactionId)
+			.where(sql`${table.latestTransactionId} IS NOT NULL`),
 		index("idx_billing_subscriptions_entity")
 			.on(table.projectId, table.entityId, table.status)
 			.where(sql`${table.entityId} IS NOT NULL`),
-		index("idx_billing_subscriptions_last_provider_event").on(
-			table.projectId,
-			table.provider,
-			table.lastProviderEventCreated,
-		),
 		index("idx_billing_subscriptions_provider_reconciliation_due")
 			.on(table.providerReconciliationNextAttemptAt, table.providerReconciledAt, table.expiresAt)
 			.where(
@@ -791,6 +761,13 @@ export const subscriptions = pgTable(
 			"subscriptions_status_check",
 			sql`${table.status} IN ('active', 'grace_period', 'billing_retry', 'cancelled', 'expired', 'refunded', 'revoked')`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
+		index("idx_billing_subscriptions_customer_status_expires").on(
+			table.projectId,
+			table.customerId,
+			table.status,
+			table.expiresAt,
+		),
 	],
 );
 
@@ -804,15 +781,9 @@ export const checkoutRequests = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		storeProductId: uuid("store_product_id").references(() => storeProducts.id, {
-			onDelete: "restrict",
-		}),
-		planVersionId: bigint("plan_version_id", { mode: "number" }).references(() => planVersions.id, {
-			onDelete: "restrict",
-		}),
+		customerId: uuid("customer_id").notNull(),
+		storeProductId: uuid("store_product_id"),
+		planVersionId: bigint("plan_version_id", { mode: "number" }),
 		requestedQuantities: jsonb("requested_quantities")
 			.$type<Record<string, number>>()
 			.notNull()
@@ -837,7 +808,6 @@ export const checkoutRequests = pgTable(
 			"checkout_requests_quantities_check",
 			sql`((jsonb_typeof(requested_quantities) = 'object'::text))`,
 		),
-		unique("checkout_requests_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "checkout_requests_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -847,7 +817,7 @@ export const checkoutRequests = pgTable(
 			name: "checkout_requests_project_store_product_fk",
 			columns: [table.projectId, table.storeProductId],
 			foreignColumns: [storeProducts.projectId, storeProducts.id],
-		}),
+		}).onDelete("restrict"),
 		uniqueIndex("idx_billing_checkout_requests_idempotency").on(
 			table.projectId,
 			table.customerId,
@@ -860,7 +830,9 @@ export const checkoutRequests = pgTable(
 			table.customerId,
 			table.createdAt.desc(),
 		),
-		index("idx_billing_checkout_requests_store_product_id").on(table.storeProductId),
+		index("idx_billing_checkout_requests_store_product_id")
+			.on(table.storeProductId)
+			.where(sql`${table.storeProductId} IS NOT NULL`),
 		check("checkout_requests_provider_check", sql`${table.provider} = 'stripe'`),
 		check(
 			"checkout_requests_idempotency_key_check",
@@ -873,22 +845,23 @@ export const checkoutRequests = pgTable(
 			sql`(${table.storeProductId} IS NOT NULL AND ${table.planVersionId} IS NULL)
 				OR (${table.storeProductId} IS NULL AND ${table.planVersionId} IS NOT NULL)`,
 		),
+		foreignKey({
+			name: "checkout_requests_project_plan_version_fk",
+			columns: [table.projectId, table.planVersionId],
+			foreignColumns: [planVersions.projectId, planVersions.id],
+		}).onDelete("restrict"),
 	],
 );
 
 export const creditGrants = pgTable(
 	"credit_grants",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		subscriptionId: uuid("subscription_id").references(() => subscriptions.id, {
-			onDelete: "set null",
-		}),
+		customerId: uuid("customer_id").notNull(),
+		subscriptionId: uuid("subscription_id"),
 		grantKey: text("grant_key").notNull(),
 		grantKind: text("grant_kind").$type<"monthly" | "upgrade" | "topup">().notNull(),
 		credits: integer("credits").notNull(),
@@ -902,7 +875,6 @@ export const creditGrants = pgTable(
 			"credit_grants_grant_kind_check",
 			sql`((grant_kind = ANY (ARRAY['monthly'::text, 'upgrade'::text, 'topup'::text])))`,
 		),
-		unique("credit_grants_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "credit_grants_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -912,7 +884,7 @@ export const creditGrants = pgTable(
 			name: "credit_grants_project_subscription_fk",
 			columns: [table.projectId, table.subscriptionId],
 			foreignColumns: [subscriptions.projectId, subscriptions.id],
-		}),
+		}).onDelete("set null"),
 		uniqueIndex("idx_billing_credit_grants_key").on(table.projectId, table.grantKey),
 		index("idx_billing_credit_grants_customer_created").on(
 			table.customerId,
@@ -927,6 +899,7 @@ export const creditGrants = pgTable(
 			sql`(${table.grantKind} = 'topup' AND ${table.expiresAt} IS NULL AND ${table.subscriptionId} IS NULL)
 				OR (${table.grantKind} IN ('monthly', 'upgrade') AND ${table.expiresAt} IS NOT NULL)`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -937,9 +910,7 @@ export const creditGrantProviderObjects = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		grantId: uuid("grant_id")
-			.notNull()
-			.references(() => creditGrants.id, { onDelete: "cascade" }),
+		grantId: uuid("grant_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		providerObjectId: text("provider_object_id").notNull(),
 		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -970,12 +941,8 @@ export const creditReversals = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		grantId: uuid("grant_id")
-			.notNull()
-			.references(() => creditGrants.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		grantId: uuid("grant_id").notNull(),
 		reversalKey: text("reversal_key").notNull(),
 		reason: text("reason").$type<"refund" | "dispute" | "void">().notNull(),
 		expectedCredits: integer("expected_credits").notNull(),
@@ -989,7 +956,6 @@ export const creditReversals = pgTable(
 			columns: [table.projectId, table.grantId],
 			foreignColumns: [creditGrants.projectId, creditGrants.id],
 		}).onDelete("restrict"),
-		unique("credit_reversals_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "credit_reversals_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -1002,7 +968,6 @@ export const creditReversals = pgTable(
 			table.customerId,
 			table.createdAt.desc(),
 		),
-		index("idx_billing_credit_reversals_grant_id").on(table.grantId),
 		check("credit_reversals_reason_check", sql`${table.reason} IN ('refund', 'dispute', 'void')`),
 		check("credit_reversals_expected_credits_check", sql`${table.expectedCredits} > 0`),
 	],
@@ -1016,12 +981,8 @@ export const billingInvoices = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		subscriptionId: uuid("subscription_id").references(() => subscriptions.id, {
-			onDelete: "set null",
-		}),
+		customerId: uuid("customer_id").notNull(),
+		subscriptionId: uuid("subscription_id"),
 		externalInvoiceId: text("external_invoice_id").notNull(),
 		externalSubscriptionId: text("external_subscription_id"),
 		status: text("status").notNull(),
@@ -1037,7 +998,6 @@ export const billingInvoices = pgTable(
 		...timestampColumns(),
 	},
 	(table): PgTableExtraConfigValue[] => [
-		unique("billing_invoices_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "billing_invoices_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -1047,7 +1007,7 @@ export const billingInvoices = pgTable(
 			name: "billing_invoices_project_subscription_fk",
 			columns: [table.projectId, table.subscriptionId],
 			foreignColumns: [subscriptions.projectId, subscriptions.id],
-		}),
+		}).onDelete("set null"),
 		uniqueIndex("idx_billing_invoices_external").on(table.projectId, table.externalInvoiceId),
 		index("idx_billing_invoices_customer_created").on(
 			table.customerId,
@@ -1064,22 +1024,14 @@ export const billingInvoices = pgTable(
 export const purchases = pgTable(
 	"purchases",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		productId: uuid("product_id")
-			.notNull()
-			.references(() => products.id, { onDelete: "restrict" }),
-		storeProductId: uuid("store_product_id").references(() => storeProducts.id, {
-			onDelete: "set null",
-		}),
-		subscriptionId: uuid("subscription_id").references(() => subscriptions.id, {
-			onDelete: "set null",
-		}),
+		customerId: uuid("customer_id").notNull(),
+		productId: uuid("product_id").notNull(),
+		storeProductId: uuid("store_product_id"),
+		subscriptionId: uuid("subscription_id"),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		channel: text("channel").$type<BillingChannel>().notNull(),
 		purchaseKind: text("purchase_kind").$type<PurchaseKind>().notNull(),
@@ -1103,15 +1055,13 @@ export const purchases = pgTable(
 		index("idx_billing_purchases_raw_payload_latest_order_id")
 			.on(sql`(raw_payload ->> 'latestOrderId'::text)`)
 			.where(sql`((raw_payload ->> 'latestOrderId'::text) IS NOT NULL)`),
-		index("idx_billing_purchases_original_transaction_id_trgm").using(
-			"gin",
-			table.originalTransactionId.op("gin_trgm_ops"),
+		index("idx_billing_purchases_original_transaction_id_prefix")
+			.on(table.projectId, sql`lower(${table.originalTransactionId})`)
+			.where(sql`${table.originalTransactionId} IS NOT NULL`),
+		index("idx_billing_purchases_transaction_id_prefix").on(
+			table.projectId,
+			sql`lower(${table.transactionId})`,
 		),
-		index("idx_billing_purchases_transaction_id_trgm").using(
-			"gin",
-			table.transactionId.op("gin_trgm_ops"),
-		),
-		unique("purchases_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "purchases_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -1121,7 +1071,7 @@ export const purchases = pgTable(
 			name: "purchases_project_product_fk",
 			columns: [table.projectId, table.productId],
 			foreignColumns: [products.projectId, products.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "purchases_project_store_product_fk",
 			columns: [table.projectId, table.storeProductId],
@@ -1138,10 +1088,12 @@ export const purchases = pgTable(
 			table.transactionId,
 		),
 		index("idx_billing_purchases_customer_created").on(table.customerId, table.createdAt),
-		index("idx_billing_purchases_product_id").on(table.productId),
-		index("idx_billing_purchases_store_product_id").on(table.storeProductId),
-		index("idx_billing_purchases_subscription_id").on(table.subscriptionId),
-		index("idx_billing_purchases_original_transaction").on(table.originalTransactionId),
+		index("idx_billing_purchases_subscription_id")
+			.on(table.projectId, table.subscriptionId)
+			.where(sql`${table.subscriptionId} IS NOT NULL`),
+		index("idx_billing_purchases_original_transaction")
+			.on(table.projectId, table.originalTransactionId)
+			.where(sql`${table.originalTransactionId} IS NOT NULL`),
 		check(
 			"purchases_provider_check",
 			sql`${table.provider} IN ('apple', 'google', 'stripe', 'paddle')`,
@@ -1165,6 +1117,7 @@ export const purchases = pgTable(
 			"purchases_currency_check",
 			sql`${table.currency} IS NULL OR char_length(${table.currency}) = 3`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -1175,18 +1128,12 @@ export const entitlements = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
 		entitlementKey: text("entitlement_key").notNull(),
 		active: boolean("active").notNull().default(false),
 		expiresAt: timestamp("expires_at", { withTimezone: true }),
-		sourceSubscriptionId: uuid("source_subscription_id").references(() => subscriptions.id, {
-			onDelete: "set null",
-		}),
-		sourcePurchaseId: uuid("source_purchase_id").references(() => purchases.id, {
-			onDelete: "set null",
-		}),
+		sourceSubscriptionId: uuid("source_subscription_id"),
+		sourcePurchaseId: uuid("source_purchase_id"),
 		// Composite FK to plan_grants is added after that table in the SQL baseline.
 		sourcePlanGrantId: uuid("source_plan_grant_id"),
 		metadata: metadataColumn(),
@@ -1199,11 +1146,10 @@ export const entitlements = pgTable(
 			columns: [table.projectId, table.sourcePlanGrantId],
 			foreignColumns: [planGrants.projectId, planGrants.id],
 		}),
-		index("idx_billing_entitlements_entitlement_key_trgm").using(
-			"gin",
-			table.entitlementKey.op("gin_trgm_ops"),
+		index("idx_billing_entitlements_entitlement_key_prefix").on(
+			table.projectId,
+			sql`lower(${table.entitlementKey})`,
 		),
-		unique("entitlements_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "entitlements_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -1224,12 +1170,6 @@ export const entitlements = pgTable(
 			table.customerId,
 			table.entitlementKey,
 		),
-		index("idx_billing_entitlements_source_subscription_id").on(table.sourceSubscriptionId),
-		index("idx_billing_entitlements_source_purchase_id").on(table.sourcePurchaseId),
-		index("idx_billing_entitlements_source_plan_grant_id")
-			.on(table.sourcePlanGrantId)
-			.where(sql`${table.sourcePlanGrantId} IS NOT NULL`),
-		index("idx_billing_entitlements_key_customer").on(table.entitlementKey, table.customerId),
 	],
 );
 
@@ -1245,10 +1185,8 @@ export const storeEvents = pgTable(
 		externalEventId: text("external_event_id"),
 		eventFingerprint: text("event_fingerprint"),
 		eventType: text("event_type").notNull(),
-		customerId: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
-		storeProductId: uuid("store_product_id").references(() => storeProducts.id, {
-			onDelete: "set null",
-		}),
+		customerId: uuid("customer_id"),
+		storeProductId: uuid("store_product_id"),
 		transactionId: text("transaction_id"),
 		purchaseKind: text("purchase_kind").$type<PurchaseKind | null>(),
 		processingStatus: text("processing_status")
@@ -1265,7 +1203,6 @@ export const storeEvents = pgTable(
 		...timestampColumns(),
 	},
 	(table): PgTableExtraConfigValue[] => [
-		unique("store_events_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "store_events_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -1288,8 +1225,9 @@ export const storeEvents = pgTable(
 		index("idx_billing_store_events_stale_processing")
 			.on(table.lockedAt, table.createdAt)
 			.where(sql`${table.processingStatus} = 'processing'`),
-		index("idx_billing_store_events_customer_id").on(table.customerId),
-		index("idx_billing_store_events_store_product_id").on(table.storeProductId),
+		index("idx_billing_store_events_customer_id")
+			.on(table.projectId, table.customerId)
+			.where(sql`${table.customerId} IS NOT NULL`),
 		check(
 			"store_events_provider_check",
 			sql`${table.provider} IN ('apple', 'google', 'stripe', 'paddle')`,
@@ -1313,9 +1251,7 @@ export const projectionSyncJobs = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
 		idempotencyKey: text("idempotency_key").notNull(),
 		reason: text("reason").$type<ProjectionSyncReason>().notNull(),
 		payload: jsonb("payload").$type<ProjectionJobPayload | null>(),
@@ -1333,7 +1269,6 @@ export const projectionSyncJobs = pgTable(
 			"projection_sync_jobs_payload_check",
 			sql`((((payload IS NULL) AND (reason = 'usage_changed'::text)) OR (COALESCE((jsonb_typeof(payload) = 'object'::text), false) AND COALESCE((jsonb_typeof((payload -> 'billingAccountId'::text)) = 'string'::text), false) AND COALESCE((jsonb_typeof((payload -> 'generatedAt'::text)) = 'string'::text), false) AND COALESCE((jsonb_typeof((payload -> 'reason'::text)) = 'string'::text), false) AND COALESCE(((payload ->> 'reason'::text) = reason), false) AND COALESCE(((payload ->> 'generatedAt'::text) = ((payload -> 'entitlements'::text) ->> 'generatedAt'::text)), false) AND COALESCE(((payload ->> 'billingAccountId'::text) = ((payload -> 'entitlements'::text) ->> 'billingAccountId'::text)), false) AND COALESCE((jsonb_typeof((payload -> 'entitlements'::text)) = 'object'::text), false) AND COALESCE((jsonb_typeof(((payload -> 'entitlements'::text) -> 'entitlements'::text)) = 'array'::text), false) AND COALESCE((jsonb_typeof((payload -> 'balances'::text)) = 'array'::text), false) AND (NOT (payload ? 'operation'::text)) AND (NOT ((payload ? 'purchase'::text) AND (payload ? 'reversal'::text))) AND (NOT ((payload ? 'trial'::text) AND ((payload ? 'purchase'::text) OR (payload ? 'reversal'::text)))))))`,
 		),
-		unique("projection_sync_jobs_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "projection_sync_jobs_project_customer_fk",
 			columns: [table.projectId, table.customerId],
@@ -1364,7 +1299,7 @@ export const projectionSyncJobs = pgTable(
 export const webhookEndpoints = pgTable(
 	"webhook_endpoints",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -1425,15 +1360,15 @@ export const webhookEndpoints = pgTable(
 			"webhook_endpoints_previous_secret_check",
 			sql`(${table.previousSecretEnvelope} IS NULL) = (${table.previousSecretExpiresAt} IS NULL)`,
 		),
-		unique("webhook_endpoints_project_id_id_unique").on(table.projectId, table.id),
 		unique("webhook_endpoints_idempotency_unique").on(table.projectId, table.idempotencyKey),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const domainEvents = pgTable(
 	"domain_events",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -1452,7 +1387,6 @@ export const domainEvents = pgTable(
 		),
 		check("domain_events_source_key_check", sql`char_length(${table.sourceKey}) BETWEEN 1 AND 500`),
 		check("domain_events_data_check", sql`jsonb_typeof(${table.data}) = 'object'`),
-		unique("domain_events_project_id_id_unique").on(table.projectId, table.id),
 		unique("domain_events_source_unique").on(table.projectId, table.sourceKey),
 		foreignKey({
 			name: "domain_events_project_customer_fk",
@@ -1467,6 +1401,7 @@ export const domainEvents = pgTable(
 		index("idx_billing_domain_events_customer_id")
 			.on(table.customerId)
 			.where(sql`${table.customerId} IS NOT NULL`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -1504,7 +1439,6 @@ export const webhookDeliveries = pgTable(
 			"webhook_deliveries_last_status_code_check",
 			sql`${table.lastStatusCode} IS NULL OR ${table.lastStatusCode} BETWEEN 100 AND 599`,
 		),
-		unique("webhook_deliveries_project_id_id_unique").on(table.projectId, table.id),
 		unique("webhook_deliveries_event_endpoint_unique").on(
 			table.projectId,
 			table.eventId,
@@ -1542,6 +1476,8 @@ export const webhookDeliveries = pgTable(
 
 const meteringId = (name = "id") =>
 	bigint(name, { mode: "number" }).primaryKey().generatedAlwaysAsIdentity();
+const compositeMeteringId = (name = "id") =>
+	bigint(name, { mode: "number" }).notNull().generatedAlwaysAsIdentity();
 const quantityColumn = (name: string) => numeric(name, { precision: 28, scale: 9 });
 
 export const meteringSettings = pgTable(
@@ -1589,7 +1525,7 @@ export const meteringSettings = pgTable(
 export const catalogRevisions = pgTable(
 	"catalog_revisions",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -1614,13 +1550,13 @@ export const catalogRevisions = pgTable(
 			"catalog_revisions_publish_state_check",
 			sql`((((status = 'published'::text) AND (published_at IS NOT NULL)) OR ((status <> 'published'::text) AND (published_at IS NULL))))`,
 		),
-		unique("catalog_revisions_project_id_id_unique").on(table.projectId, table.id),
 		unique("catalog_revisions_project_revision_unique").on(table.projectId, table.revision),
 		index("idx_billing_catalog_revisions_project_status").on(
 			table.projectId,
 			table.status,
 			table.revision.desc(),
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -1642,13 +1578,15 @@ export const catalogDrafts = pgTable(
 			.notNull()
 			.default("previewed"),
 		expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-		publishedRevisionId: bigint("published_revision_id", { mode: "number" }).references(
-			() => catalogRevisions.id,
-			{ onDelete: "restrict" },
-		),
+		publishedRevisionId: bigint("published_revision_id", { mode: "number" }),
 		...timestampColumns(),
 	},
 	(table): PgTableExtraConfigValue[] => [
+		foreignKey({
+			name: "catalog_drafts_project_published_revision_fk",
+			columns: [table.projectId, table.publishedRevisionId],
+			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
+		}).onDelete("restrict"),
 		check("catalog_drafts_preview_token_check", sql`((char_length(preview_token) = 64))`),
 		check("catalog_drafts_next_revision_check", sql`((next_revision > 0))`),
 		check("catalog_drafts_intent_hash_check", sql`((char_length(intent_hash) = 64))`),
@@ -1661,7 +1599,6 @@ export const catalogDrafts = pgTable(
 			"catalog_drafts_state_check",
 			sql`((((status = 'published'::text) AND (published_revision_id IS NOT NULL)) OR ((status <> 'published'::text) AND (published_revision_id IS NULL))))`,
 		),
-		unique("catalog_drafts_project_id_id_unique").on(table.projectId, table.id),
 		unique("catalog_drafts_project_token_unique").on(table.projectId, table.previewToken),
 		index("idx_billing_catalog_drafts_expiry")
 			.on(table.expiresAt)
@@ -1672,7 +1609,7 @@ export const catalogDrafts = pgTable(
 export const commercialActionPreviews = pgTable(
 	"commercial_action_previews",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "cascade" }),
@@ -1751,7 +1688,6 @@ export const commercialActionPreviews = pgTable(
 			"commercial_action_previews_state_check",
 			sql`((((status = 'previewed'::text) AND (execution_idempotency_key IS NULL) AND (execution_result IS NULL) AND (executed_at IS NULL)) OR ((status = 'executing'::text) AND (execution_idempotency_key IS NOT NULL) AND (execution_result IS NULL) AND (executed_at IS NULL)) OR ((status = 'executed'::text) AND (execution_idempotency_key IS NOT NULL) AND (execution_result IS NOT NULL) AND (executed_at IS NOT NULL))))`,
 		),
-		unique("commercial_action_previews_project_id_id_unique").on(table.projectId, table.id),
 		unique("commercial_action_previews_project_token_unique").on(
 			table.projectId,
 			table.previewToken,
@@ -1764,6 +1700,7 @@ export const commercialActionPreviews = pgTable(
 			table.billingAccountId,
 			table.createdAt.desc(),
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -1775,9 +1712,7 @@ export const refundRequests = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "cascade" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
 		billingAccountId: text("billing_account_id").notNull(),
 		provider: text("provider").$type<"stripe">().notNull(),
 		previewToken: uuid("preview_token").notNull(),
@@ -1859,7 +1794,6 @@ export const refundRequests = pgTable(
 				OR (${table.status} = 'succeeded' AND ${table.providerRefundId} IS NOT NULL AND ${table.completedAt} IS NOT NULL)
 				OR (${table.status} = 'failed' AND ${table.completedAt} IS NOT NULL)`,
 		),
-		unique("refund_requests_project_id_id_unique").on(table.projectId, table.id),
 		unique("refund_requests_project_preview_unique").on(table.projectId, table.previewToken),
 		foreignKey({
 			name: "refund_requests_project_customer_fk",
@@ -1891,9 +1825,7 @@ export const paymentSetupSessions = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "cascade" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
 		billingAccountId: text("billing_account_id").notNull(),
 		provider: text("provider").$type<"stripe">().notNull(),
 		providerAccountId: text("provider_account_id"),
@@ -2075,7 +2007,6 @@ export const paymentSetupSessions = pgTable(
 			"payment_setup_sessions_plan_pending_completion_check",
 			sql`${table.status} IS DISTINCT FROM 'completed' OR ${table.planStatus} IS DISTINCT FROM 'pending'`,
 		),
-		unique("payment_setup_sessions_project_id_id_unique").on(table.projectId, table.id),
 		unique("payment_setup_sessions_project_preview_unique").on(table.projectId, table.previewToken),
 		foreignKey({
 			name: "payment_setup_sessions_project_customer_fk",
@@ -2110,9 +2041,7 @@ export const catalogAuditLog = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" })
-			.notNull()
-			.references(() => catalogRevisions.id, { onDelete: "restrict" }),
+		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" }).notNull(),
 		action: text("action")
 			.$type<
 				| "catalog_published"
@@ -2140,8 +2069,7 @@ export const catalogAuditLog = pgTable(
 			name: "catalog_audit_log_project_revision_fk",
 			columns: [table.projectId, table.catalogRevisionId],
 			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
-		}),
-		unique("catalog_audit_log_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		index("idx_billing_catalog_audit_project_created").on(table.projectId, table.createdAt.desc()),
 	],
 );
@@ -2153,18 +2081,14 @@ export const catalogProviderOperations = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" })
-			.notNull()
-			.references(() => catalogRevisions.id, { onDelete: "restrict" }),
+		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" }).notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		channel: text("channel").$type<BillingChannel>().notNull(),
 		action: text("action")
 			.$type<"adopt_plan" | "adopt_topup" | "adopt_gift" | "adopt_price">()
 			.notNull(),
 		operationKey: text("operation_key").notNull(),
-		storeProductId: uuid("store_product_id")
-			.notNull()
-			.references(() => storeProducts.id, { onDelete: "restrict" }),
+		storeProductId: uuid("store_product_id").notNull(),
 		status: text("status").$type<"pending" | "processing" | "ready" | "failed">().notNull(),
 		attempts: integer("attempts").notNull().default(0),
 		lastError: text("last_error"),
@@ -2197,13 +2121,12 @@ export const catalogProviderOperations = pgTable(
 			name: "catalog_provider_operations_project_revision_fk",
 			columns: [table.projectId, table.catalogRevisionId],
 			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "catalog_provider_operations_project_store_fk",
 			columns: [table.projectId, table.storeProductId],
 			foreignColumns: [storeProducts.projectId, storeProducts.id],
-		}),
-		unique("catalog_provider_operations_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("catalog_provider_operations_key_unique").on(table.projectId, table.operationKey),
 		index("idx_billing_catalog_provider_operations_due")
 			.on(table.status, table.createdAt)
@@ -2215,7 +2138,7 @@ export const catalogProviderOperations = pgTable(
 export const features = pgTable(
 	"features",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -2245,15 +2168,15 @@ export const features = pgTable(
 			"features_filter_dimensions_check",
 			sql`(((cardinality(filter_dimensions) <= 8) AND (array_position(filter_dimensions, ''::text) IS NULL)))`,
 		),
-		unique("features_project_id_id_unique").on(table.projectId, table.id),
 		unique("features_project_key_unique").on(table.projectId, table.key),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const plans = pgTable(
 	"plans",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -2270,24 +2193,20 @@ export const plans = pgTable(
 			columns: [table.projectId, table.activeVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
 		}).onDelete("restrict"),
-		unique("plans_project_id_id_unique").on(table.projectId, table.id),
 		unique("plans_project_key_unique").on(table.projectId, table.key),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const planVersions = pgTable(
 	"plan_versions",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		planId: bigint("plan_id", { mode: "number" })
-			.notNull()
-			.references(() => plans.id, { onDelete: "restrict" }),
-		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" })
-			.notNull()
-			.references(() => catalogRevisions.id, { onDelete: "restrict" }),
+		planId: bigint("plan_id", { mode: "number" }).notNull(),
+		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" }).notNull(),
 		version: integer("version").notNull(),
 		status: text("status").$type<"draft" | "published" | "archived">().notNull(),
 		currency: text("currency"),
@@ -2376,14 +2295,13 @@ export const planVersions = pgTable(
 			name: "plan_versions_project_plan_fk",
 			columns: [table.projectId, table.planId],
 			foreignColumns: [plans.projectId, plans.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "plan_versions_project_revision_fk",
 			columns: [table.projectId, table.catalogRevisionId],
 			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
-		}),
+		}).onDelete("restrict"),
 		index("idx_billing_plan_versions_plan").on(table.planId, table.version.desc()),
-		unique("plan_versions_project_id_id_unique").on(table.projectId, table.id),
 		unique("plan_versions_project_plan_version_unique").on(
 			table.projectId,
 			table.planId,
@@ -2393,22 +2311,19 @@ export const planVersions = pgTable(
 		index("idx_billing_plan_versions_customer")
 			.on(table.projectId, table.customerId, table.status)
 			.where(sql`${table.customerId} IS NOT NULL`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const planItems = pgTable(
 	"plan_items",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		planVersionId: bigint("plan_version_id", { mode: "number" })
-			.notNull()
-			.references(() => planVersions.id, { onDelete: "restrict" }),
-		featureId: bigint("feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		featureId: bigint("feature_id", { mode: "number" }).notNull(),
 		itemKind: text("item_kind")
 			.$type<"access" | "allocation" | "meter_limit" | "licensed_quantity" | "unlimited_usage">()
 			.notNull(),
@@ -2497,19 +2412,19 @@ export const planItems = pgTable(
 			name: "plan_items_project_version_fk",
 			columns: [table.projectId, table.planVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "plan_items_project_feature_fk",
 			columns: [table.projectId, table.featureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
-		unique("plan_items_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("plan_items_project_version_feature_unique").on(
 			table.projectId,
 			table.planVersionId,
 			table.featureId,
 		),
 		index("idx_billing_plan_items_feature").on(table.featureId),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -2519,16 +2434,12 @@ export const priceComponents = pgTable(
 		ratingPolicy: jsonb("rating_policy"),
 		priceBook: jsonb("price_book"),
 		thresholdAmountMinor: bigint("threshold_amount_minor", { mode: "number" }),
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		planVersionId: bigint("plan_version_id", { mode: "number" })
-			.notNull()
-			.references(() => planVersions.id, { onDelete: "restrict" }),
-		planItemId: bigint("plan_item_id", { mode: "number" }).references(() => planItems.id, {
-			onDelete: "restrict",
-		}),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		planItemId: bigint("plan_item_id", { mode: "number" }),
 		key: text("key").notNull(),
 		componentKind: text("component_kind")
 			.$type<"base" | "licensed" | "metered_overage">()
@@ -2592,13 +2503,12 @@ export const priceComponents = pgTable(
 			name: "price_components_project_version_fk",
 			columns: [table.projectId, table.planVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "price_components_project_item_fk",
 			columns: [table.projectId, table.planItemId],
 			foreignColumns: [planItems.projectId, planItems.id],
-		}),
-		unique("price_components_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("price_components_project_version_key_unique").on(
 			table.projectId,
 			table.planVersionId,
@@ -2611,6 +2521,7 @@ export const priceComponents = pgTable(
 			.on(table.projectId, table.planItemId)
 			.where(sql`${table.planItemId} IS NOT NULL`),
 		index("idx_billing_price_components_version").on(table.planVersionId),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -2621,9 +2532,7 @@ export const priceTiers = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		priceComponentId: bigint("price_component_id", { mode: "number" })
-			.notNull()
-			.references(() => priceComponents.id, { onDelete: "restrict" }),
+		priceComponentId: bigint("price_component_id", { mode: "number" }).notNull(),
 		ordinal: integer("ordinal").notNull(),
 		upToQuantity: quantityColumn("up_to_quantity"),
 		unitAmountMinor: bigint("unit_amount_minor", { mode: "number" }).notNull(),
@@ -2643,13 +2552,7 @@ export const priceTiers = pgTable(
 			columns: [table.projectId, table.priceComponentId],
 			foreignColumns: [priceComponents.projectId, priceComponents.id],
 		}).onDelete("restrict"),
-		unique("price_tiers_project_id_id_unique").on(table.projectId, table.id),
 		unique("price_tiers_component_ordinal_unique").on(
-			table.projectId,
-			table.priceComponentId,
-			table.ordinal,
-		),
-		index("idx_billing_price_tiers_component").on(
 			table.projectId,
 			table.priceComponentId,
 			table.ordinal,
@@ -2665,12 +2568,8 @@ export const providerPriceBindings = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		priceComponentId: bigint("price_component_id", { mode: "number" })
-			.notNull()
-			.references(() => priceComponents.id, { onDelete: "restrict" }),
-		storeProductId: uuid("store_product_id")
-			.notNull()
-			.references(() => storeProducts.id, { onDelete: "restrict" }),
+		priceComponentId: bigint("price_component_id", { mode: "number" }).notNull(),
+		storeProductId: uuid("store_product_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		channel: text("channel").$type<BillingChannel>().notNull(),
 		status: text("status")
@@ -2696,13 +2595,12 @@ export const providerPriceBindings = pgTable(
 			name: "provider_price_bindings_project_component_fk",
 			columns: [table.projectId, table.priceComponentId],
 			foreignColumns: [priceComponents.projectId, priceComponents.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "provider_price_bindings_project_store_fk",
 			columns: [table.projectId, table.storeProductId],
 			foreignColumns: [storeProducts.projectId, storeProducts.id],
-		}),
-		unique("provider_price_bindings_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("provider_price_bindings_component_provider_unique").on(
 			table.projectId,
 			table.priceComponentId,
@@ -2721,12 +2619,8 @@ export const subscriptionItems = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		subscriptionId: uuid("subscription_id")
-			.notNull()
-			.references(() => subscriptions.id, { onDelete: "cascade" }),
-		priceComponentId: bigint("price_component_id", { mode: "number" })
-			.notNull()
-			.references(() => priceComponents.id, { onDelete: "restrict" }),
+		subscriptionId: uuid("subscription_id").notNull(),
+		priceComponentId: bigint("price_component_id", { mode: "number" }).notNull(),
 		providerSubscriptionItemId: text("provider_subscription_item_id"),
 		quantity: integer("quantity").notNull(),
 		unitAmountMinor: bigint("unit_amount_minor", { mode: "number" }).notNull(),
@@ -2750,8 +2644,7 @@ export const subscriptionItems = pgTable(
 			name: "subscription_items_project_component_fk",
 			columns: [table.projectId, table.priceComponentId],
 			foreignColumns: [priceComponents.projectId, priceComponents.id],
-		}),
-		unique("subscription_items_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("subscription_items_project_subscription_component_unique").on(
 			table.projectId,
 			table.subscriptionId,
@@ -2770,24 +2663,16 @@ export const subscriptionItems = pgTable(
 export const subscriptionChanges = pgTable(
 	"subscription_changes",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		subscriptionId: uuid("subscription_id")
-			.notNull()
-			.references(() => subscriptions.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
+		subscriptionId: uuid("subscription_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		providerAccountId: text("provider_account_id"),
-		fromPlanVersionId: bigint("from_plan_version_id", { mode: "number" })
-			.notNull()
-			.references(() => planVersions.id, { onDelete: "restrict" }),
-		toPlanVersionId: bigint("to_plan_version_id", { mode: "number" })
-			.notNull()
-			.references(() => planVersions.id, { onDelete: "restrict" }),
+		fromPlanVersionId: bigint("from_plan_version_id", { mode: "number" }).notNull(),
+		toPlanVersionId: bigint("to_plan_version_id", { mode: "number" }).notNull(),
 		requestedQuantities: jsonb("requested_quantities")
 			.$type<Record<string, number>>()
 			.notNull()
@@ -2866,12 +2751,12 @@ export const subscriptionChanges = pgTable(
 			name: "subscription_changes_project_from_plan_fk",
 			columns: [table.projectId, table.fromPlanVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "subscription_changes_project_to_plan_fk",
 			columns: [table.projectId, table.toPlanVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
-		}),
+		}).onDelete("restrict"),
 		check(
 			"subscription_changes_provider_check",
 			sql`${table.provider} IN ('apple', 'google', 'stripe', 'paddle')`,
@@ -2880,7 +2765,6 @@ export const subscriptionChanges = pgTable(
 			"subscription_changes_synchronization_check",
 			sql`${table.synchronizedAt} IS NULL OR ${table.status} = 'applied'`,
 		),
-		unique("subscription_changes_project_id_id_unique").on(table.projectId, table.id),
 		uniqueIndex("idx_billing_subscription_changes_idempotency").on(
 			table.projectId,
 			table.customerId,
@@ -2895,25 +2779,20 @@ export const subscriptionChanges = pgTable(
 		index("idx_billing_subscription_changes_stale")
 			.on(table.lockedAt, table.createdAt)
 			.where(sql`${table.status} = 'processing'`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const rateCardEntries = pgTable(
 	"rate_card_entries",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" })
-			.notNull()
-			.references(() => catalogRevisions.id, { onDelete: "restrict" }),
-		meterFeatureId: bigint("meter_feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
-		walletFeatureId: bigint("wallet_feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
+		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" }).notNull(),
+		meterFeatureId: bigint("meter_feature_id", { mode: "number" }).notNull(),
+		walletFeatureId: bigint("wallet_feature_id", { mode: "number" }).notNull(),
 		ratePerUnit: numeric("rate_per_unit", { precision: 38, scale: 18 }).notNull(),
 		ratingPolicy: jsonb("rating_policy"),
 		pricingModel: text("pricing_model")
@@ -2936,18 +2815,17 @@ export const rateCardEntries = pgTable(
 			name: "rate_card_entries_project_revision_fk",
 			columns: [table.projectId, table.catalogRevisionId],
 			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "rate_card_entries_project_meter_fk",
 			columns: [table.projectId, table.meterFeatureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "rate_card_entries_project_wallet_fk",
 			columns: [table.projectId, table.walletFeatureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
-		unique("rate_card_entries_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("rate_card_entries_project_meter_unique").on(
 			table.projectId,
 			table.catalogRevisionId,
@@ -2958,6 +2836,7 @@ export const rateCardEntries = pgTable(
 			table.walletFeatureId,
 			table.catalogRevisionId,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -2968,9 +2847,7 @@ export const rateCardTiers = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		rateCardEntryId: bigint("rate_card_entry_id", { mode: "number" })
-			.notNull()
-			.references(() => rateCardEntries.id, { onDelete: "restrict" }),
+		rateCardEntryId: bigint("rate_card_entry_id", { mode: "number" }).notNull(),
 		ordinal: integer("ordinal").notNull(),
 		upToQuantity: quantityColumn("up_to_quantity"),
 		ratePerUnit: numeric("rate_per_unit", { precision: 38, scale: 18 }).notNull(),
@@ -2988,13 +2865,7 @@ export const rateCardTiers = pgTable(
 			columns: [table.projectId, table.rateCardEntryId],
 			foreignColumns: [rateCardEntries.projectId, rateCardEntries.id],
 		}).onDelete("restrict"),
-		unique("rate_card_tiers_project_id_id_unique").on(table.projectId, table.id),
 		unique("rate_card_tiers_entry_ordinal_unique").on(
-			table.projectId,
-			table.rateCardEntryId,
-			table.ordinal,
-		),
-		index("idx_billing_rate_card_tiers_entry").on(
 			table.projectId,
 			table.rateCardEntryId,
 			table.ordinal,
@@ -3009,12 +2880,8 @@ export const providerPlanBindings = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		planVersionId: bigint("plan_version_id", { mode: "number" })
-			.notNull()
-			.references(() => planVersions.id, { onDelete: "restrict" }),
-		storeProductId: uuid("store_product_id")
-			.notNull()
-			.references(() => storeProducts.id, { onDelete: "restrict" }),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
+		storeProductId: uuid("store_product_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		channel: text("channel").$type<BillingChannel>().notNull(),
 		status: text("status")
@@ -3040,13 +2907,12 @@ export const providerPlanBindings = pgTable(
 			name: "provider_plan_bindings_project_version_fk",
 			columns: [table.projectId, table.planVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "provider_plan_bindings_project_store_fk",
 			columns: [table.projectId, table.storeProductId],
 			foreignColumns: [storeProducts.projectId, storeProducts.id],
-		}),
-		unique("provider_plan_bindings_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("provider_plan_bindings_project_store_unique").on(table.projectId, table.storeProductId),
 		index("idx_billing_provider_plan_bindings_version").on(table.planVersionId),
 	],
@@ -3056,17 +2922,13 @@ export const topupOptions = pgTable(
 	"topup_options",
 	{
 		priceBook: jsonb("price_book"),
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" })
-			.notNull()
-			.references(() => catalogRevisions.id, { onDelete: "restrict" }),
+		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" }).notNull(),
 		key: text("key").notNull(),
-		featureId: bigint("feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
+		featureId: bigint("feature_id", { mode: "number" }).notNull(),
 		quantity: quantityColumn("quantity").notNull(),
 		expiresAfterSeconds: bigint("expires_after_seconds", { mode: "number" }),
 		expiryInterval: text("expiry_interval").$type<CadenceUnit | null>(),
@@ -3078,7 +2940,7 @@ export const topupOptions = pgTable(
 			name: "topup_options_project_revision_fk",
 			columns: [table.projectId, table.catalogRevisionId],
 			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
-		}),
+		}).onDelete("restrict"),
 		check("topup_options_quantity_check", sql`((quantity > (0)::numeric))`),
 		check(
 			"topup_options_expires_after_seconds_check",
@@ -3096,14 +2958,14 @@ export const topupOptions = pgTable(
 			name: "topup_options_project_feature_fk",
 			columns: [table.projectId, table.featureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
-		unique("topup_options_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("topup_options_project_revision_key_unique").on(
 			table.projectId,
 			table.catalogRevisionId,
 			table.key,
 		),
 		index("idx_billing_topup_options_feature").on(table.featureId, table.catalogRevisionId),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -3114,12 +2976,8 @@ export const providerTopupBindings = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		topupOptionId: bigint("topup_option_id", { mode: "number" })
-			.notNull()
-			.references(() => topupOptions.id, { onDelete: "restrict" }),
-		storeProductId: uuid("store_product_id")
-			.notNull()
-			.references(() => storeProducts.id, { onDelete: "restrict" }),
+		topupOptionId: bigint("topup_option_id", { mode: "number" }).notNull(),
+		storeProductId: uuid("store_product_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		channel: text("channel").$type<BillingChannel>().notNull(),
 		status: text("status")
@@ -3145,13 +3003,12 @@ export const providerTopupBindings = pgTable(
 			name: "provider_topup_bindings_project_option_fk",
 			columns: [table.projectId, table.topupOptionId],
 			foreignColumns: [topupOptions.projectId, topupOptions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "provider_topup_bindings_project_store_fk",
 			columns: [table.projectId, table.storeProductId],
 			foreignColumns: [storeProducts.projectId, storeProducts.id],
-		}),
-		unique("provider_topup_bindings_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("provider_topup_bindings_project_store_unique").on(
 			table.projectId,
 			table.storeProductId,
@@ -3163,13 +3020,11 @@ export const providerTopupBindings = pgTable(
 export const entities = pgTable(
 	"entities",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
 		externalId: text("external_id").notNull(),
 		kind: text("kind").notNull(),
 		archivedAt: timestamp("archived_at", { withTimezone: true }),
@@ -3184,42 +3039,30 @@ export const entities = pgTable(
 			foreignColumns: [customers.projectId, customers.id],
 		}).onDelete("cascade"),
 		unique("entities_session_owner_unique").on(table.projectId, table.customerId, table.id),
-		unique("entities_project_id_id_unique").on(table.projectId, table.id),
 		unique("entities_project_customer_external_unique").on(
 			table.projectId,
 			table.customerId,
 			table.externalId,
 		),
 		index("idx_billing_entities_customer").on(table.customerId),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const balanceAllocations = pgTable(
 	"balance_allocations",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "cascade",
-		}),
-		featureId: bigint("feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
-		planItemId: bigint("plan_item_id", { mode: "number" }).references(() => planItems.id, {
-			onDelete: "set null",
-		}),
-		subscriptionId: uuid("subscription_id").references(() => subscriptions.id, {
-			onDelete: "set null",
-		}),
-		purchaseId: uuid("purchase_id").references(() => purchases.id, { onDelete: "set null" }),
-		creditGrantId: uuid("credit_grant_id").references(() => creditGrants.id, {
-			onDelete: "set null",
-		}),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		featureId: bigint("feature_id", { mode: "number" }).notNull(),
+		planItemId: bigint("plan_item_id", { mode: "number" }),
+		subscriptionId: uuid("subscription_id"),
+		purchaseId: uuid("purchase_id"),
+		creditGrantId: uuid("credit_grant_id"),
 		sourceKind: text("source_kind").notNull(),
 		sourceKey: text("source_key").notNull(),
 		quantity: quantityColumn("quantity").notNull(),
@@ -3283,7 +3126,7 @@ export const balanceAllocations = pgTable(
 			name: "balance_allocations_project_feature_fk",
 			columns: [table.projectId, table.featureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "balance_allocations_project_plan_item_fk",
 			columns: [table.projectId, table.planItemId],
@@ -3318,9 +3161,6 @@ export const balanceAllocations = pgTable(
 				table.id,
 			)
 			.where(sql`(reversed_at IS NULL)`),
-		index("idx_billing_balance_allocations_credit_grant")
-			.on(table.creditGrantId)
-			.where(sql`(credit_grant_id IS NOT NULL)`),
 		index("idx_billing_balance_allocations_purchase")
 			.on(table.purchaseId)
 			.where(sql`(purchase_id IS NOT NULL)`),
@@ -3330,7 +3170,6 @@ export const balanceAllocations = pgTable(
 		index("idx_billing_balance_allocations_entity")
 			.on(table.entityId)
 			.where(sql`(entity_id IS NOT NULL)`),
-		unique("balance_allocations_project_id_id_unique").on(table.projectId, table.id),
 		unique("balance_allocations_source_unique").on(
 			table.projectId,
 			table.featureId,
@@ -3375,6 +3214,22 @@ export const balanceAllocations = pgTable(
 		uniqueIndex("idx_billing_balance_allocations_carry_over_origin")
 			.on(table.projectId, table.carryOverOriginAllocationId)
 			.where(sql`${table.carryOverOriginAllocationId} IS NOT NULL`),
+		primaryKey({ columns: [table.id, table.projectId] }),
+		foreignKey({
+			name: "balance_allocations_project_subscription_fk",
+			columns: [table.projectId, table.subscriptionId],
+			foreignColumns: [subscriptions.projectId, subscriptions.id],
+		}).onDelete("set null"),
+		foreignKey({
+			name: "balance_allocations_project_purchase_fk",
+			columns: [table.projectId, table.purchaseId],
+			foreignColumns: [purchases.projectId, purchases.id],
+		}).onDelete("set null"),
+		foreignKey({
+			name: "balance_allocations_project_credit_grant_fk",
+			columns: [table.projectId, table.creditGrantId],
+			foreignColumns: [creditGrants.projectId, creditGrants.id],
+		}).onDelete("set null"),
 	],
 );
 
@@ -3385,9 +3240,7 @@ export const clientIdempotencyClaims = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "cascade" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
+		customerId: uuid("customer_id").notNull(),
 		operation: text("operation").notNull(),
 		idempotencyKey: text("idempotency_key").notNull(),
 		requestFingerprint: text("request_fingerprint").notNull(),
@@ -3477,28 +3330,17 @@ export const workerDeliveryClaims = pgTable(
 export const usageWindows = pgTable(
 	"usage_windows",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "cascade",
-		}),
-		featureId: bigint("feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		featureId: bigint("feature_id", { mode: "number" }).notNull(),
 		filterKey: text("filter_key"),
 		scope: text("scope"),
-		subscriptionId: uuid("subscription_id").references(() => subscriptions.id, {
-			onDelete: "restrict",
-		}),
-		anchorPlanItemId: bigint("anchor_plan_item_id", { mode: "number" }).references(
-			() => planItems.id,
-			{ onDelete: "set null" },
-		),
+		subscriptionId: uuid("subscription_id"),
+		anchorPlanItemId: bigint("anchor_plan_item_id", { mode: "number" }),
 		windowStartAt: timestamp("window_start_at", { withTimezone: true }).notNull(),
 		windowEndAt: timestamp("window_end_at", { withTimezone: true }).notNull(),
 		usage: quantityColumn("usage").notNull().default("0"),
@@ -3529,7 +3371,7 @@ export const usageWindows = pgTable(
 			name: "usage_windows_project_feature_fk",
 			columns: [table.projectId, table.featureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "usage_windows_project_anchor_fk",
 			columns: [table.projectId, table.anchorPlanItemId],
@@ -3540,18 +3382,12 @@ export const usageWindows = pgTable(
 			columns: [table.projectId, table.subscriptionId],
 			foreignColumns: [subscriptions.projectId, subscriptions.id],
 		}).onDelete("restrict"),
-		index("idx_billing_usage_windows_customer_feature").on(
-			table.projectId,
-			table.customerId,
-			table.featureId,
-		),
 		index("idx_billing_usage_windows_anchor")
 			.on(table.anchorPlanItemId)
 			.where(sql`(anchor_plan_item_id IS NOT NULL)`),
 		index("idx_billing_usage_windows_entity")
 			.on(table.entityId)
 			.where(sql`(entity_id IS NOT NULL)`),
-		unique("usage_windows_project_id_id_unique").on(table.projectId, table.id),
 		uniqueIndex("idx_billing_usage_windows_scope_period").on(
 			table.projectId,
 			table.customerId,
@@ -3565,42 +3401,27 @@ export const usageWindows = pgTable(
 		index("idx_billing_usage_windows_closed_unbilled")
 			.on(table.windowEndAt, table.projectId, table.subscriptionId, table.anchorPlanItemId)
 			.where(sql`${table.subscriptionId} IS NOT NULL AND ${table.anchorPlanItemId} IS NOT NULL`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const reservations = pgTable(
 	"reservations",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "cascade",
-		}),
-		usageWindowId: bigint("usage_window_id", { mode: "number" }).references(() => usageWindows.id, {
-			onDelete: "set null",
-		}),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		usageWindowId: bigint("usage_window_id", { mode: "number" }),
 		usageWindowStartAt: timestamp("usage_window_start_at", { withTimezone: true }),
 		usageWindowEndAt: timestamp("usage_window_end_at", { withTimezone: true }),
 		filterKey: text("filter_key"),
-		meterFeatureId: bigint("meter_feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
-		walletFeatureId: bigint("wallet_feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
-		rateCardEntryId: bigint("rate_card_entry_id", { mode: "number" }).references(
-			() => rateCardEntries.id,
-			{ onDelete: "restrict" },
-		),
-		rateCardRevisionId: bigint("rate_card_revision_id", { mode: "number" }).references(
-			() => catalogRevisions.id,
-			{ onDelete: "restrict" },
-		),
+		meterFeatureId: bigint("meter_feature_id", { mode: "number" }).notNull(),
+		walletFeatureId: bigint("wallet_feature_id", { mode: "number" }).notNull(),
+		rateCardEntryId: bigint("rate_card_entry_id", { mode: "number" }),
+		rateCardRevisionId: bigint("rate_card_revision_id", { mode: "number" }),
 		ratingTrace: jsonb("rating_trace"),
 		rateCardPath: text("rate_card_path").$type<"direct" | "pinned" | "additive">().notNull(),
 		requestedQuantity: quantityColumn("requested_quantity").notNull(),
@@ -3658,22 +3479,22 @@ export const reservations = pgTable(
 			name: "reservations_project_meter_feature_fk",
 			columns: [table.projectId, table.meterFeatureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "reservations_project_wallet_feature_fk",
 			columns: [table.projectId, table.walletFeatureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "reservations_project_rate_entry_fk",
 			columns: [table.projectId, table.rateCardEntryId],
 			foreignColumns: [rateCardEntries.projectId, rateCardEntries.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "reservations_project_rate_revision_fk",
 			columns: [table.projectId, table.rateCardRevisionId],
 			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
-		}),
+		}).onDelete("restrict"),
 		index("idx_billing_reservations_active_expiry")
 			.on(table.expiresAt, table.createdAt)
 			.where(sql`(status = 'active'::text)`),
@@ -3681,7 +3502,6 @@ export const reservations = pgTable(
 		index("idx_billing_reservations_usage_window")
 			.on(table.usageWindowId, table.status, table.expiresAt)
 			.where(sql`(usage_window_id IS NOT NULL)`),
-		unique("reservations_project_id_id_unique").on(table.projectId, table.id),
 		index("idx_billing_reservations_customer_feature").on(
 			table.projectId,
 			table.customerId,
@@ -3691,6 +3511,7 @@ export const reservations = pgTable(
 		index("idx_billing_reservations_customer_active")
 			.on(table.projectId, table.customerId, table.expiresAt)
 			.where(sql`(status = 'active'::text)`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -3700,12 +3521,8 @@ export const reservationAllocations = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		reservationId: uuid("reservation_id")
-			.notNull()
-			.references(() => reservations.id, { onDelete: "cascade" }),
-		allocationId: bigint("allocation_id", { mode: "number" })
-			.notNull()
-			.references(() => balanceAllocations.id, { onDelete: "restrict" }),
+		reservationId: uuid("reservation_id").notNull(),
+		allocationId: bigint("allocation_id", { mode: "number" }).notNull(),
 		heldQuantity: quantityColumn("held_quantity").notNull(),
 		consumedQuantity: quantityColumn("consumed_quantity").notNull().default("0"),
 		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -3740,21 +3557,11 @@ export const usageEvents = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "set null",
-		}),
-		meterFeatureId: bigint("meter_feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
-		walletFeatureId: bigint("wallet_feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
-		reservationId: uuid("reservation_id").references(() => reservations.id, {
-			onDelete: "set null",
-		}),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		meterFeatureId: bigint("meter_feature_id", { mode: "number" }).notNull(),
+		walletFeatureId: bigint("wallet_feature_id", { mode: "number" }).notNull(),
+		reservationId: uuid("reservation_id"),
 		originalEventId: uuid("original_event_id"),
 		originalEventRecordedAt: timestamp("original_event_recorded_at", { withTimezone: true }),
 		operation: text("operation").$type<"consume" | "track" | "confirm" | "correction">().notNull(),
@@ -3799,16 +3606,6 @@ export const usageEvents = pgTable(
 			sql`(receipt IS NULL OR (jsonb_typeof(receipt) = 'object' AND octet_length(receipt::text) <= 16384))`,
 		),
 		foreignKey({
-			name: "usage_events_rate_card_entry_id_fkey",
-			columns: [table.rateCardEntryId],
-			foreignColumns: [rateCardEntries.id],
-		}).onDelete("restrict"),
-		foreignKey({
-			name: "usage_events_rate_card_revision_id_fkey",
-			columns: [table.rateCardRevisionId],
-			foreignColumns: [catalogRevisions.id],
-		}).onDelete("restrict"),
-		foreignKey({
 			name: "usage_events_project_entity_fk",
 			columns: [table.projectId, table.entityId],
 			foreignColumns: [entities.projectId, entities.id],
@@ -3817,30 +3614,25 @@ export const usageEvents = pgTable(
 			name: "usage_events_project_meter_feature_fk",
 			columns: [table.projectId, table.meterFeatureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "usage_events_project_wallet_feature_fk",
 			columns: [table.projectId, table.walletFeatureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "usage_events_project_rate_entry_fk",
 			columns: [table.projectId, table.rateCardEntryId],
 			foreignColumns: [rateCardEntries.projectId, rateCardEntries.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "usage_events_project_rate_revision_fk",
 			columns: [table.projectId, table.rateCardRevisionId],
 			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
-		}),
+		}).onDelete("restrict"),
 		index("idx_billing_usage_events_reservation")
 			.on(table.reservationId, table.recordedAt.desc())
 			.where(sql`(reservation_id IS NOT NULL)`),
-		index("idx_billing_usage_events_feature_time").on(
-			table.projectId,
-			table.meterFeatureId,
-			table.recordedAt.desc(),
-		),
 		index("idx_billing_usage_events_original")
 			.on(table.originalEventRecordedAt, table.originalEventId)
 			.where(sql`(original_event_id IS NOT NULL)`),
@@ -3862,6 +3654,11 @@ export const usageEvents = pgTable(
 			table.recordedAt.desc(),
 			table.id.desc(),
 		),
+		foreignKey({
+			name: "usage_events_project_reservation_fk",
+			columns: [table.projectId, table.reservationId],
+			foreignColumns: [reservations.projectId, reservations.id],
+		}).onDelete("set null"),
 	],
 );
 
@@ -3872,15 +3669,9 @@ export const usageEventRollups = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "cascade" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "set null",
-		}),
-		meterFeatureId: bigint("meter_feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		meterFeatureId: bigint("meter_feature_id", { mode: "number" }).notNull(),
 		periodStartAt: timestamp("period_start_at", { withTimezone: true }).notNull(),
 		periodEndAt: timestamp("period_end_at", { withTimezone: true }).notNull(),
 		quantity: numeric("quantity", { precision: 38, scale: 9 }).notNull().default("0"),
@@ -3915,8 +3706,7 @@ export const usageEventRollups = pgTable(
 			name: "usage_event_rollups_project_feature_fk",
 			columns: [table.projectId, table.meterFeatureId],
 			foreignColumns: [features.projectId, features.id],
-		}),
-		unique("usage_event_rollups_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		uniqueIndex("idx_billing_usage_event_rollups_scope").on(
 			table.projectId,
 			table.customerId,
@@ -3960,24 +3750,16 @@ export const usageInvoicePeriods = pgTable(
 		segment: integer("segment").notNull().default(0),
 		pricedLines: jsonb("priced_lines"),
 		invoiceTerms: jsonb("invoice_terms"),
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		subscriptionId: uuid("subscription_id")
-			.notNull()
-			.references(() => subscriptions.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		subscriptionId: uuid("subscription_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		providerAccountId: text("provider_account_id"),
-		planItemId: bigint("plan_item_id", { mode: "number" })
-			.notNull()
-			.references(() => planItems.id, { onDelete: "restrict" }),
-		priceComponentId: bigint("price_component_id", { mode: "number" })
-			.notNull()
-			.references(() => priceComponents.id, { onDelete: "restrict" }),
+		planItemId: bigint("plan_item_id", { mode: "number" }).notNull(),
+		priceComponentId: bigint("price_component_id", { mode: "number" }).notNull(),
 		periodStartAt: timestamp("period_start_at", { withTimezone: true }).notNull(),
 		periodEndAt: timestamp("period_end_at", { withTimezone: true }).notNull(),
 		usageQuantity: quantityColumn("usage_quantity").notNull(),
@@ -4033,22 +3815,21 @@ export const usageInvoicePeriods = pgTable(
 			name: "usage_invoice_periods_project_subscription_fk",
 			columns: [table.projectId, table.subscriptionId],
 			foreignColumns: [subscriptions.projectId, subscriptions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "usage_invoice_periods_project_plan_item_fk",
 			columns: [table.projectId, table.planItemId],
 			foreignColumns: [planItems.projectId, planItems.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "usage_invoice_periods_project_component_fk",
 			columns: [table.projectId, table.priceComponentId],
 			foreignColumns: [priceComponents.projectId, priceComponents.id],
-		}),
+		}).onDelete("restrict"),
 		check(
 			"usage_invoice_periods_provider_check",
 			sql`${table.provider} IN ('apple', 'google', 'stripe', 'paddle')`,
 		),
-		unique("usage_invoice_periods_project_id_id_unique").on(table.projectId, table.id),
 		unique("usage_invoice_periods_scope_unique").on(
 			table.projectId,
 			table.subscriptionId,
@@ -4066,6 +3847,7 @@ export const usageInvoicePeriods = pgTable(
 		index("idx_billing_usage_invoice_periods_stale")
 			.on(table.lockedAt, table.createdAt)
 			.where(sql`${table.status} = 'processing'`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -4077,9 +3859,7 @@ export const usageInvoiceAdjustments = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		closedPeriodId: uuid("closed_period_id")
-			.notNull()
-			.references(() => usageInvoicePeriods.id, { onDelete: "restrict" }),
+		closedPeriodId: uuid("closed_period_id").notNull(),
 		usageEventId: uuid("usage_event_id").notNull(),
 		usageEventRecordedAt: timestamp("usage_event_recorded_at", { withTimezone: true }).notNull(),
 		quantity: numeric("quantity", { precision: 28, scale: 9 }).notNull(),
@@ -4119,8 +3899,7 @@ export const usageInvoiceAdjustments = pgTable(
 			name: "usage_invoice_adjustments_project_period_fk",
 			columns: [table.projectId, table.closedPeriodId],
 			foreignColumns: [usageInvoicePeriods.projectId, usageInvoicePeriods.id],
-		}),
-		unique("usage_invoice_adjustments_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("usage_invoice_adjustments_event_unique").on(
 			table.projectId,
 			table.usageEventRecordedAt,
@@ -4145,19 +3924,15 @@ export const usageInvoiceAdjustments = pgTable(
 export const enterpriseContracts = pgTable(
 	"enterprise_contracts",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
 		contractKey: text("contract_key").notNull(),
 		version: integer("version").notNull(),
 		status: text("status").$type<"draft" | "published" | "expired" | "terminated">().notNull(),
-		planVersionId: bigint("plan_version_id", { mode: "number" })
-			.notNull()
-			.references(() => planVersions.id, { onDelete: "restrict" }),
+		planVersionId: bigint("plan_version_id", { mode: "number" }).notNull(),
 		replacesCommercialDefaults: boolean("replaces_commercial_defaults").notNull().default(true),
 		effectiveAt: timestamp("effective_at", { withTimezone: true }).notNull(),
 		expiresAt: timestamp("expires_at", { withTimezone: true }),
@@ -4203,7 +3978,6 @@ export const enterpriseContracts = pgTable(
 			columns: [table.projectId, table.planVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
 		}).onDelete("restrict"),
-		unique("enterprise_contracts_project_id_id_unique").on(table.projectId, table.id),
 		unique("enterprise_contracts_key_version_unique").on(
 			table.projectId,
 			table.customerId,
@@ -4219,33 +3993,26 @@ export const enterpriseContracts = pgTable(
 			table.customerId,
 			table.effectiveAt.desc(),
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const controlPolicies = pgTable(
 	"control_policies",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
 		sourceType: text("source_type")
 			.$type<"plan_default" | "contract" | "account" | "entity">()
 			.notNull(),
-		planVersionId: bigint("plan_version_id", { mode: "number" }).references(() => planVersions.id, {
-			onDelete: "restrict",
-		}),
-		contractId: bigint("contract_id", { mode: "number" }).references(() => enterpriseContracts.id, {
-			onDelete: "restrict",
-		}),
-		customerId: uuid("customer_id").references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "cascade",
-		}),
+		planVersionId: bigint("plan_version_id", { mode: "number" }),
+		contractId: bigint("contract_id", { mode: "number" }),
+		customerId: uuid("customer_id"),
+		entityId: bigint("entity_id", { mode: "number" }),
 		controlKind: text("control_kind").$type<"spend_limit" | "usage_limit">().notNull(),
-		featureId: bigint("feature_id", { mode: "number" }).references(() => features.id, {
-			onDelete: "restrict",
-		}),
+		featureId: bigint("feature_id", { mode: "number" }),
 		currency: text("currency"),
 		limitValue: numeric("limit_value", { precision: 38, scale: 9 }).notNull(),
 		interval: text("interval").$type<CadenceUnit | "lifetime">().notNull(),
@@ -4319,7 +4086,6 @@ export const controlPolicies = pgTable(
 			columns: [table.projectId, table.featureId],
 			foreignColumns: [features.projectId, features.id],
 		}).onDelete("restrict"),
-		unique("control_policies_project_id_id_unique").on(table.projectId, table.id),
 		index("idx_billing_control_policies_plan")
 			.on(table.projectId, table.planVersionId, table.controlKind)
 			.where(sql`${table.sourceType} = 'plan_default' AND ${table.active} = true`),
@@ -4329,25 +4095,20 @@ export const controlPolicies = pgTable(
 		index("idx_billing_control_policies_account")
 			.on(table.projectId, table.customerId, table.controlKind, table.featureId)
 			.where(sql`${table.sourceType} IN ('account', 'entity') AND ${table.active} = true`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const controlWindows = pgTable(
 	"control_windows",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		controlPolicyId: bigint("control_policy_id", { mode: "number" })
-			.notNull()
-			.references(() => controlPolicies.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "cascade",
-		}),
+		controlPolicyId: bigint("control_policy_id", { mode: "number" }).notNull(),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
 		windowStartAt: timestamp("window_start_at", { withTimezone: true }).notNull(),
 		windowEndAt: timestamp("window_end_at", { withTimezone: true }),
 		consumedValue: numeric("consumed_value", { precision: 38, scale: 9 }).notNull().default("0"),
@@ -4376,7 +4137,6 @@ export const controlWindows = pgTable(
 			columns: [table.projectId, table.entityId],
 			foreignColumns: [entities.projectId, entities.id],
 		}).onDelete("cascade"),
-		unique("control_windows_project_id_id_unique").on(table.projectId, table.id),
 		unique("control_windows_scope_unique").on(
 			table.projectId,
 			table.controlPolicyId,
@@ -4389,6 +4149,7 @@ export const controlWindows = pgTable(
 			table.controlPolicyId,
 			table.windowStartAt.desc(),
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -4398,12 +4159,8 @@ export const reservationControlHolds = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		reservationId: uuid("reservation_id")
-			.notNull()
-			.references(() => reservations.id, { onDelete: "cascade" }),
-		controlWindowId: bigint("control_window_id", { mode: "number" })
-			.notNull()
-			.references(() => controlWindows.id, { onDelete: "restrict" }),
+		reservationId: uuid("reservation_id").notNull(),
+		controlWindowId: bigint("control_window_id", { mode: "number" }).notNull(),
 		heldValue: numeric("held_value", { precision: 38, scale: 9 }).notNull(),
 		consumedValue: numeric("consumed_value", { precision: 38, scale: 9 }).notNull().default("0"),
 		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -4442,9 +4199,7 @@ export const usageEventControlEntries = pgTable(
 			.references(() => projects.id, { onDelete: "restrict" }),
 		usageEventRecordedAt: timestamp("usage_event_recorded_at", { withTimezone: true }).notNull(),
 		usageEventId: uuid("usage_event_id").notNull(),
-		controlWindowId: bigint("control_window_id", { mode: "number" })
-			.notNull()
-			.references(() => controlWindows.id, { onDelete: "restrict" }),
+		controlWindowId: bigint("control_window_id", { mode: "number" }).notNull(),
 		value: numeric("value", { precision: 38, scale: 9 }).notNull(),
 		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 	},
@@ -4482,19 +4237,13 @@ export const usageEventControlEntries = pgTable(
 export const usageAlerts = pgTable(
 	"usage_alerts",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "cascade",
-		}),
-		featureId: bigint("feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		featureId: bigint("feature_id", { mode: "number" }).notNull(),
 		thresholdType: text("threshold_type").$type<"absolute" | "percentage">().notNull(),
 		thresholdValue: numeric("threshold_value", { precision: 38, scale: 9 }).notNull(),
 		interval: text("interval").$type<CadenceUnit | "lifetime">().notNull(),
@@ -4542,10 +4291,11 @@ export const usageAlerts = pgTable(
 			columns: [table.projectId, table.featureId],
 			foreignColumns: [features.projectId, features.id],
 		}).onDelete("restrict"),
-		unique("usage_alerts_project_id_id_unique").on(table.projectId, table.id),
 		index("idx_billing_usage_alerts_scope")
 			.on(table.projectId, table.customerId, table.featureId, table.entityId)
 			.where(sql`${table.active} = true`),
+		primaryKey({ columns: [table.id, table.projectId] }),
+		index("idx_billing_usage_alerts_customer").on(table.projectId, table.customerId),
 	],
 );
 
@@ -4555,9 +4305,7 @@ export const usageAlertStates = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		alertId: bigint("alert_id", { mode: "number" })
-			.notNull()
-			.references(() => usageAlerts.id, { onDelete: "cascade" }),
+		alertId: bigint("alert_id", { mode: "number" }).notNull(),
 		windowStartAt: timestamp("window_start_at", { withTimezone: true }).notNull(),
 		windowEndAt: timestamp("window_end_at", { withTimezone: true }),
 		currentValue: numeric("current_value", { precision: 38, scale: 9 }).notNull().default("0"),
@@ -4588,18 +4336,10 @@ export const usageAlertEvents = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		alertId: bigint("alert_id", { mode: "number" })
-			.notNull()
-			.references(() => usageAlerts.id, { onDelete: "cascade" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "set null",
-		}),
-		featureId: bigint("feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
+		alertId: bigint("alert_id", { mode: "number" }).notNull(),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		featureId: bigint("feature_id", { mode: "number" }).notNull(),
 		windowStartAt: timestamp("window_start_at", { withTimezone: true }).notNull(),
 		crossingSequence: integer("crossing_sequence").notNull(),
 		currentValue: numeric("current_value", { precision: 38, scale: 9 }).notNull(),
@@ -4623,7 +4363,6 @@ export const usageAlertEvents = pgTable(
 			columns: [table.projectId, table.customerId],
 			foreignColumns: [customers.projectId, customers.id],
 		}).onDelete("cascade"),
-		unique("usage_alert_events_project_id_id_unique").on(table.projectId, table.id),
 		unique("usage_alert_events_crossing_unique").on(
 			table.projectId,
 			table.alertId,
@@ -4636,6 +4375,16 @@ export const usageAlertEvents = pgTable(
 			table.customerId,
 			table.createdAt.desc(),
 		),
+		foreignKey({
+			name: "usage_alert_events_project_entity_fk",
+			columns: [table.projectId, table.entityId],
+			foreignColumns: [entities.projectId, entities.id],
+		}).onDelete("set null"),
+		foreignKey({
+			name: "usage_alert_events_project_feature_fk",
+			columns: [table.projectId, table.featureId],
+			foreignColumns: [features.projectId, features.id],
+		}).onDelete("restrict"),
 	],
 );
 
@@ -4643,22 +4392,14 @@ export const autoTopupPolicies = pgTable(
 	"auto_topup_policies",
 	{
 		selectedCurrency: text("selected_currency"),
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" }).references(() => entities.id, {
-			onDelete: "cascade",
-		}),
-		featureId: bigint("feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
-		topupOptionId: bigint("topup_option_id", { mode: "number" })
-			.notNull()
-			.references(() => topupOptions.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		entityId: bigint("entity_id", { mode: "number" }),
+		featureId: bigint("feature_id", { mode: "number" }).notNull(),
+		topupOptionId: bigint("topup_option_id", { mode: "number" }).notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		thresholdQuantity: quantityColumn("threshold_quantity").notNull(),
 		cooldownSeconds: integer("cooldown_seconds").notNull().default(30),
@@ -4723,13 +4464,13 @@ export const autoTopupPolicies = pgTable(
 			columns: [table.projectId, table.topupOptionId],
 			foreignColumns: [topupOptions.projectId, topupOptions.id],
 		}).onDelete("restrict"),
-		unique("auto_topup_policies_project_id_id_unique").on(table.projectId, table.id),
 		uniqueIndex("idx_billing_auto_topup_policies_scope").on(
 			table.projectId,
 			table.customerId,
 			table.featureId,
 			sql`COALESCE(${table.entityId}, 0::bigint)`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -4739,9 +4480,7 @@ export const autoTopupStates = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		policyId: bigint("policy_id", { mode: "number" })
-			.notNull()
-			.references(() => autoTopupPolicies.id, { onDelete: "cascade" }),
+		policyId: bigint("policy_id", { mode: "number" }).notNull(),
 		status: text("status").$type<"ready" | "cooldown" | "suspended">().notNull().default("ready"),
 		intervalStartedAt: timestamp("interval_started_at", { withTimezone: true })
 			.notNull()
@@ -4787,15 +4526,9 @@ export const autoTopupJobs = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		policyId: bigint("policy_id", { mode: "number" })
-			.notNull()
-			.references(() => autoTopupPolicies.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		storeProductId: uuid("store_product_id")
-			.notNull()
-			.references(() => storeProducts.id, { onDelete: "restrict" }),
+		policyId: bigint("policy_id", { mode: "number" }).notNull(),
+		customerId: uuid("customer_id").notNull(),
+		storeProductId: uuid("store_product_id").notNull(),
 		triggerKey: text("trigger_key").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		providerAccountId: text("provider_account_id"),
@@ -4875,7 +4608,6 @@ export const autoTopupJobs = pgTable(
 			columns: [table.projectId, table.storeProductId],
 			foreignColumns: [storeProducts.projectId, storeProducts.id],
 		}).onDelete("restrict"),
-		unique("auto_topup_jobs_project_id_id_unique").on(table.projectId, table.id),
 		unique("auto_topup_jobs_trigger_unique").on(table.projectId, table.policyId, table.triggerKey),
 		index("idx_billing_auto_topup_jobs_due")
 			.on(table.nextAttemptAt, table.createdAt)
@@ -4892,16 +4624,12 @@ export const autoTopupJobs = pgTable(
 export const catalogMigrationDrafts = pgTable(
 	"catalog_migration_drafts",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		fromPlanVersionId: bigint("from_plan_version_id", { mode: "number" })
-			.notNull()
-			.references(() => planVersions.id, { onDelete: "restrict" }),
-		toPlanVersionId: bigint("to_plan_version_id", { mode: "number" })
-			.notNull()
-			.references(() => planVersions.id, { onDelete: "restrict" }),
+		fromPlanVersionId: bigint("from_plan_version_id", { mode: "number" }).notNull(),
+		toPlanVersionId: bigint("to_plan_version_id", { mode: "number" }).notNull(),
 		previewToken: text("preview_token").notNull(),
 		intentHash: text("intent_hash").notNull(),
 		effectiveMode: text("effective_mode").$type<"immediate" | "period_end">().notNull(),
@@ -4949,9 +4677,9 @@ export const catalogMigrationDrafts = pgTable(
 			columns: [table.projectId, table.toPlanVersionId],
 			foreignColumns: [planVersions.projectId, planVersions.id],
 		}).onDelete("restrict"),
-		unique("catalog_migration_drafts_project_id_id_unique").on(table.projectId, table.id),
 		unique("catalog_migration_drafts_token_unique").on(table.projectId, table.previewToken),
 		index("idx_billing_catalog_migration_drafts_expiry").on(table.status, table.expiresAt),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -4962,15 +4690,9 @@ export const catalogMigrationJobs = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		draftId: uuid("draft_id")
-			.notNull()
-			.references(() => catalogMigrationDrafts.id, { onDelete: "restrict" }),
-		subscriptionId: uuid("subscription_id")
-			.notNull()
-			.references(() => subscriptions.id, { onDelete: "cascade" }),
-		subscriptionChangeId: uuid("subscription_change_id").references(() => subscriptionChanges.id, {
-			onDelete: "set null",
-		}),
+		draftId: uuid("draft_id").notNull(),
+		subscriptionId: uuid("subscription_id").notNull(),
+		subscriptionChangeId: uuid("subscription_change_id"),
 		status: text("status")
 			.$type<"pending" | "processing" | "waiting_provider" | "applied" | "failed" | "skipped">()
 			.notNull()
@@ -5013,7 +4735,6 @@ export const catalogMigrationJobs = pgTable(
 			columns: [table.projectId, table.subscriptionChangeId],
 			foreignColumns: [subscriptionChanges.projectId, subscriptionChanges.id],
 		}).onDelete("set null"),
-		unique("catalog_migration_jobs_project_id_id_unique").on(table.projectId, table.id),
 		unique("catalog_migration_jobs_subscription_unique").on(
 			table.projectId,
 			table.draftId,
@@ -5034,22 +4755,14 @@ export const catalogMigrationJobs = pgTable(
 export const licensePools = pgTable(
 	"license_pools",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		customerId: uuid("customer_id")
-			.notNull()
-			.references(() => customers.id, { onDelete: "cascade" }),
-		subscriptionId: uuid("subscription_id")
-			.notNull()
-			.references(() => subscriptions.id, { onDelete: "cascade" }),
-		planItemId: bigint("plan_item_id", { mode: "number" })
-			.notNull()
-			.references(() => planItems.id, { onDelete: "restrict" }),
-		featureId: bigint("feature_id", { mode: "number" })
-			.notNull()
-			.references(() => features.id, { onDelete: "restrict" }),
+		customerId: uuid("customer_id").notNull(),
+		subscriptionId: uuid("subscription_id").notNull(),
+		planItemId: bigint("plan_item_id", { mode: "number" }).notNull(),
+		featureId: bigint("feature_id", { mode: "number" }).notNull(),
 		quantity: integer("quantity").notNull(),
 		active: boolean("active").notNull().default(true),
 		...timestampColumns(),
@@ -5076,9 +4789,9 @@ export const licensePools = pgTable(
 			columns: [table.projectId, table.featureId],
 			foreignColumns: [features.projectId, features.id],
 		}).onDelete("restrict"),
-		unique("license_pools_project_id_id_unique").on(table.projectId, table.id),
 		unique("license_pools_item_unique").on(table.projectId, table.subscriptionId, table.planItemId),
 		index("idx_billing_license_pools_customer").on(table.projectId, table.customerId, table.active),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -5089,12 +4802,8 @@ export const licenseAssignments = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		licensePoolId: bigint("license_pool_id", { mode: "number" })
-			.notNull()
-			.references(() => licensePools.id, { onDelete: "cascade" }),
-		entityId: bigint("entity_id", { mode: "number" })
-			.notNull()
-			.references(() => entities.id, { onDelete: "cascade" }),
+		licensePoolId: bigint("license_pool_id", { mode: "number" }).notNull(),
+		entityId: bigint("entity_id", { mode: "number" }).notNull(),
 		quantity: integer("quantity").notNull().default(1),
 		assignedBy: text("assigned_by").notNull(),
 		assignedAt: timestamp("assigned_at", { withTimezone: true }).notNull().defaultNow(),
@@ -5122,7 +4831,6 @@ export const licenseAssignments = pgTable(
 			columns: [table.projectId, table.entityId],
 			foreignColumns: [entities.projectId, entities.id],
 		}).onDelete("cascade"),
-		unique("license_assignments_project_id_id_unique").on(table.projectId, table.id),
 		uniqueIndex("idx_billing_license_assignments_active")
 			.on(table.projectId, table.licensePoolId, table.entityId)
 			.where(sql`${table.revokedAt} IS NULL`),
@@ -5135,7 +4843,7 @@ export const licenseAssignments = pgTable(
 export const promotions = pgTable(
 	"promotions",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -5210,7 +4918,6 @@ export const promotions = pgTable(
 			"promotions_archived_by_check",
 			sql`(((archived_by IS NULL) OR ((char_length(archived_by) >= 1) AND (char_length(archived_by) <= 200))))`,
 		),
-		unique("promotions_project_id_id_unique").on(table.projectId, table.id),
 		unique("promotions_project_key_unique").on(table.projectId, table.key),
 		foreignKey({
 			name: "promotions_project_plan_fk",
@@ -5234,6 +4941,7 @@ export const promotions = pgTable(
 			"promotions_archive_check",
 			sql`(${table.status} = 'active' AND ${table.archivedAt} IS NULL AND ${table.archivedBy} IS NULL) OR (${table.status} = 'archived' AND ${table.archivedAt} IS NOT NULL AND ${table.archivedBy} IS NOT NULL)`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -5279,7 +4987,6 @@ export const promotionTargets = pgTable(
 			"promotion_targets_target_kind_check",
 			sql`((target_kind = ANY (ARRAY['plan'::text, 'product'::text])))`,
 		),
-		unique("promotion_targets_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "promotion_targets_project_promotion_fk",
 			columns: [table.projectId, table.promotionId],
@@ -5326,7 +5033,6 @@ export const promotionGrantItems = pgTable(
 			"promotion_grant_items_expires_after_seconds_check",
 			sql`(((expires_after_seconds IS NULL) OR (expires_after_seconds > 0)))`,
 		),
-		unique("promotion_grant_items_project_id_id_unique").on(table.projectId, table.id),
 		unique("promotion_grant_items_project_feature_unique").on(
 			table.projectId,
 			table.promotionId,
@@ -5348,13 +5054,11 @@ export const promotionGrantItems = pgTable(
 export const giftOptions = pgTable(
 	"gift_options",
 	{
-		id: meteringId(),
+		id: compositeMeteringId(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" })
-			.notNull()
-			.references(() => catalogRevisions.id, { onDelete: "restrict" }),
+		catalogRevisionId: bigint("catalog_revision_id", { mode: "number" }).notNull(),
 		key: text("key").notNull(),
 		name: text("name").notNull(),
 		promotionId: uuid("promotion_id").notNull(),
@@ -5372,7 +5076,6 @@ export const giftOptions = pgTable(
 			"gift_options_code_valid_days_check",
 			sql`(((code_valid_days >= 1) AND (code_valid_days <= 730)))`,
 		),
-		unique("gift_options_project_id_id_unique").on(table.projectId, table.id),
 		unique("gift_options_project_revision_key_unique").on(
 			table.projectId,
 			table.catalogRevisionId,
@@ -5382,13 +5085,14 @@ export const giftOptions = pgTable(
 			name: "gift_options_project_revision_fk",
 			columns: [table.projectId, table.catalogRevisionId],
 			foreignColumns: [catalogRevisions.projectId, catalogRevisions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "gift_options_project_promotion_fk",
 			columns: [table.projectId, table.promotionId],
 			foreignColumns: [promotions.projectId, promotions.id],
 		}).onDelete("restrict"),
 		index("idx_billing_gift_options_promotion").on(table.projectId, table.promotionId),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -5399,12 +5103,8 @@ export const providerGiftBindings = pgTable(
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
-		giftOptionId: bigint("gift_option_id", { mode: "number" })
-			.notNull()
-			.references(() => giftOptions.id, { onDelete: "restrict" }),
-		storeProductId: uuid("store_product_id")
-			.notNull()
-			.references(() => storeProducts.id, { onDelete: "restrict" }),
+		giftOptionId: bigint("gift_option_id", { mode: "number" }).notNull(),
+		storeProductId: uuid("store_product_id").notNull(),
 		provider: text("provider").$type<BillingProvider>().notNull(),
 		channel: text("channel").$type<BillingChannel>().notNull(),
 		status: text("status")
@@ -5430,13 +5130,12 @@ export const providerGiftBindings = pgTable(
 			name: "provider_gift_bindings_project_option_fk",
 			columns: [table.projectId, table.giftOptionId],
 			foreignColumns: [giftOptions.projectId, giftOptions.id],
-		}),
+		}).onDelete("restrict"),
 		foreignKey({
 			name: "provider_gift_bindings_project_store_fk",
 			columns: [table.projectId, table.storeProductId],
 			foreignColumns: [storeProducts.projectId, storeProducts.id],
-		}),
-		unique("provider_gift_bindings_project_id_id_unique").on(table.projectId, table.id),
+		}).onDelete("restrict"),
 		unique("provider_gift_bindings_project_store_unique").on(table.projectId, table.storeProductId),
 	],
 );
@@ -5539,7 +5238,7 @@ export const promotionCodeBatches = pgTable(
 export const promotionCodes = pgTable(
 	"promotion_codes",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -5592,7 +5291,6 @@ export const promotionCodes = pgTable(
 			"promotion_codes_deactivated_by_check",
 			sql`(((deactivated_by IS NULL) OR ((char_length(deactivated_by) >= 1) AND (char_length(deactivated_by) <= 200))))`,
 		),
-		unique("promotion_codes_project_id_id_unique").on(table.projectId, table.id),
 		unique("promotion_codes_project_code_unique").on(table.projectId, table.normalizedCode),
 		foreignKey({
 			name: "promotion_codes_project_batch_fk",
@@ -5658,13 +5356,17 @@ export const promotionCodes = pgTable(
 			"promotion_codes_gift_terms_check",
 			sql`${table.giftPurchaseId} IS NULL OR (${table.maxRedemptions} = 1 AND ${table.billingAccountId} IS NULL AND NOT ${table.hostedCheckoutEnabled})`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
+		index("idx_billing_promotion_codes_billing_account_id")
+			.on(table.projectId, table.billingAccountId)
+			.where(sql`${table.billingAccountId} IS NOT NULL`),
 	],
 );
 
 export const promotionProviderObjects = pgTable(
 	"promotion_provider_objects",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -5754,7 +5456,6 @@ export const promotionProviderObjects = pgTable(
 			"promotion_provider_objects_error_check",
 			sql`(((error IS NULL) OR (char_length(error) <= 2000)))`,
 		),
-		unique("promotion_provider_objects_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "promotion_provider_objects_project_promotion_fk",
 			columns: [table.projectId, table.promotionId],
@@ -5811,13 +5512,14 @@ export const promotionProviderObjects = pgTable(
 			.where(
 				sql`${table.status} = 'pending' OR (${table.status} = 'ready' AND (${table.retireRequested} OR ${table.providerActive} IS DISTINCT FROM ${table.desiredActive}))`,
 			),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const promotionRedemptions = pgTable(
 	"promotion_redemptions",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -5952,7 +5654,6 @@ export const promotionRedemptions = pgTable(
 			"promotion_redemptions_reversal_result_check",
 			sql`(((reversal_result IS NULL) OR ((jsonb_typeof(reversal_result) = 'object'::text) AND (octet_length((reversal_result)::text) <= 16384))))`,
 		),
-		unique("promotion_redemptions_project_id_id_unique").on(table.projectId, table.id),
 		unique("promotion_redemptions_idempotency_unique").on(
 			table.projectId,
 			table.customerId,
@@ -6031,6 +5732,7 @@ export const promotionRedemptions = pgTable(
 		index("idx_billing_promotion_redemptions_purchase")
 			.on(table.projectId, table.purchaseId)
 			.where(sql`${table.purchaseId} IS NOT NULL`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -6069,7 +5771,6 @@ export const promotionAuditEvents = pgTable(
 			sql`(((char_length(actor) >= 1) AND (char_length(actor) <= 200)))`,
 		),
 		check("promotion_audit_events_details_check", sql`((jsonb_typeof(details) = 'object'::text))`),
-		unique("promotion_audit_events_project_id_id_unique").on(table.projectId, table.id),
 		foreignKey({
 			name: "promotion_audit_events_project_promotion_fk",
 			columns: [table.projectId, table.promotionId],
@@ -6092,7 +5793,7 @@ export const planGrants = pgTable(
 	"plan_grants",
 	{
 		invoiceConversion: jsonb("invoice_conversion"),
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -6188,7 +5889,6 @@ export const planGrants = pgTable(
 			"plan_grants_state_check",
 			sql`((((status = 'active'::text) AND (ended_at IS NULL) AND (superseded_by_subscription_id IS NULL) AND (superseded_by_plan_grant_id IS NULL) AND (end_idempotency_key IS NULL)) OR ((status = 'expired'::text) AND (ends_at IS NOT NULL) AND (ended_at = ends_at) AND (superseded_by_subscription_id IS NULL) AND (superseded_by_plan_grant_id IS NULL)) OR ((status = 'ended'::text) AND (ended_at IS NOT NULL) AND ((ends_at IS NULL) OR (ended_at < ends_at)) AND ((end_idempotency_key IS NOT NULL) OR (origin = 'default'::text)) AND (superseded_by_subscription_id IS NULL) AND (superseded_by_plan_grant_id IS NULL)) OR ((status = 'superseded'::text) AND (ended_at IS NOT NULL) AND (num_nonnulls(superseded_by_subscription_id, superseded_by_plan_grant_id) = 1))))`,
 		),
-		unique("plan_grants_project_id_id_unique").on(table.projectId, table.id),
 		unique("plan_grants_idempotency_unique").on(
 			table.projectId,
 			table.customerId,
@@ -6258,6 +5958,7 @@ export const planGrants = pgTable(
 			"plan_grants_status_check",
 			sql`${table.status} IN ('active', 'expired', 'ended', 'superseded')`,
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -6303,7 +6004,7 @@ export const carriedUsages = pgTable(
 export const operatorGrants = pgTable(
 	"operator_grants",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -6358,7 +6059,6 @@ export const operatorGrants = pgTable(
 			"operator_grants_revocation_check",
 			sql`((((revoked_at IS NULL) AND (revoked_quantity IS NULL) AND (revocation_actor IS NULL) AND (revocation_reason IS NULL) AND (revocation_idempotency_key IS NULL) AND (revocation_request_hash IS NULL)) OR ((revoked_at IS NOT NULL) AND (revoked_quantity IS NOT NULL) AND (revocation_actor IS NOT NULL) AND (revocation_reason IS NOT NULL) AND (revocation_idempotency_key IS NOT NULL) AND (revocation_request_hash IS NOT NULL))))`,
 		),
-		unique("operator_grants_project_id_id_unique").on(table.projectId, table.id),
 		unique("operator_grants_idempotency_unique").on(
 			table.projectId,
 			table.customerId,
@@ -6375,13 +6075,14 @@ export const operatorGrants = pgTable(
 			table.createdAt.desc(),
 			table.id.desc(),
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
 export const administrativeDebits = pgTable(
 	"administrative_debits",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -6406,7 +6107,6 @@ export const administrativeDebits = pgTable(
 			sql`(((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255)))`,
 		),
 		check("administrative_debits_request_hash_check", sql`((char_length(request_hash) = 64))`),
-		unique("administrative_debits_project_id_id_unique").on(table.projectId, table.id),
 		unique("administrative_debits_idempotency_unique").on(
 			table.projectId,
 			table.customerId,
@@ -6423,6 +6123,7 @@ export const administrativeDebits = pgTable(
 			table.createdAt.desc(),
 			table.id.desc(),
 		),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -6671,7 +6372,7 @@ export const catalogBindingAdoptions = pgTable(
 export const referralPrograms = pgTable(
 	"referral_programs",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -6730,7 +6431,6 @@ export const referralPrograms = pgTable(
 			"referral_programs_archive_check",
 			sql`(((status = 'active'::text) AND (archived_at IS NULL) AND (archived_by IS NULL)) OR ((status = 'archived'::text) AND (archived_at IS NOT NULL) AND (archived_by IS NOT NULL)))`,
 		),
-		unique("referral_programs_project_id_id_unique").on(table.projectId, table.id),
 		unique("referral_programs_project_key_unique").on(table.projectId, table.key),
 		foreignKey({
 			name: "referral_programs_project_promotion_fk",
@@ -6740,6 +6440,7 @@ export const referralPrograms = pgTable(
 		index("idx_billing_referral_programs_promotion")
 			.on(table.projectId, table.rewardPromotionId)
 			.where(sql`${table.status} = 'active'`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -6780,7 +6481,7 @@ export const referralCodes = pgTable(
 export const referrals = pgTable(
 	"referrals",
 	{
-		id: uuid("id").primaryKey().default(sql`uuidv7()`),
+		id: uuid("id").notNull().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -6803,7 +6504,6 @@ export const referrals = pgTable(
 			"referrals_qualified_check",
 			sql`((status = 'qualified'::text) = (qualified_at IS NOT NULL))`,
 		),
-		unique("referrals_project_id_id_unique").on(table.projectId, table.id),
 		unique("referrals_program_customer_unique").on(
 			table.projectId,
 			table.programId,
@@ -6839,12 +6539,10 @@ export const referrals = pgTable(
 			table.customerId,
 			table.id.desc(),
 		),
-		index("idx_billing_referrals_pending_customer")
-			.on(table.projectId, table.customerId)
-			.where(sql`${table.status} = 'pending'`),
 		index("idx_billing_referrals_check_due")
 			.on(table.checkDueAt, table.id)
 			.where(sql`${table.checkDueAt} IS NOT NULL`),
+		primaryKey({ columns: [table.id, table.projectId] }),
 	],
 );
 
@@ -6885,7 +6583,6 @@ export const referralRewards = pgTable(
 			"referral_rewards_issued_check",
 			sql`((status = 'issued'::text) = (issued_at IS NOT NULL))`,
 		),
-		unique("referral_rewards_project_id_id_unique").on(table.projectId, table.id),
 		unique("referral_rewards_referral_recipient_unique").on(
 			table.projectId,
 			table.referralId,
@@ -6960,7 +6657,7 @@ export const subscriptionScheduleSteps = pgTable(
 export const customerSessions = pgTable(
 	"customer_sessions",
 	{
-		id: uuid("id").primaryKey(),
+		id: uuid("id").notNull(),
 		projectId: uuid("project_id")
 			.notNull()
 			.references(() => projects.id, { onDelete: "restrict" }),
@@ -6985,7 +6682,6 @@ export const customerSessions = pgTable(
 			columns: [t.projectId, t.customerId, t.entityId],
 			foreignColumns: [entities.projectId, entities.customerId, entities.id],
 		}).onDelete("cascade"),
-		unique("customer_sessions_project_unique").on(t.projectId, t.id),
 		check(
 			"customer_sessions_private_scope",
 			sql`NOT ${t.includePrivatePlans} OR ${t.entityId} IS NULL`,
@@ -6993,6 +6689,7 @@ export const customerSessions = pgTable(
 		check("customer_sessions_expiry", sql`access_expires_at <= expires_at`),
 		index("idx_customer_sessions_expiry").on(t.expiresAt),
 		index("idx_customer_sessions_owner").on(t.projectId, t.customerId, t.entityId),
+		primaryKey({ columns: [t.id, t.projectId] }),
 	],
 );
 export const customerSessionRotations = pgTable(

@@ -218,11 +218,10 @@ localDescribe("platform project identity persistence", () => {
 		const indexNames = new Set(indexes.map((row) => row.indexname));
 		for (const expected of [
 			"idx_platform_organizations_slug",
-			"idx_platform_projects_organization",
-			"idx_billing_projects_platform_project",
+			"platform_projects_organization_key_unique",
+			"projects_platform_project_environment_unique",
 			"idx_platform_project_api_credentials_secret_verifier",
 			"idx_platform_project_api_credentials_instance",
-			"idx_platform_project_api_credentials_active_instance",
 			"idx_platform_project_api_credentials_active_access",
 		]) {
 			expect(indexNames.has(expected)).toBe(true);

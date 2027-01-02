@@ -282,8 +282,12 @@ require `X-Billing-Operator-Key`, including their reads.
 
 Reads with project authentication only:
 
-- `GET /v1/admin/customers/search?q=...`: prefix match across account, customer, provider, and
-  transaction ids; queries are capped at 128 characters.
+- `GET /v1/admin/customers/search?q=...`: case-insensitive **prefix match** (`q%`, not substring
+  or contains matching) across account, customer, provider, transaction, order, and entitlement
+  identifiers, backed by tenant-scoped `lower(col) text_pattern_ops` B-tree indexes (no `pg_trgm`
+  extension required). The customer directory search parameter `q` uses the same prefix-only
+  semantics across billing account id, name, email, customer id, and external provider customer id.
+  Queries are capped at 128 characters.
 - `GET /v1/admin/customers/by-billing-account/:billingAccountId`,
   `GET /v1/admin/customers/:customerId`, and per-customer `purchases`, `subscriptions`,
   `store-events`, and `projection-jobs`.
