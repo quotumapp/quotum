@@ -985,11 +985,18 @@
       ]
     },
     {
+      "code": "INVOICE_LINK_UNAVAILABLE",
+      "sources": [
+        "src/providers/stripe/buyer-invoices.ts"
+      ]
+    },
+    {
       "code": "INVOICE_NOT_FOUND",
       "sources": [
         "src/billing/invoicing.ts",
         "src/db/repository/insights.ts",
-        "src/db/repository/invoicing.ts"
+        "src/db/repository/invoicing.ts",
+        "src/providers/stripe/buyer-invoices.ts"
       ]
     },
     {
@@ -997,6 +1004,12 @@
       "sources": [
         "src/db/repository/plan-grants.ts",
         "src/providers/stripe/invoicing.ts"
+      ]
+    },
+    {
+      "code": "INVOICE_PROVIDER_UNAVAILABLE",
+      "sources": [
+        "src/providers/stripe/buyer-invoices.ts"
       ]
     },
     {

@@ -22,6 +22,9 @@ three nullable fields on `payment_setup_sessions` for the initiating buyer,
 operation key and reviewed terms. Keep all existing setups, their provider
 identities, expiry times and pending reconciliation tasks. Historical setups
 have null buyer fields. The new permission history starts empty.
+Verify `payment_methods` and `invoice_history` are off. Keep issued invoice
+rows, provider payloads, timestamps, credits and refunds intact. Compare
+invoice counts by account, status and currency before resuming writes.
 
 Stop writes and workers. Save and test a backup. Follow steps 1, 2 and 4 of
 the [fresh database procedure](#stored-job-provider-identity). Restore by

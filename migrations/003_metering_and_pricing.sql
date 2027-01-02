@@ -1950,7 +1950,7 @@ CREATE INDEX IF NOT EXISTS idx_billing_refund_requests_customer_created
 CREATE TABLE IF NOT EXISTS buyer_billing_permissions (
 	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-	action TEXT NOT NULL CHECK (action IN ('payment_methods')),
+	action TEXT NOT NULL CHECK (action IN ('payment_methods','invoice_history')),
 	enabled BOOLEAN NOT NULL,
 	actor TEXT NOT NULL CHECK (char_length(actor) BETWEEN 1 AND 200),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now()

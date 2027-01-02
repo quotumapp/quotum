@@ -54044,7 +54044,8 @@
                         "properties": {
                           "action": {
                             "enum": [
-                              "payment_methods"
+                              "payment_methods",
+                              "invoice_history"
                             ],
                             "type": "string"
                           },
@@ -54173,7 +54174,8 @@
                 "properties": {
                   "action": {
                     "enum": [
-                      "payment_methods"
+                      "payment_methods",
+                      "invoice_history"
                     ],
                     "type": "string"
                   },
@@ -54203,7 +54205,8 @@
                         "properties": {
                           "action": {
                             "enum": [
-                              "payment_methods"
+                              "payment_methods",
+                              "invoice_history"
                             ],
                             "type": "string"
                           },
@@ -78397,7 +78400,8 @@
                         "properties": {
                           "action": {
                             "enum": [
-                              "payment_methods"
+                              "payment_methods",
+                              "invoice_history"
                             ],
                             "type": "string"
                           },
@@ -78526,7 +78530,8 @@
                 "properties": {
                   "action": {
                     "enum": [
-                      "payment_methods"
+                      "payment_methods",
+                      "invoice_history"
                     ],
                     "type": "string"
                   },
@@ -78556,7 +78561,8 @@
                         "properties": {
                           "action": {
                             "enum": [
-                              "payment_methods"
+                              "payment_methods",
+                              "invoice_history"
                             ],
                             "type": "string"
                           },
@@ -107468,6 +107474,691 @@
           }
         ],
         "summary": "POST /v1/billing-accounts/{billingAccountId}/seat-changes/preview",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/self-service/invoices": {
+      "get": {
+        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Bearer links require an explicit action and must never be logged or stored.",
+        "operationId": "listBuyerInvoices",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "paid",
+                "open",
+                "void",
+                "uncollectible"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/QueryLimit3"
+          },
+          {
+            "$ref": "#/components/parameters/QueryCursor"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "amountDueMinor": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "amountPaidMinor": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "amountRemainingMinor": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "collectionMethod": {
+                                "enum": [
+                                  "charge_automatically",
+                                  "send_invoice",
+                                  null
+                                ],
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "currency": {
+                                "type": "string"
+                              },
+                              "dueAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "id": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "number": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "paidAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "periodEnd": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "periodStart": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "status": {
+                                "enum": [
+                                  "paid",
+                                  "open",
+                                  "void",
+                                  "uncollectible"
+                                ],
+                                "type": "string"
+                              },
+                              "totalMinor": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "status",
+                              "number",
+                              "currency",
+                              "createdAt",
+                              "paidAt",
+                              "dueAt",
+                              "periodStart",
+                              "periodEnd",
+                              "collectionMethod",
+                              "totalMinor",
+                              "amountDueMinor",
+                              "amountPaidMinor",
+                              "amountRemainingMinor"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "nextCursor": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "nextCursor"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "GET /v1/billing-accounts/{billingAccountId}/self-service/invoices",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/self-service/invoices/{invoiceId}": {
+      "get": {
+        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Bearer links require an explicit action and must never be logged or stored.",
+        "operationId": "getBuyerInvoice",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathInvoiceId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "amountDueMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "amountPaidMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "amountRemainingMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "canDownloadPdf": {
+                          "type": "boolean"
+                        },
+                        "collectionMethod": {
+                          "enum": [
+                            "charge_automatically",
+                            "send_invoice",
+                            null
+                          ],
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "creditBalanceMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "creditNoteMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "discountMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "dueAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "lines": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "amountMinor": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              },
+                              "description": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "periodEnd": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "periodStart": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "proration": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
+                              },
+                              "quantity": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "description",
+                              "quantity",
+                              "amountMinor",
+                              "periodStart",
+                              "periodEnd",
+                              "proration"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "linesTruncated": {
+                          "type": "boolean"
+                        },
+                        "number": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "paidAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "periodEnd": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "periodStart": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "refundedMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "status": {
+                          "enum": [
+                            "paid",
+                            "open",
+                            "void",
+                            "uncollectible"
+                          ],
+                          "type": "string"
+                        },
+                        "subtotalMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "taxMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "totalMinor": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "number",
+                        "currency",
+                        "createdAt",
+                        "paidAt",
+                        "dueAt",
+                        "periodStart",
+                        "periodEnd",
+                        "collectionMethod",
+                        "totalMinor",
+                        "amountDueMinor",
+                        "amountPaidMinor",
+                        "amountRemainingMinor",
+                        "subtotalMinor",
+                        "taxMinor",
+                        "discountMinor",
+                        "creditNoteMinor",
+                        "creditBalanceMinor",
+                        "refundedMinor",
+                        "linesTruncated",
+                        "lines",
+                        "canDownloadPdf"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "GET /v1/billing-accounts/{billingAccountId}/self-service/invoices/{invoiceId}",
+        "tags": [
+          "customer"
+        ]
+      }
+    },
+    "/v1/billing-accounts/{billingAccountId}/self-service/invoices/{invoiceId}/pdf": {
+      "post": {
+        "description": "Trusted backend only. Authorize a billing manager and supply X-Billing-Actor. Issued invoices use minor units and null for unknown amounts. Bearer links require an explicit action and must never be logged or stored.",
+        "operationId": "getBuyerInvoicePdf",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PathBillingAccountId"
+          },
+          {
+            "$ref": "#/components/parameters/PathInvoiceId"
+          },
+          {
+            "$ref": "#/components/parameters/HeaderXBillingActor"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "url"
+                      ],
+                      "type": "object"
+                    },
+                    "success": {
+                      "enum": [
+                        true
+                      ],
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response",
+            "headers": {
+              "X-Request-Id": {
+                "description": "Request identifier, also repeated in the error body as error.requestId.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/QuotumError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/QuotumError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/QuotumError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/QuotumError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/QuotumError409"
+          },
+          "410": {
+            "$ref": "#/components/responses/QuotumError410"
+          },
+          "413": {
+            "$ref": "#/components/responses/QuotumError413"
+          },
+          "415": {
+            "$ref": "#/components/responses/QuotumError415"
+          },
+          "422": {
+            "$ref": "#/components/responses/QuotumError422"
+          },
+          "429": {
+            "$ref": "#/components/responses/QuotumError429"
+          },
+          "500": {
+            "$ref": "#/components/responses/QuotumError500"
+          },
+          "501": {
+            "$ref": "#/components/responses/QuotumError501"
+          },
+          "502": {
+            "$ref": "#/components/responses/QuotumError502"
+          },
+          "503": {
+            "$ref": "#/components/responses/QuotumError503"
+          }
+        },
+        "security": [
+          {
+            "projectKey": []
+          },
+          {
+            "gatewayProject": []
+          }
+        ],
+        "summary": "POST /v1/billing-accounts/{billingAccountId}/self-service/invoices/{invoiceId}/pdf",
         "tags": [
           "customer"
         ]

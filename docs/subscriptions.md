@@ -63,6 +63,39 @@ An eligible trial or a period-end change returns `no_charge` with zero due now.
 An `estimate` is advisory. Clear it when the selection changes. Refresh the list
 after `409 PLAN_NOT_AVAILABLE` or `404 BILLING_PLAN_NOT_FOUND`.
 
+## Inspect issued invoices
+
+[Enable Invoice history](catalog.md#customer-billing-permissions) for the
+Stripe environment. Keep the full project key on your backend. Verify
+account membership and the billing manager role for each request and pass
+the manager's opaque `X-Billing-Actor`. Never relay the older backend
+`/invoices/{invoiceId}` response to the browser. It contains provider IDs
+and bearer URLs. Ordinary customer sessions retain their summary reads.
+
+Use `/v1/billing-accounts/{billingAccountId}/self-service/invoices` as the base.
+
+- `GET` lists issued invoices, newest first. Filter by `status` (`open`,
+  `paid`, `void` or `uncollectible`). Pass `limit` (1–100, default 25) and
+  the returned `nextCursor` as `cursor` with the same filter. Stop at null.
+- `GET /{invoiceId}` uses the local UUID. Display amounts in the indicated
+  currency's minor units. Null means unavailable, including for historical
+  receipts. One-time Checkout and reconciled subscription receipts retain
+  their paid amount even when invoice lines and totals are unavailable.
+  Totals include applicable adjustments. Show discounts, tax,
+  credits, refunds and amounts paid and remaining separately. A credit
+  note can also represent a refund. Never recompute totals from the visible
+  lines. Warn when `linesTruncated` is true.
+- If `canDownloadPdf`, `POST /{invoiceId}/pdf` with `{}` on an explicit
+  click. A paid or void invoice can have a PDF. PDFs may contain payment
+  links, so invoice access alone never authorizes an unpaid PDF. The API
+  retrieves the current invoice from Stripe and verifies ownership, mode,
+  status and permission again before returning `data.url`. Missing or
+  changed invoices and unavailable links require a refresh.
+
+Redirect the authorized manager immediately. Keep no-store and no-referrer
+headers and exclude URLs, responses and redirects from logging, analytics
+and caching. An already issued URL may remain usable after opt-out.
+
 ## Update the account card
 
 [Enable card updates](catalog.md#customer-billing-permissions) for the

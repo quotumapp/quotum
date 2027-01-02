@@ -106,6 +106,7 @@ import type { SubscriptionReconciliationProvider } from "../../workers/subscript
 import { commercialPreviewProvider } from "../capabilities";
 import { requireNonBlank } from "../validation";
 import { assertAddOnMeterLimitsCombine, assertMeterLimitScopesAgree } from "./add-on-meter-limits";
+import { buyerInvoice, type InvoiceCommand } from "./buyer-invoices";
 import { type MethodCommand, managePaymentMethod } from "./buyer-payment-methods";
 import { stripeCapabilities } from "./capabilities";
 import {
@@ -244,6 +245,7 @@ export interface StripeBillingClientDependency
 	retrieveSubscriptionDiscounts?(
 		subscriptionId: string,
 	): Promise<Array<{ id: string; couponId: string | null }>>;
+	retrieveBuyerInvoice?(invoiceId: string): Promise<unknown>;
 	retrieveInvoice?(invoiceId: string): Promise<unknown>;
 	findInvoicesByMetadata?(
 		metadata: Record<string, string>,
@@ -567,6 +569,22 @@ export class StripeBillingService
 			tax: (config.taxMode ?? "disabled") !== "disabled",
 		};
 	}
+	async buyerInvoice(cmd: InvoiceCommand) {
+		const { repository, client } = this.dependencies;
+		if (!repository.buyerBilling)
+			throw new BillingError("Customer billing unavailable", "NOT_CONFIGURED", 503);
+		return buyerInvoice(
+			repository.buyerBilling,
+			this.providerAccountIdentity(),
+			cmd,
+			async (id) => {
+				if (!client.retrieveBuyerInvoice)
+					throw new BillingError("Invoice retrieval unavailable", "NOT_CONFIGURED", 503);
+				return client.retrieveBuyerInvoice(id);
+			},
+		);
+	}
+
 	async paymentMethods(cmd: MethodCommand) {
 		const { repository, client } = this.dependencies;
 		if (!repository.buyerBilling)

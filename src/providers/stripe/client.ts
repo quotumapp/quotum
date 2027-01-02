@@ -90,7 +90,11 @@ interface StripeClientLike {
 			invoiceId: string,
 			options: { limit: number },
 		): AsyncIterable<Stripe.InvoiceLineItem>;
-		retrieve?(invoiceId: string, params?: Stripe.InvoiceRetrieveParams): Promise<Stripe.Invoice>;
+		retrieve?(
+			invoiceId: string,
+			params?: Stripe.InvoiceRetrieveParams,
+			options?: Stripe.RequestOptions,
+		): Promise<Stripe.Invoice>;
 		search?(
 			params: Stripe.InvoiceSearchParams,
 			options?: Stripe.RequestOptions,
@@ -459,6 +463,12 @@ export class StripeBillingClient {
 			{ prorate: false, invoice_now: false },
 			{ idempotencyKey },
 		);
+	}
+
+	// Buyer links only need current invoice facts, even if the invoice has many pages of lines.
+	async retrieveBuyerInvoice(invoiceId: string) {
+		if (!this.stripe.invoices?.retrieve) throw new Error("Invoice retrieval unavailable");
+		return this.stripe.invoices.retrieve(invoiceId, {}, { timeout: 5000, maxNetworkRetries: 0 });
 	}
 
 	async retrieveInvoice(invoiceId: string) {

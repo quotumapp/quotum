@@ -73,7 +73,9 @@ Use the operator-protected `GET /v1/admin/catalog/customer-billing` to
 list the settings. `POST` to the same path with `X-Billing-Actor` and
 `{"action":"payment_methods","enabled":true}` to allow
 [account card updates](subscriptions.md#update-the-account-card).
-The response lists the current settings. Disabling this action blocks new
+Set `{"action":"invoice_history","enabled":true}` separately to allow
+[issued invoice details and downloads](subscriptions.md#inspect-issued-invoices).
+The response lists the current settings. Disabling an action blocks new
 requests. Links already issued can still finish. Keep reconciliation running.
 
 ## Self-service checkout
