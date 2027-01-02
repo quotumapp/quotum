@@ -185,7 +185,7 @@ localDescribe("customer payment method management", () => {
 			).status,
 		).toBe(409);
 	});
-	it("requires provider verification before exposing a saved card, even after disabling", async () => {
+	async function deliverSetup(mismatch: "intent" | "customer" | "session" | null) {
 		await allow();
 		card = null;
 		const receipt = await start();
@@ -195,7 +195,7 @@ localDescribe("customer payment method management", () => {
 		const evt = stripeEvent(
 			"checkout.session.completed",
 			{
-				id: session,
+				id: mismatch === "session" ? "cs_other" : session,
 				mode: "setup",
 				customer,
 				setup_intent: "seti_" + session,
@@ -203,6 +203,16 @@ localDescribe("customer payment method management", () => {
 			},
 			"evt_buyer_card",
 		);
+		if (mismatch === "intent" || mismatch === "customer") {
+			const intent = await f.stripe.client.retrieveSetupIntent("seti_" + session);
+			Object.assign(f.stripe.client, {
+				async retrieveSetupIntent() {
+					return mismatch === "intent"
+						? { ...intent, metadata: {} }
+						: { ...intent, payment_method: { ...intent.payment_method, customer: "cus_other" } };
+				},
+			});
+		}
 		f.stripe.setWebhookEvent(evt);
 		await allow(false);
 		const res = await testRequest(f.app, "/v1/projects/acme/webhooks/stripe", {
@@ -221,6 +231,17 @@ localDescribe("customer payment method management", () => {
 				stripe: f.projectProviderServices.acme?.stripeBillingService ?? null,
 			},
 		});
+		return receipt;
+	}
+	for (const mismatch of ["intent", "customer", "session"] as const) {
+		it("rejects completion with a different Stripe " + mismatch, async () => {
+			await deliverSetup(mismatch);
+			expect(f.stripe.defaultPaymentMethodWrites).toHaveLength(0);
+			expect((await setupRow()).status).not.toBe("completed");
+		});
+	}
+	it("requires provider verification before exposing a saved card, even after disabling", async () => {
+		const receipt = await deliverSetup(null);
 		expect(f.stripe.defaultPaymentMethodWrites).toHaveLength(1);
 		await allow();
 		expect(await ok(await send(methods + "/" + receipt.id))).toMatchObject({

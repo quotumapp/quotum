@@ -322,6 +322,7 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 			id: string;
 			customerId: string;
 			setupIntentId: string;
+			metadata: unknown;
 			status: "open" | "complete" | "expired";
 			paymentMethod: JsonRecord | null;
 		}
@@ -482,6 +483,7 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 						id,
 						customerId: String(params.customer ?? ""),
 						setupIntentId: `seti_${id}`,
+						metadata: params.setup_intent_data?.metadata,
 						status: "open",
 						paymentMethod: null,
 					});
@@ -511,7 +513,10 @@ export function createFakeStripeBillingClient(options: FakeStripeBillingClientOp
 					id: setupIntentId,
 					status: session.paymentMethod === null ? "requires_payment_method" : "succeeded",
 					customer: session.customerId,
-					payment_method: session.paymentMethod,
+					metadata: session.metadata,
+					payment_method: session.paymentMethod
+						? { ...session.paymentMethod, customer: session.customerId }
+						: null,
 				};
 			},
 			async updateCustomerDefaultPaymentMethod(input: {

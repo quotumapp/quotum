@@ -258,7 +258,12 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 			id: intent.id,
 			status: intent.status,
 			customer: intent.customerId,
-			payment_method: intent.paymentMethod,
+			metadata:
+				[...this.sessions.values()].find((session) => session.setupIntentId === intent.id)
+					?.metadata ?? {},
+			payment_method: intent.paymentMethod
+				? { ...intent.paymentMethod, customer: intent.customerId }
+				: null,
 		};
 	}
 
