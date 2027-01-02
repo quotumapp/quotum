@@ -22,6 +22,13 @@ export function canonicalJson(value: unknown): string {
 			out.push(JSON.stringify(current) ?? "null");
 			continue;
 		}
+		if (typeof (current as { toJSON?: unknown }).toJSON === "function") {
+			const converted = (current as { toJSON(): unknown }).toJSON();
+			if (converted !== current) {
+				stack.push({ value: converted });
+				continue;
+			}
+		}
 		if (current instanceof Date) {
 			out.push(JSON.stringify(current.toISOString()));
 			continue;

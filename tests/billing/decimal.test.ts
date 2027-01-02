@@ -225,6 +225,14 @@ describe("stableJson", () => {
 		expect(typeof stableJson(undefined)).toBe("undefined");
 		expect(() => stableJson(1n)).toThrow(TypeError);
 	});
+
+	it("serializes non-Date objects with toJSON() including BigInt-backed decimals", () => {
+		const decimal = { raw: 987654321012n, toJSON: () => "98.7654321012" };
+		expect(stableJson({ price: decimal })).toBe('{"price":"98.7654321012"}');
+		const self: Record<string, unknown> = { a: 1 };
+		self.toJSON = () => self;
+		expect(stableJson(self)).toBe('{"a":1,"toJSON":undefined}');
+	});
 });
 
 describe("decimal properties", () => {

@@ -37,4 +37,14 @@ describe("canonicalJson", () => {
 			{ seed: PROPERTY_SEED },
 		);
 	});
+
+	it("serializes objects with toJSON() including BigInt-backed decimals", () => {
+		const decimal = { raw: 123456789012n, toJSON: () => "12.3456789012" };
+		expect(canonicalJson({ amount: decimal })).toBe('{"amount":"12.3456789012"}');
+		const nested = { toJSON: () => ({ b: 1, a: decimal }) };
+		expect(canonicalJson(nested)).toBe('{"a":"12.3456789012","b":1}');
+		const self: Record<string, unknown> = { a: 1 };
+		self.toJSON = () => self;
+		expect(canonicalJson(self)).toBe('{"a":1,"toJSON":null}');
+	});
 });

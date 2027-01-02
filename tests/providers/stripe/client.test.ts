@@ -104,6 +104,113 @@ describe("StripeBillingClient", () => {
 		expect(calls).toEqual([[params, { timeout: 5000, maxNetworkRetries: 0 }]]);
 	});
 
+	it("paginates previewPlanInvoice lines when has_more is true and stops above 100 lines", async () => {
+		const { stripe, client } = stripeFixture();
+		const listCalls: unknown[] = [];
+		const makeLines = (count: number) =>
+			Array.from({ length: count }, (_, idx) => ({ id: `il_${idx}` }) as Stripe.InvoiceLineItem);
+		let lineCount = 12;
+		Object.assign(stripe, {
+			invoices: {
+				createPreview: async () => ({
+					id: "upcoming_in_1",
+					lines: { object: "list", data: makeLines(10), has_more: true },
+				}),
+				listLineItems: async function* (
+					id: string,
+					opts: { limit: number },
+					requestOptions?: Stripe.RequestOptions,
+				) {
+					listCalls.push({ id, opts, requestOptions });
+					for (const line of makeLines(lineCount)) yield line;
+				},
+			},
+		});
+		const expanded = await client.previewPlanInvoice({ customer: "cus_test" });
+		expect(expanded.lines.has_more).toBe(false);
+		expect(expanded.lines.data).toHaveLength(12);
+		expect(listCalls).toEqual([
+			{
+				id: "upcoming_in_1",
+				opts: { limit: 100 },
+				requestOptions: { timeout: 5000, maxNetworkRetries: 0 },
+			},
+		]);
+
+		lineCount = 101;
+		const oversized = await client.previewPlanInvoice({ customer: "cus_test" });
+		expect(oversized.lines.has_more).toBe(true);
+		expect(oversized.lines.data).toHaveLength(10);
+	});
+
+	it("paginates retrieveSubscription items when has_more is true and guards cursor progress", async () => {
+		const { stripe } = stripeFixture();
+		const itemCalls: Stripe.SubscriptionItemListParams[] = [];
+		const makeItems = (start: number, count: number) =>
+			Array.from(
+				{ length: count },
+				(_, i) => ({ id: `si_${start + i}` }) as Stripe.SubscriptionItem,
+			);
+		const client = new StripeBillingClient(buildStripeConfig(stripeEnv), {
+			...stripe,
+			subscriptions: {
+				retrieve: async (id) =>
+					({
+						id,
+						items: { object: "list", data: makeItems(0, 10), has_more: true },
+					}) as unknown as Stripe.Subscription,
+			},
+			subscriptionItems: {
+				list: async (params) => {
+					itemCalls.push(params);
+					if (params.starting_after === undefined) {
+						return {
+							object: "list",
+							url: "/v1/subscription_items",
+							data: makeItems(0, 10),
+							has_more: true,
+						};
+					}
+					return {
+						object: "list",
+						url: "/v1/subscription_items",
+						data: makeItems(10, 2),
+						has_more: false,
+					};
+				},
+			},
+		});
+		const sub = await client.retrieveSubscription("sub_123");
+		expect(sub.items.has_more).toBe(false);
+		expect(sub.items.data).toHaveLength(12);
+		expect(itemCalls).toEqual([
+			{ subscription: "sub_123", limit: 100 },
+			{ subscription: "sub_123", limit: 100, starting_after: "si_9" },
+		]);
+
+		const stalled = new StripeBillingClient(buildStripeConfig(stripeEnv), {
+			...stripe,
+			subscriptions: {
+				retrieve: async (id) =>
+					({
+						id,
+						items: { object: "list", data: makeItems(0, 1), has_more: true },
+					}) as unknown as Stripe.Subscription,
+			},
+			subscriptionItems: {
+				list: async () => ({
+					object: "list",
+					url: "/v1/subscription_items",
+					data: makeItems(0, 1),
+					has_more: true,
+				}),
+			},
+		});
+		await expect(stalled.retrieveSubscription("sub_123")).rejects.toThrow(
+			"Stripe subscription item pagination did not advance",
+		);
+	});
+
 	it("constructs a project invoice client and delivers with an explicit idempotency key", async () => {
 		const sdk = invoiceClient(stripeEnv);
 		expect(sdk.invoices.createPreview).toBeFunction();

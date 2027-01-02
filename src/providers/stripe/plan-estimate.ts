@@ -15,7 +15,6 @@ export async function estimatePlanChange(
 	const { customer, intent } = input;
 	const mode = preview.prorationBehavior;
 	if (
-		!create ||
 		!customer ||
 		intent.kind !== "subscription_change" ||
 		!mode ||
@@ -24,6 +23,8 @@ export async function estimatePlanChange(
 		!items.some((i) => i.id)
 	)
 		return null;
+	if (mode === "none") return { prorationMinor: 0, dueNowMinor: 0 };
+	if (!create) return null;
 	const subscription = intent.externalSubscriptionId;
 	const at = Math.floor(Date.parse(preview.effectiveAt) / 1000);
 	try {
@@ -33,7 +34,7 @@ export async function estimatePlanChange(
 			subscription_details: {
 				items,
 				proration_behavior: mode,
-				...(mode === "none" ? {} : { proration_date: at }),
+				proration_date: at,
 			},
 		});
 		if (

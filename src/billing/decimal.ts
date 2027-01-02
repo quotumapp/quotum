@@ -112,6 +112,10 @@ function serializeStable(value: unknown, breakTies: boolean): string {
 	if (value === null || typeof value !== "object") {
 		return JSON.stringify(value);
 	}
+	if (!(value instanceof Date) && typeof (value as { toJSON?: unknown }).toJSON === "function") {
+		const converted = (value as { toJSON(): unknown }).toJSON();
+		if (converted !== value) return serializeStable(converted, breakTies);
+	}
 	if (Array.isArray(value)) {
 		return `[${value.map((item) => serializeStable(item, breakTies)).join(",")}]`;
 	}
