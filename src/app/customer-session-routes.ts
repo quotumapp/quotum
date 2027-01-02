@@ -243,7 +243,14 @@ async function sessionPreflight(
 ) {
 	const deny = () => new Response(null, { status: 403 });
 	const method = request.headers.get("access-control-request-method");
-	const headers = request.headers.get("access-control-request-headers") ?? "";
+	const rawHeaders = request.headers.get("access-control-request-headers");
+	const requestedHeaders =
+		rawHeaders === null
+			? []
+			: rawHeaders
+					.split(",")
+					.map((h) => h.trim().toLowerCase())
+					.filter((h) => h.length > 0);
 	const source = request.headers.get("origin");
 	if (
 		!source ||
@@ -252,9 +259,7 @@ async function sessionPreflight(
 		!z.uuidv4().safeParse(id).success ||
 		method === null ||
 		expected !== method ||
-		!headers
-			.split(",")
-			.every((h) => ["authorization", "content-type"].includes(h.trim().toLowerCase())) ||
+		!requestedHeaders.every((h) => ["authorization", "content-type"].includes(h)) ||
 		!(await repository.customerSessions.locate(id, source))
 	)
 		return deny();
@@ -268,6 +273,37 @@ async function sessionPreflight(
 			"cache-control": "no-store",
 		},
 	});
+}
+
+export async function customerSessionCorsHeaders(
+	repo: BillingRepository,
+	request: Request,
+	path: string,
+): Promise<Record<string, string>> {
+	const match = /^\/v1\/customer-sessions\/([^/]+)\//.exec(path);
+	const source = request.headers.get("origin");
+	if (
+		!match?.[1] ||
+		!z.uuidv4().safeParse(match[1]).success ||
+		!source ||
+		!origin.safeParse(source).success
+	)
+		return {};
+	const located = await repo.customerSessions.locate(match[1], source).catch(() => null);
+	if (!located) return {};
+	return { "access-control-allow-origin": source, vary: "Origin" };
+}
+
+export interface CustomerReadLimiters {
+	project: RateLimiter;
+	session: RateLimiter;
+	previewSession: RateLimiter;
+	previewProject: RateLimiter;
+}
+
+function checkLimit(limiter: RateLimiter, key: string) {
+	const result = limiter.check(key);
+	if (!result.allowed) throw new RateLimitExceeded(result);
 }
 
 interface Scope {
@@ -284,7 +320,7 @@ export function registerCustomerReads(
 	app: BillingElysia,
 	repo: BillingRepository,
 	resolver: ProjectInstanceContextResolver,
-	limiter: RateLimiter,
+	limiters: CustomerReadLimiters,
 	registry: ProviderRegistry,
 ) {
 	const plans = planReads(repo, registry);
@@ -322,6 +358,7 @@ export function registerCustomerReads(
 		{ request, params: { sessionId }, set }: Context,
 		accountOnly: boolean,
 		run: (p: ProjectInstanceContext, scope: Scope) => Promise<T>,
+		options?: { preview?: boolean },
 	) {
 		const source = request.headers.get("origin");
 		if (!source || !origin.safeParse(source).success) throw unauthorized();
@@ -346,7 +383,12 @@ export function registerCustomerReads(
 		const p = lookup.context;
 		const verify = () => repo.customerSessions.authorize(p, sessionId, source, token);
 		const scope = await verify();
-		limit(limiter, p);
+		if (options?.preview) {
+			checkLimit(limiters.previewSession, `${p.projectInstanceId}:${sessionId}`);
+			checkLimit(limiters.previewProject, p.projectInstanceId);
+		}
+		checkLimit(limiters.session, `${p.projectInstanceId}:${sessionId}`);
+		checkLimit(limiters.project, p.projectInstanceId);
 		if (accountOnly && scope.entityId !== undefined)
 			throw new BillingError("Account session required", "CUSTOMER_SESSION_SCOPE", 403);
 		const response = await run(p, scope).catch((error: unknown) => {
@@ -376,8 +418,11 @@ export function registerCustomerReads(
 	app.post(
 		`${browser}/plans/preview`,
 		(ctx) =>
-			read({ request: ctx.request, params: ctx.params, set: ctx.set }, true, (p, s) =>
-				plans.preview(p, s.billingAccountId, s.includePrivatePlans, ctx.body),
+			read(
+				{ request: ctx.request, params: ctx.params, set: ctx.set },
+				true,
+				(p, s) => plans.preview(p, s.billingAccountId, s.includePrivatePlans, ctx.body),
+				{ preview: true },
 			),
 		{
 			params,

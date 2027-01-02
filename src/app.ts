@@ -10,7 +10,11 @@ import { createCredentialAccessGate } from "./app/credential-access";
 import { registerCustomerErasureRoutes } from "./app/customer-erasure-routes";
 import { registerCustomerManagementRoutes } from "./app/customer-management-routes";
 import { registerCustomerRoutes } from "./app/customer-routes";
-import { registerCustomerReads, registerSessionManagement } from "./app/customer-session-routes";
+import {
+	customerSessionCorsHeaders,
+	registerCustomerReads,
+	registerSessionManagement,
+} from "./app/customer-session-routes";
 import { registerInsightsRoutes } from "./app/insights-routes";
 import { registerInvoiceRoutes } from "./app/invoice-routes";
 import { registerMeteringRoutes } from "./app/metering-routes";
@@ -349,12 +353,25 @@ export function createApp({
 		return undefined;
 	});
 
-	app.onError(({ request, error, set, code }) => {
+	app.onError(async (context) => {
+		const { request, error, set, code } = context;
 		finishObservedRequest(request, "failed");
 		const requestId = requestIds.get(request) ?? "";
 		const headers: Record<string, string> = {};
 		if (requestId !== "") {
 			headers["x-request-id"] = requestId;
+		}
+		const errorPath = routedPath(context);
+		const preHandlerCors =
+			errorPath.startsWith("/v1/customer-sessions/") &&
+			(isBodyTooLarge(error) ||
+				isBodyTooLarge((error as { cause?: unknown })?.cause) ||
+				code === "VALIDATION" ||
+				(typeof code === "string" && code === "PARSE"));
+		if (preHandlerCors) {
+			const cors = await customerSessionCorsHeaders(getRepository(), request, errorPath);
+			Object.assign(headers, cors);
+			Object.assign(set.headers, cors);
 		}
 
 		if (isBodyTooLarge(error) || isBodyTooLarge((error as { cause?: unknown })?.cause)) {
@@ -522,7 +539,21 @@ export function createApp({
 		app,
 		getRepository(),
 		contextResolver,
-		createMeteringLimiter(),
+		{
+			project: createMeteringLimiter(),
+			session: createFixedWindowRateLimiter({
+				windowMs: env.rateLimit.windowMs,
+				limit: Math.min(env.rateLimit.meteringLimit, env.rateLimit.verifyLimit),
+			}),
+			previewSession: createFixedWindowRateLimiter({
+				windowMs: env.rateLimit.windowMs,
+				limit: Math.max(1, Math.min(env.rateLimit.adminLimit, 20)),
+			}),
+			previewProject: createFixedWindowRateLimiter({
+				windowMs: env.rateLimit.windowMs,
+				limit: env.rateLimit.verifyLimit,
+			}),
+		},
 		providerRegistry,
 	);
 	const credentialAccessGate = createCredentialAccessGate(() => app.routes);

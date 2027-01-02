@@ -277,4 +277,83 @@ localDescribe("customer sessions", () => {
 			await ctx.sql`SELECT 1 FROM customer_session_rotations WHERE project_id=${p.projectInstanceId}`,
 		).toHaveLength(0);
 	});
+	it("handles absent or empty Access-Control-Request-Headers on preflight", async () => {
+		const s = await mint();
+		for (const headerValue of [null, ""]) {
+			for (const source of [origin, "https://other.test"]) {
+				const headers = new Headers({
+					origin: source,
+					"access-control-request-method": "GET",
+				});
+				if (headerValue !== null) headers.set("access-control-request-headers", headerValue);
+				const response = await fixture.app.handle(
+					new Request(`https://api.example.test${path(s)}/summary`, {
+						method: "OPTIONS",
+						headers,
+					}),
+				);
+				expect(response.status).toBe(source === origin ? 204 : 403);
+			}
+		}
+		const disallowed = await fixture.app.handle(
+			new Request(`https://api.example.test${path(s)}/summary`, {
+				method: "OPTIONS",
+				headers: {
+					origin,
+					"access-control-request-method": "GET",
+					"access-control-request-headers": "authorization, x-custom",
+				},
+			}),
+		);
+		expect(disallowed.status).toBe(403);
+	});
+	it("attaches CORS headers on 400 validation errors only for matching session and origin", async () => {
+		const s = await mint();
+		const matched = await read(s, "summary?billingAccountId=else");
+		expect(matched.status).toBe(400);
+		expect(matched.headers.get("access-control-allow-origin")).toBe(origin);
+		expect(matched.headers.get("vary")).toBe("Origin");
+
+		const mismatched = await read(
+			s,
+			"summary?billingAccountId=else",
+			undefined,
+			"https://else.test",
+		);
+		expect(mismatched.status).toBe(400);
+		expect(mismatched.headers.get("access-control-allow-origin")).toBeNull();
+	});
+	it("isolates per-session read budgets and enforces a tighter preview cap", async () => {
+		const first = await mint();
+		const second = await mint();
+		fixture = createIntegrationApp({
+			...ctx,
+			env: {
+				...ctx.env,
+				rateLimit: {
+					...ctx.env.rateLimit,
+					windowMs: 86_400_000,
+					meteringLimit: 100,
+					verifyLimit: 2,
+					adminLimit: 1,
+				},
+			},
+		});
+		expect((await read(first)).status).toBe(200);
+		expect((await read(first)).status).toBe(200);
+		const firstBlocked = await read(first);
+		expect(firstBlocked.status).toBe(429);
+		expect(firstBlocked.headers.get("access-control-allow-origin")).toBe(origin);
+		// Second session still has its own budget.
+		expect((await read(second)).status).toBe(200);
+
+		const third = await mint();
+		const firstPreview = await read(third, "plans/preview", { planKey: "plan", version: 1 });
+		expect(firstPreview.status).not.toBe(429);
+		const secondPreview = await read(third, "plans/preview", { planKey: "plan", version: 1 });
+		expect(secondPreview.status).toBe(429);
+		expect(secondPreview.headers.get("access-control-allow-origin")).toBe(origin);
+		// General reads on the same session remain available.
+		expect((await read(third)).status).toBe(200);
+	});
 });
