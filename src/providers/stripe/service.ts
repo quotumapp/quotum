@@ -76,6 +76,7 @@ import type {
 	StripeSkipReason,
 	StripeWebStoreProductRow,
 } from "../../db/repository";
+import type { BuyerStore } from "../../db/repository/buyer-billing";
 import {
 	IdentityConflictError,
 	isStripeIdentityConflictReason,
@@ -273,8 +274,7 @@ interface StripeBillingRepositoryDependency
 	readonly schedules?: ScheduleStore;
 	readonly planChanges?: ChangeStore;
 	readonly renewalChanges?: RenewalStore;
-	readonly buyerBilling?: import("../../db/repository/buyer-billing").BuyerStore;
-
+	readonly buyerBilling?: BuyerStore;
 	readonly planCheckouts?: CheckoutStore;
 	listStripeCatalog(): Promise<StripeCatalog>;
 
