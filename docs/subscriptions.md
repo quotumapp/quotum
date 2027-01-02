@@ -79,7 +79,9 @@ Use `/v1/billing-accounts/{billingAccountId}/self-service/invoices` as the base.
   the returned `nextCursor` as `cursor` with the same filter. Stop at null.
 - `GET /{invoiceId}` uses the local UUID. Display amounts in the indicated
   currency's minor units. Null means unavailable, including for historical
-  receipts. Totals include applicable adjustments. Show discounts, tax,
+  receipts. One-time Checkout and reconciled subscription receipts retain
+  their paid amount even when invoice lines and totals are unavailable.
+  Totals include applicable adjustments. Show discounts, tax,
   credits, refunds and amounts paid and remaining separately. A credit
   note can also represent a refund. Never recompute totals from the visible
   lines. Warn when `linesTruncated` is true.

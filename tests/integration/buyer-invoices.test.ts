@@ -297,6 +297,57 @@ localDescribe("manager invoice history", () => {
 		});
 		expect(calls).toBe(0);
 	});
+	it("preserves Checkout and subscription receipts without projecting their unrelated payload fields", async () => {
+		await enable();
+		const checkout = {
+			...template,
+			id: "cs_purchase",
+			object: "checkout.session",
+			status: "complete",
+			number: "wrong",
+			total: 99,
+		};
+		const subscription = {
+			...checkout,
+			id: "sub_verified",
+			object: "subscription",
+			status: "active",
+		};
+		const receipt = await seed("paid", "cs_purchase", checkout);
+		const verified = await seed("paid", "in_verified", subscription);
+		await seed("paid", "cs_other", { ...checkout, id: "cs_other", customer: "cus_other" });
+		await seed("paid", "in_wrong_mode", { ...subscription, livemode: false });
+		await seed("paid", "in_wrong_id", template);
+		await seed("paid", "in_wrong_status", { ...template, id: "in_wrong_status", status: "draft" });
+		const { items } = await ok(await send(root));
+		expect(items).toHaveLength(3);
+		expect(items.map((item: { id: string }) => item.id)).toContain(receipt);
+		for (const target of [receipt, verified]) {
+			const detail = await ok(await send(`${root}/${target}`));
+			expect(detail).toMatchObject({
+				status: "paid",
+				currency: "jpy",
+				amountPaidMinor: 1000,
+				number: null,
+				totalMinor: null,
+				lines: [],
+				canDownloadPdf: target === verified,
+			});
+			expect(JSON.stringify(detail)).not.toMatch(
+				/cs_purchase|sub_verified|wrong|Professional|stripe\.com/,
+			);
+		}
+		expect((await send(`${root}/${receipt}/pdf`, {})).status).toBe(409);
+		expect(calls).toBe(0);
+		Object.assign(f.stripe.client, {
+			async retrieveBuyerInvoice(external: string) {
+				expect(external).toBe("in_verified");
+				return { ...live, id: external };
+			},
+		});
+		expect(await ok(await send(`${root}/${verified}/pdf`, {}))).toEqual({ url: pdf });
+	});
+
 	it("never leaks a provider error, changed permission revision or concurrent invoice update", async () => {
 		await enable();
 		const path = `${root}/${id}/pdf`;
