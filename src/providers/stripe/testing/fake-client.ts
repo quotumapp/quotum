@@ -258,7 +258,12 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 			id: intent.id,
 			status: intent.status,
 			customer: intent.customerId,
-			payment_method: intent.paymentMethod,
+			metadata:
+				[...this.sessions.values()].find((session) => session.setupIntentId === intent.id)
+					?.metadata ?? {},
+			payment_method: intent.paymentMethod
+				? { ...intent.paymentMethod, customer: intent.customerId }
+				: null,
 		};
 	}
 
@@ -396,6 +401,8 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 		const metadata = (params.metadata ?? {}) as Record<string, string>;
 		const subscription: Record<string, unknown> = {
 			id,
+			livemode: this.config.connectedAccountLivemode ?? false,
+			default_payment_method: params.default_payment_method ?? null,
 			customer: params.customer,
 			status: (params.trial_period_days ?? 0) > 0 ? "trialing" : "active",
 			created: Math.floor(Date.now() / 1000),
@@ -432,6 +439,32 @@ export class FakeStripeBillingClient implements StripeBillingClientDependency {
 		return [...this.subscriptions.values()].filter(
 			(subscription) => subscription.customer === customerId,
 		);
+	}
+
+	async retrieveBillingCustomer(customerId: string) {
+		const method = await this.retrieveDefaultPaymentMethod(customerId);
+		const saved = [...this.setupIntents.values()].find(
+			(intent) => intent.customerId === customerId && intent.paymentMethod?.id === method,
+		);
+		return {
+			id: customerId,
+			livemode: this.config.connectedAccountLivemode ?? false,
+			invoice_settings: {
+				default_payment_method: method
+					? {
+							id: method,
+							customer: customerId,
+							type: "card",
+							card: saved?.paymentMethod?.card ?? {
+								brand: "visa",
+								last4: "4242",
+								exp_month: 12,
+								exp_year: 2031,
+							},
+						}
+					: null,
+			},
+		};
 	}
 
 	async retrieveDefaultPaymentMethod(customerId: string): Promise<string | null> {

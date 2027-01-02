@@ -1,5 +1,5 @@
 import { sql as drizzleSql } from "drizzle-orm";
-import { PersistenceConflictError } from "../../billing/errors";
+import { BillingError, PersistenceConflictError } from "../../billing/errors";
 import {
 	type ActivePaymentSetupSummary,
 	isResolvedPaymentSetupStatus,
@@ -13,6 +13,7 @@ import {
 } from "../../billing/payment-setup";
 import type { ProjectInstanceContext } from "../../projects/context";
 import { RepositoryModule } from "./base";
+import { billingOwner, buyerPermission, changedSetup, setupKeyConflict } from "./buyer-billing";
 import { ensureCustomer } from "./identities";
 import { executeOne, jsonb } from "./query";
 import { schedulePaymentSetupReconciliation } from "./store-events";
@@ -23,6 +24,9 @@ import { isUuid, requireNonBlank } from "./validation";
 const CLAIM_LEASE_SECONDS = 300;
 
 export interface PaymentSetupRow {
+	buyer_actor?: string | null;
+	buyer_key?: string | null;
+	buyer_review?: string | null;
 	id: string;
 	project_id: string;
 	customer_id: string;
@@ -65,6 +69,9 @@ export interface PaymentSetupRow {
 }
 
 export interface ReservePaymentSetupInput {
+	buyer?:
+		| { actor: string; key: string; review: string; permission: string; customerId: string }
+		| undefined;
 	billingAccountId: string;
 	previewToken: string;
 	providerAccountId: string | null;
@@ -106,7 +113,9 @@ export type PaymentSetupReservation =
 
 const columns = drizzleSql`
 	id, project_id, customer_id, billing_account_id, provider, provider_account_id,
-	provider_customer_id, preview_token, provider_idempotency_key, request_hash, currency, email,
+	buyer_actor, buyer_key, buyer_review,
+
+provider_customer_id, preview_token, provider_idempotency_key, request_hash, currency, email,
 	success_url, cancel_url, plan_key, plan_version_id::text AS plan_version_id, plan_quantities,
 	plan_status, plan_failure_code, plan_failure_message, external_subscription_id, plan_resolved_at,
 	status, external_session_id, session_url, external_setup_intent_id,
@@ -144,6 +153,38 @@ export class PaymentSetupRepository extends RepositoryModule {
 			const projectId = project.projectInstanceId;
 			// The upsert locks the customer row, serializing concurrent reservations for the account.
 			const customer = await ensureCustomer(tx, projectId, input.billingAccountId, input.email);
+			const buyer = input.buyer;
+			if (buyer) {
+				await tx.execute(drizzleSql`SELECT id FROM projects WHERE id=${projectId} FOR SHARE`);
+				const permission = await buyerPermission(tx, projectId, "payment_methods");
+				const owner = await billingOwner(
+					tx,
+					projectId,
+					input.billingAccountId,
+					input.providerAccountId,
+				);
+				if (
+					owner.id !== buyer.customerId ||
+					owner.external !== input.providerCustomerId ||
+					permission !== buyer.permission
+				)
+					changedSetup();
+				const repeated = await executeOne<PaymentSetupRow>(
+					tx,
+					drizzleSql`SELECT ${columns} FROM payment_setup_sessions
+    WHERE project_id=${projectId} AND customer_id=${customer.id} AND buyer_key=${buyer.key} FOR UPDATE`,
+				);
+				if (repeated) {
+					if (
+						repeated.buyer_actor !== buyer.actor ||
+						repeated.buyer_review !== buyer.review ||
+						repeated.request_hash !== input.requestHash
+					)
+						setupKeyConflict();
+					return reservationFor(repeated);
+				}
+			}
+
 			const existingForPreview = await executeOne<PaymentSetupRow>(
 				tx,
 				drizzleSql`
@@ -153,6 +194,7 @@ export class PaymentSetupRepository extends RepositoryModule {
 				`,
 			);
 			if (existingForPreview !== null) {
+				if (buyer || existingForPreview.buyer_actor) setupKeyConflict();
 				if (!isResolvedPaymentSetupStatus(existingForPreview.status))
 					await schedulePaymentSetupReconciliation(tx, projectId, {
 						setupId: existingForPreview.id,
@@ -167,6 +209,13 @@ export class PaymentSetupRepository extends RepositoryModule {
 				true,
 			);
 			if (active !== null) {
+				if (buyer || active.buyer_actor)
+					throw new BillingError(
+						"Another payment setup is pending",
+						"PAYMENT_SETUP_ALREADY_ACTIVE",
+						409,
+					);
+
 				if (active.request_hash !== input.requestHash || !isReusable(active)) {
 					throw paymentSetupConflict(activeSummary(active));
 				}
@@ -179,7 +228,7 @@ export class PaymentSetupRepository extends RepositoryModule {
 						project_id, customer_id, billing_account_id, provider, provider_account_id,
 						provider_customer_id, preview_token, provider_idempotency_key, request_hash,
 						currency, email, success_url, cancel_url, plan_key, plan_version_id,
-						plan_quantities, plan_status, status, expires_at
+						plan_quantities, plan_status, status, expires_at,buyer_actor,buyer_key,buyer_review
 					) VALUES (
 						${projectId}, ${customer.id}, ${input.billingAccountId}, 'stripe',
 						${input.providerAccountId}, ${input.providerCustomerId}, ${input.previewToken},
@@ -190,7 +239,7 @@ export class PaymentSetupRepository extends RepositoryModule {
 						${input.plan == null ? drizzleSql`NULL` : jsonb(input.plan.quantities)},
 						${input.plan == null ? null : "pending"},
 						'creating',
-						${input.expiresAt.toISOString()}
+						${input.expiresAt.toISOString()},${buyer?.actor ?? null},${buyer?.key ?? null},${buyer?.review ?? null}
 					)
 					RETURNING ${columns}
 				`,
@@ -593,7 +642,7 @@ export function paymentSetupSession(row: PaymentSetupRow): PaymentSetupSession {
 		currency: row.currency,
 		sessionId: row.external_session_id,
 		// The actionable link is reported only while the setup can still be finished.
-		url: isReusable(row) ? row.session_url : null,
+		url: !row.buyer_actor && isReusable(row) ? row.session_url : null,
 		expiresAt: isoOrNull(row.expires_at),
 		completedAt: isoOrNull(row.completed_at),
 		card:

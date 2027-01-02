@@ -35,7 +35,7 @@ const readPatterns = [
 	`admin/store-events(?:/${id})?`,
 	"admin/projection-jobs",
 	"admin/usage-events",
-	"admin/catalog(?:/(?:products|store-products|self-service|purchases|seat-changes|renewal-changes|plan-changes))?",
+	"admin/catalog(?:/(?:products|store-products|self-service|customer-billing|purchases|seat-changes|renewal-changes|plan-changes))?",
 	"admin/providers/capabilities",
 	`admin/billing-accounts/${account}/(?:profile|entities|billing-summary|billing-account|available-actions|controls|usage/(?:events|series)|promotion-redemptions|referrals|refunds|invoices(?:/${id})?)`,
 	`admin/promotions(?:/${account}(?:/(?:codes|code-batches|redemptions))?)?`,
@@ -108,7 +108,8 @@ export function merchantBillingRoute(
 		return { path, readOnly: false, capability: "catalog.author", action: null, sensitive: false };
 	if (
 		method === "POST" &&
-		(suffix === "admin/catalog/purchases" ||
+		(suffix === "admin/catalog/customer-billing" ||
+			suffix === "admin/catalog/purchases" ||
 			suffix === "admin/catalog/seat-changes" ||
 			suffix === "admin/catalog/renewal-changes" ||
 			suffix === "admin/catalog/plan-changes" ||

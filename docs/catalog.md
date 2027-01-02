@@ -62,6 +62,20 @@ for a minimal intent, and
 each kind in the canonical spelling: an unpriced default plan, a base plan with a `basePrice`, a plan
 priced only through its seats, an `unlimited_usage` add-on and a calendar-expiry top-up.
 
+## Customer billing permissions
+
+In **Plans → Customer billing**, a publisher can allow each account-wide
+action for the selected project environment. Production changes require
+step-up. These settings survive catalog revisions and start disabled.
+Your application must authorize a billing manager before every request.
+
+Use the operator-protected `GET /v1/admin/catalog/customer-billing` to
+list the settings. `POST` to the same path with `X-Billing-Actor` and
+`{"action":"payment_methods","enabled":true}` to allow
+[account card updates](subscriptions.md#update-the-account-card).
+The response lists the current settings. Disabling this action blocks new
+requests. Links already issued can still finish. Keep reconciliation running.
+
 ## Self-service checkout
 
 Checkout is off by default for each published base plan version. A merchant with

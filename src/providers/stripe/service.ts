@@ -76,6 +76,7 @@ import type {
 	StripeSkipReason,
 	StripeWebStoreProductRow,
 } from "../../db/repository";
+import type { BuyerStore } from "../../db/repository/buyer-billing";
 import {
 	IdentityConflictError,
 	isStripeIdentityConflictReason,
@@ -105,6 +106,7 @@ import type { SubscriptionReconciliationProvider } from "../../workers/subscript
 import { commercialPreviewProvider } from "../capabilities";
 import { requireNonBlank } from "../validation";
 import { assertAddOnMeterLimitsCombine, assertMeterLimitScopesAgree } from "./add-on-meter-limits";
+import { type MethodCommand, managePaymentMethod } from "./buyer-payment-methods";
 import { stripeCapabilities } from "./capabilities";
 import {
 	dateFromStripeSeconds,
@@ -134,6 +136,7 @@ import {
 	reconcilePaymentSetup,
 } from "./payment-setup";
 import { type ChangeCommand, planChange } from "./plan-changes";
+
 import { type CheckoutCommand, marker, planCheckout } from "./plan-checkouts";
 import { estimatePlanChange } from "./plan-estimate";
 import { type StripePromotionClient, syncPromotionStripeObject } from "./promotions";
@@ -180,6 +183,8 @@ export interface StripeBillingServiceConfig {
 export interface StripeBillingClientDependency
 	extends PaymentSetupClientDependency,
 		RefundClientDependency {
+	retrieveBillingCustomer?(customerId: string): Promise<unknown>;
+
 	findPlanCheckoutSessions?(customer: string, id: string, since: number): Promise<string[]>;
 	hasOpenInvoice?(customer: string): Promise<boolean>;
 	previewPlanInvoice?(params: Stripe.InvoiceCreatePreviewParams): Promise<Stripe.Invoice>;
@@ -269,6 +274,7 @@ interface StripeBillingRepositoryDependency
 	readonly schedules?: ScheduleStore;
 	readonly planChanges?: ChangeStore;
 	readonly renewalChanges?: RenewalStore;
+	readonly buyerBilling?: BuyerStore;
 	readonly planCheckouts?: CheckoutStore;
 	listStripeCatalog(): Promise<StripeCatalog>;
 
@@ -561,6 +567,29 @@ export class StripeBillingService
 			tax: (config.taxMode ?? "disabled") !== "disabled",
 		};
 	}
+	async paymentMethods(cmd: MethodCommand) {
+		const { repository, client } = this.dependencies;
+		if (!repository.buyerBilling)
+			throw new BillingError("Customer billing unavailable", "NOT_CONFIGURED", 503);
+		return managePaymentMethod(
+			{
+				store: repository.buyerBilling,
+				identity: this.providerAccountIdentity(),
+				parameters: (currency) =>
+					this.paymentSetupParameters(cmd.account, { kind: "setup_payment", currency }, null, {}),
+				customer: () => this.getOrCreateCustomer(cmd.account, null),
+				readCustomer: (id) => {
+					if (!client.retrieveBillingCustomer)
+						throw new BillingError("Payment method retrieval unavailable", "NOT_CONFIGURED", 503);
+					return client.retrieveBillingCustomer(id);
+				},
+				subscriptions: (id) => client.listCustomerSubscriptions(id),
+				setup: () => this.paymentSetupContext(),
+			},
+			cmd,
+		);
+	}
+
 	async planCheckout(cmd: CheckoutCommand) {
 		const { repository } = this.dependencies;
 		if (!repository.planCheckouts)

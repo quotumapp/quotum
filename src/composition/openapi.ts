@@ -354,8 +354,10 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 	if (
 		route.path.startsWith("/v1/billing-accounts/") &&
 		(route.path.includes("/plan-checkouts") ||
+			route.path.includes("/payment-methods") ||
 			route.path.includes("/seat-changes") ||
 			(route.path.includes("/billing-accounts/") && route.path.includes("/purchases")) ||
+			route.path.endsWith("/catalog/customer-billing") ||
 			route.path.endsWith("/catalog/purchases") ||
 			route.path.includes("/renewal-changes") ||
 			route.path.includes("/plan-changes")) &&
@@ -364,8 +366,10 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		headers.push(header("X-Billing-Actor", true, { type: "string", minLength: 1, maxLength: 200 }));
 	if (route.path.startsWith("/v1/") && mutation) {
 		const actor =
+			route.path.includes("/payment-methods") ||
 			route.path.includes("/seat-changes") ||
 			(route.path.includes("/billing-accounts/") && route.path.includes("/purchases")) ||
+			route.path.endsWith("/catalog/customer-billing") ||
 			route.path.endsWith("/catalog/purchases") ||
 			route.path.includes("/renewal-changes") ||
 			route.path.includes("/plan-changes") ||
@@ -391,7 +395,8 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		const stripeCheckout = route.path.endsWith("/providers/stripe/checkout-sessions");
 		const idempotent =
 			(route.path.startsWith("/v1/billing-accounts/") &&
-				(route.path.endsWith("/purchases") ||
+				(route.path.endsWith("/payment-methods") ||
+					route.path.endsWith("/purchases") ||
 					route.path.endsWith("/seat-changes") ||
 					route.path.endsWith("/renewal-changes") ||
 					route.path.endsWith("/plan-changes") ||

@@ -98,6 +98,18 @@ describe("FakeStripeBillingClient coverage", () => {
 		});
 		expect(client.defaultPaymentMethodWrites).toHaveLength(1);
 		expect(await client.retrieveDefaultPaymentMethod("cus_1")).toBe("pm_1");
+		expect(await client.retrieveBillingCustomer("cus_1")).toMatchObject({
+			id: "cus_1",
+			livemode: false,
+			invoice_settings: {
+				default_payment_method: {
+					customer: "cus_1",
+					id: "pm_1",
+					type: "card",
+					card: { last4: "4242" },
+				},
+			},
+		});
 		expect(await client.retrieveDefaultPaymentMethod("cus_other")).toBe("pm_fake_default");
 		const intentResult = await client.retrievePaymentIntent("pi_1");
 		expect(intentResult.latest_charge).toMatch(/^ch_fake_/);

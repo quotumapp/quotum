@@ -63,6 +63,10 @@ export class ProjectScopedBillingRepository {
 		private readonly project: ProjectInstanceContext,
 	) {}
 
+	get buyerBilling() {
+		return this.repository.buyerBilling.scope(this.project);
+	}
+
 	get planCheckouts() {
 		return this.repository.planCheckouts.scope(this.project);
 	}

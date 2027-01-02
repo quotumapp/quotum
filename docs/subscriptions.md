@@ -63,6 +63,43 @@ An eligible trial or a period-end change returns `no_charge` with zero due now.
 An `estimate` is advisory. Clear it when the selection changes. Refresh the list
 after `409 PLAN_NOT_AVAILABLE` or `404 BILLING_PLAN_NOT_FOUND`.
 
+## Update the account card
+
+[Enable card updates](catalog.md#customer-billing-permissions) for the
+Stripe environment. Keep the full project credential on the trusted server.
+Authorize the signed-in billing manager against the requested account on
+every call. Set `X-Billing-Actor` to their stable opaque ID. The browser
+customer session and a read-only project key cannot call these routes.
+
+Use `/v1/billing-accounts/{billingAccountId}/payment-methods` as the base.
+
+1. `GET` the base. Show the masked card or use `hasDefault` to distinguish
+   another payment method from no default. Show `overrides` by local plan
+   and subscription ID. `overrideCount` includes separate methods on Stripe
+   subscriptions without a local plan. Those subscriptions keep their methods.
+2. `POST /preview` with `{"currency":"usd"}`. Show the returned details
+   and explain that Stripe will collect a card for future charges. Saving
+   a card neither starts a plan nor pays or retries an invoice.
+3. After consent, `POST` to the base with the returned `currency` and
+   `reviewFingerprint`. Use a unique `Idempotency-Key` for the decision.
+   Confirm within ten minutes. A stale review requires a fresh preview.
+   Retry uncertain responses with the original body, actor and key.
+4. Save the returned `id`. Redirect only the initiating manager to the
+   Stripe `url` when present. Never log, cache or persist that link. The
+   return and cancel destinations come from the Stripe connection.
+5. `GET /current` finds that buyer's pending setup. `GET /{setupId}`
+   checks a receipt. Both omit the actionable URL. If `canResume` is true,
+   `POST /{setupId}/resume` with `{}` to continue. Only one setup may be
+   pending for the account on the connection. For `needs_attention`,
+   contact the operator instead of creating a second setup.
+
+A redirect or timer cannot confirm the update. The existing
+[setup worker](#saving-a-payment-method) verifies the provider result,
+applies the customer default and leaves subscription methods intact. Wait
+for `completed` and fetch the summary again. A verified `expired` setup
+releases its slot. Turning off access prevents new requests while existing
+Stripe links and reconciliation can still finish.
+
 ## Buy add-ons and credit packs
 
 [Enable each offer](catalog.md#purchase-permissions) and configure the

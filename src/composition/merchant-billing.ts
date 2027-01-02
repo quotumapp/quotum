@@ -2,6 +2,7 @@ import type { SQL } from "bun";
 import { z } from "zod";
 import * as queries from "../admin/query";
 import type { AdminBillingReader, AdminListResult } from "../admin/types";
+import { buyerPermissionBody } from "../app/buyer-billing-routes";
 import { previewSchema, publishSchema } from "../app/catalog-routes";
 import { executeCommercial, previewCommercial } from "../app/commercial-actions";
 import { checkBodySchema, operationLookupQuerySchema } from "../app/contracts/usage-api";
@@ -297,6 +298,14 @@ export function createMerchantBillingPort(
 					await repo.planChanges
 						.scope(project)
 						.permission(parse(planCheckoutPermission, command.body), actor),
+				);
+			case "catalog.customer-billing":
+				return ok(await repo.buyerBilling.scope(project).permissions());
+			case "catalog.customer-billing.set":
+				return ok(
+					await repo.buyerBilling
+						.scope(project)
+						.setPermission(parse(buyerPermissionBody, command.body), actor),
 				);
 			case "catalog.purchases":
 				return ok(await repo.planCheckouts.scope(project).purchasePermissions());

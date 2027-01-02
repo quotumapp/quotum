@@ -232,6 +232,7 @@ export interface PaymentSetupCreation {
 }
 
 export interface CreatePaymentSetupInput {
+	buyer?: ReservePaymentSetupInput["buyer"];
 	previewToken: string;
 	providerCustomerId: string;
 	providerIdempotencyKey: string;
@@ -264,6 +265,7 @@ export async function createPaymentSetup(
 	const now = context.now?.() ?? new Date();
 	const expiresAt = new Date(now.getTime() + PAYMENT_SETUP_LIFETIME_MS);
 	const reservation = await repository.reservePaymentSetup({
+		buyer: input.buyer,
 		billingAccountId: input.parameters.billingAccountId,
 		previewToken: input.previewToken,
 		providerAccountId: input.parameters.providerAccountId,
@@ -356,7 +358,7 @@ export async function paymentSetupPreviewFacts(
 ): Promise<{ reusesExistingSetup: boolean; setup: PaymentSetupRow | null }> {
 	const active = (await context.repository.findActivePaymentSetup?.(input)) ?? null;
 	if (active === null) return { reusesExistingSetup: false, setup: null };
-	const matches = active.request_hash === paymentSetupRequestHash(input);
+	const matches = !active.buyer_actor && active.request_hash === paymentSetupRequestHash(input);
 	if (checkConflict && !matches)
 		throw paymentSetupConflict({
 			setupId: active.id,
@@ -425,6 +427,14 @@ export async function applyPaymentSetupEvent(
 		if (claimed.status === "expired") {
 			// Expiry was confirmed against the provider, so no later event can revive this setup.
 			return { status: "ignored", reason: "payment_setup_already_expired" };
+		}
+		if (
+			claimed.buyer_actor &&
+			(input.event.stripeCustomerId !== claimed.provider_customer_id ||
+				(claimed.external_session_id !== null &&
+					claimed.external_session_id !== input.event.checkoutSessionId))
+		) {
+			return { status: "ignored", reason: "payment_setup_session_mismatch" };
 		}
 		if (input.event.action === "expired") {
 			if (claimed.status === "applying_default") {
@@ -563,6 +573,18 @@ async function resolveSucceededSetupIntent(
 			"STRIPE_PAYMENT_SETUP_INCOMPLETE",
 			502,
 		);
+	if (
+		setup.buyer_actor &&
+		(intent.id !== id ||
+			optionalRecord(intent.metadata)?.[PAYMENT_SETUP_METADATA_KEY] !== setup.id ||
+			optionalId(record.customer) !== setup.provider_customer_id)
+	) {
+		throw new BillingError(
+			"Stripe setup intent does not match this card update",
+			"STRIPE_PAYMENT_SETUP_MISMATCH",
+			409,
+		);
+	}
 	const type = optionalString(record.type);
 	if (type !== "card") {
 		throw new BillingError(
