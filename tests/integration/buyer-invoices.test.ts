@@ -238,7 +238,9 @@ localDescribe("manager invoice history", () => {
 			const res = await send(`${root}/${target}`);
 			if (status === "draft") expect(res.status).toBe(404);
 			else expect((await ok(res)).canDownloadPdf).toBe(false);
-			expect((await send(`${root}/${target}/pdf`, {})).status).toBe(status === "draft" ? 404 : 409);
+			expect((await send(`${root}/${target}/pdf`, {})).status).toBe(
+				status === "draft" ? 404 : status === "open" ? 403 : 409,
+			);
 		}
 		expect(calls).toBe(0);
 	});
@@ -374,6 +376,95 @@ localDescribe("manager invoice history", () => {
 			},
 		});
 		expect((await send(path, {})).status).toBe(409);
+	});
+
+	it("requires invoice history and a configured invoice mirror, and never restores payment permission implicitly", async () => {
+		const store = ctx.repository.buyerBilling.scope(integrationProjectContext());
+		const allow = { action: "invoice_payments", enabled: true } as const;
+		await expect(store.setPermission(allow, "publisher", true)).rejects.toThrow("history");
+		await enable();
+		await expect(store.setPermission(allow, "publisher", false)).rejects.toThrow("mirror");
+		await store.setPermission(allow, "publisher", true);
+		expect(await store.permissions(true)).toContainEqual({ ...allow, available: true });
+		await enable(false);
+		await enable();
+		expect(await store.permissions(true)).toContainEqual({
+			...allow,
+			available: true,
+			enabled: false,
+		});
+	});
+	it("verifies the live outstanding invoice on each explicit action, including unpaid PDFs", async () => {
+		const project = integrationProjectContext();
+		const store = ctx.repository.buyerBilling.scope(project);
+		f = createIntegrationApp({
+			...ctx,
+			env: { ...ctx.env, invoiceProjects: [project.projectInstanceId] },
+		});
+		await enable();
+		const open = {
+			...template,
+			status: "open",
+			collection_method: "send_invoice",
+			attempt_count: 0,
+			amount_due: 1000,
+			amount_paid: 100,
+			amount_remaining: 900,
+			hosted_invoice_url: "https://invoice.stripe.com/i/stale",
+			status_transitions: { finalized_at: 1760000000 },
+			payments: { has_more: false, data: [] },
+		};
+		const url = "https://invoice.stripe.com/i/fresh";
+		live = { ...open, invoice_pdf: pdf, hosted_invoice_url: url };
+		await ctx.sql`UPDATE billing_invoices SET amount_paid=100,status='open',raw_payload=${JSON.stringify(open)}::text::jsonb WHERE id=${id}`;
+		const path = `${root}/${id}`;
+		const pay = `${path}/payment-link`;
+		Object.assign(f.stripe.client, {
+			async retrieveBuyerInvoice() {
+				calls++;
+				return live;
+			},
+		});
+		expect((await send(pay, {})).status).toBe(403);
+		await store.setPermission({ action: "invoice_payments", enabled: true }, "publisher", true);
+		expect((await send(pay, {})).status).toBe(409);
+		expect((await send(`${path}/pdf`, {})).status).toBe(409);
+		expect(calls).toBe(0);
+		await ctx.sql`INSERT INTO buyer_invoice_payment_signals(project_id,invoice_id,provider_customer_id,sent)
+ SELECT project_id,${id},id,true FROM provider_customers WHERE external_customer_id=${customer}`;
+		expect((await send(pay, { amount: 1 })).status).toBe(400);
+		expect((await send(pay, {}, f.authHeaders())).status).toBe(400);
+		const detail = await ok(await send(path));
+		expect(detail).toMatchObject({ canPay: true, canDownloadPdf: true, amountRemainingMinor: 900 });
+		expect(JSON.stringify(detail)).not.toContain("stripe.com");
+		expect(await ok(await send(pay, {}))).toEqual({ url });
+		expect(await ok(await send(`${path}/pdf`, {}))).toEqual({ url: pdf });
+		expect(calls).toBe(3);
+		for (const change of [
+			{ amount_remaining: 899 },
+			{ amount_paid: 200 },
+			{ customer: "cus_wrong" },
+			{ status: "paid" },
+			{ livemode: false },
+			{ currency: "usd" },
+			{ hosted_invoice_url: null },
+			{ hosted_invoice_url: "https://invoice.stripe.com.evil.test/i/private" },
+			{ payments: { has_more: true, data: [] } },
+		]) {
+			live = { ...open, ...change };
+			expect((await send(pay, {})).status).toBe(409);
+			expect((await ok(await send(path))).canPay).toBe(false);
+		}
+		live = { ...open, hosted_invoice_url: url };
+		Object.assign(f.stripe.client, {
+			async retrieveBuyerInvoice() {
+				await store.setPermission({ action: "invoice_payments", enabled: false }, "publisher");
+				return live;
+			},
+		});
+		expect((await send(pay, {})).status).toBe(403);
+		expect((await send(`${path}/pdf`, {})).status).toBe(403);
+		expect((await ok(await send(path))).canDownloadPdf).toBe(false);
 	});
 
 	it("rechecks permission and refuses an invoice after concurrent unlink or revocation", async () => {

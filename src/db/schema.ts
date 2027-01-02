@@ -1880,6 +1880,29 @@ export const refundRequests = pgTable(
 	],
 );
 
+export const buyerInvoicePaymentSignals = pgTable(
+	"buyer_invoice_payment_signals",
+	{
+		projectId: uuid("project_id").notNull(),
+		invoiceId: uuid("invoice_id").notNull(),
+		providerCustomerId: uuid("provider_customer_id").notNull(),
+		sent: boolean("sent").notNull().default(false),
+		attempt: integer("attempt"),
+	},
+	(t) => [
+		primaryKey({ columns: [t.projectId, t.invoiceId, t.providerCustomerId] }),
+		foreignKey({
+			columns: [t.projectId, t.invoiceId],
+			foreignColumns: [billingInvoices.projectId, billingInvoices.id],
+		}).onDelete("cascade"),
+		foreignKey({
+			columns: [t.projectId, t.providerCustomerId],
+			foreignColumns: [providerCustomers.projectId, providerCustomers.id],
+		}).onDelete("cascade"),
+		check("buyer_invoice_payment_signals_attempt_check", sql`${t.attempt}>=0`),
+	],
+);
+
 export const buyerBillingPermissions = pgTable(
 	"buyer_billing_permissions",
 	{
@@ -1895,7 +1918,7 @@ export const buyerBillingPermissions = pgTable(
 	(t) => [
 		check(
 			"buyer_billing_permissions_action_check",
-			sql`${t.action} IN ('payment_methods','invoice_history')`,
+			sql`${t.action} IN ('payment_methods','invoice_history','invoice_payments')`,
 		),
 		check("buyer_billing_permissions_actor_check", sql`char_length(${t.actor}) BETWEEN 1 AND 200`),
 		index("buyer_billing_permission_history").on(t.projectId, t.action, t.id.desc()),

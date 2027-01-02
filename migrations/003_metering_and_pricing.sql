@@ -1946,11 +1946,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_refund_requests_provider_refund
 CREATE INDEX IF NOT EXISTS idx_billing_refund_requests_customer_created
 	ON refund_requests (project_id, customer_id, created_at DESC);
 
+-- Verified delivery and collection evidence only. A mirror refresh cannot infer delivery
+-- from an open invoice or failure from the fact that collection was attempted.
+CREATE TABLE IF NOT EXISTS buyer_invoice_payment_signals (
+	project_id UUID NOT NULL,
+	invoice_id UUID NOT NULL,
+	provider_customer_id UUID NOT NULL,
+	sent BOOLEAN NOT NULL DEFAULT false,
+	attempt INTEGER CHECK (attempt >= 0),
+	PRIMARY KEY (project_id, invoice_id, provider_customer_id),
+	FOREIGN KEY (project_id, invoice_id) REFERENCES billing_invoices(project_id, id) ON DELETE CASCADE,
+	FOREIGN KEY (project_id, provider_customer_id) REFERENCES provider_customers(project_id, id) ON DELETE CASCADE
+);
+
 -- Account-wide self-service capabilities. Each project instance opts in separately.
 CREATE TABLE IF NOT EXISTS buyer_billing_permissions (
 	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-	action TEXT NOT NULL CHECK (action IN ('payment_methods','invoice_history')),
+	action TEXT NOT NULL CHECK (action IN ('payment_methods','invoice_history','invoice_payments')),
 	enabled BOOLEAN NOT NULL,
 	actor TEXT NOT NULL CHECK (char_length(actor) BETWEEN 1 AND 200),
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now()

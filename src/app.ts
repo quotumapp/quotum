@@ -617,8 +617,9 @@ export function createApp({
 	});
 	registerPlanRoutes(app, getRepository(), providerRegistry);
 	registerPlanCheckoutRoutes(app, getRepository(), providerRegistry);
-	registerBuyerInvoiceRoutes(app, providerRegistry);
-	registerBuyerBillingRoutes(app, getRepository(), providerRegistry);
+	const invoiceProjects = invoicing?.enabled ?? env.invoiceProjects ?? [];
+	registerBuyerInvoiceRoutes(app, providerRegistry, invoiceProjects);
+	registerBuyerBillingRoutes(app, getRepository(), providerRegistry, invoiceProjects);
 	registerPurchaseRoutes(app, getRepository(), providerRegistry, billingMetrics);
 	registerRenewalChangeRoutes(app, getRepository(), providerRegistry, billingMetrics);
 	registerPlanChangeRoutes(app, getRepository(), providerRegistry, billingMetrics);

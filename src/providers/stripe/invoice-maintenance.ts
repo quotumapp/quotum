@@ -26,6 +26,7 @@ const signal = z.object({
 		object: z.object({
 			id: z.string(),
 			invoice: z.string().nullish(),
+			attempt_count: z.number().int().nonnegative().optional(),
 			customer: z.string().nullish(),
 		}),
 	}),
@@ -45,7 +46,7 @@ export async function observeInvoiceEvent(
 		data: { object },
 	} = parsed.data;
 	if (
-		!/^(invoice\.(created|paid|updated|payment_failed|finalized|voided|marked_uncollectible)|credit_note\.(created|updated|voided))$/.test(
+		!/^(invoice\.(created|paid|updated|payment_failed|payment_action_required|sent|finalized|voided|marked_uncollectible)|credit_note\.(created|updated|voided))$/.test(
 			type,
 		) ||
 		livemode !== (project.environment === "production")
@@ -67,6 +68,30 @@ export async function observeInvoiceEvent(
 		undefined,
 		type === "invoice.payment_failed",
 	);
+	if (
+		invoice.id === id &&
+		invoice.status === "open" &&
+		invoice.livemode === livemode &&
+		invoice.customer === object.customer
+	) {
+		const sent = type === "invoice.sent" && invoice.collection_method === "send_invoice";
+		const attempt =
+			(type === "invoice.payment_failed" || type === "invoice.payment_action_required") &&
+			invoice.collection_method === "charge_automatically" &&
+			object.attempt_count === invoice.attempt_count
+				? object.attempt_count
+				: null;
+		if (sent || attempt != null)
+			await service.repo.recordBuyerSignal(
+				pid,
+				owner.id,
+				object.customer,
+				config.accountIdentity ?? null,
+				id,
+				sent,
+				attempt ?? null,
+			);
+	}
 	if (type === "invoice.finalized")
 		await service.activateInvoice(project, stripe, invoice, config.accountIdentity);
 }

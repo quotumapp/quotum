@@ -312,6 +312,52 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		invoices.set("in_a", invoice("in_a"));
 		await service.sync(pid, { ...owner, external: "cus_a" }, stripe as unknown as Stripe, "in_a");
 	});
+	it("keeps verified delivery and current attempt evidence across refreshes and replay, scoped to the Stripe link", async () => {
+		const livemode = project.environment === "production";
+		const emit = (type: string, attempt_count = 0, mode = livemode) =>
+			observeInvoiceEvent(service, project, {
+				type,
+				livemode: mode,
+				data: { object: { id: "in_a", customer: "cus_a", attempt_count } },
+			});
+		const signals = async () =>
+			context.sql`SELECT sent,attempt FROM buyer_invoice_payment_signals WHERE project_id=${pid}`;
+		invoices.set("in_a", Object.assign(invoice("in_a"), { livemode }));
+		await emit("invoice.updated");
+		await emit("invoice.sent", 0, !livemode);
+		await emit("invoice.payment_failed");
+		expect(await signals()).toHaveLength(0);
+		await emit("invoice.sent");
+		await emit("invoice.sent");
+		await emit("invoice.updated");
+		expect([...(await signals())]).toEqual([{ sent: true, attempt: null }]);
+		invoices.set(
+			"in_a",
+			Object.assign(invoice("in_a"), {
+				livemode,
+				collection_method: "charge_automatically",
+				attempt_count: 2,
+			}),
+		);
+		await emit("invoice.payment_failed", 1);
+		expect([...(await signals())]).toEqual([{ sent: true, attempt: null }]);
+		await emit("invoice.payment_action_required", 2);
+		expect([...(await signals())]).toEqual([{ sent: true, attempt: 2 }]);
+		invoices.set(
+			"in_a",
+			Object.assign(invoice("in_a"), {
+				livemode,
+				collection_method: "charge_automatically",
+				attempt_count: 3,
+			}),
+		);
+		await emit("invoice.payment_failed", 3);
+		await emit("invoice.payment_action_required", 2);
+		expect([...(await signals())]).toEqual([{ sent: true, attempt: 3 }]);
+		await context.sql`DELETE FROM provider_customers WHERE project_id=${pid} AND provider='stripe' AND external_customer_id='cus_a'`;
+		expect(await signals()).toHaveLength(0);
+	});
+
 	it("keeps contacts separate and resolves customer defaults only for new documents", async () => {
 		const saved = { version: 1, preferences: { netTermsDays: 15, invoiceTemplateId: "live" } };
 		expect(await service.details(project, account)).toMatchObject({

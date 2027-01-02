@@ -7,12 +7,14 @@ import {
 	issuedStates,
 	type StoredBuyerInvoice,
 } from "../../db/repository/buyer-invoices";
+import { hostedInvoicePayment, paymentCandidate } from "./buyer-invoice-payment";
 import { stripeInvoiceView } from "./invoice-view";
 
-export type InvoiceCommand = { account: string } & (
+export type InvoiceRequest = { account: string } & (
 	| ({ kind: "list" } & Exclude<InvoiceSelection, { id: string }>)
-	| { kind: "get" | "pdf"; id: string }
+	| { kind: "get" | "pdf" | "pay"; id: string }
 );
+export type InvoiceCommand = InvoiceRequest & { mirror: boolean };
 const record = (v: unknown): v is Record<string, unknown> =>
 	!!v && typeof v === "object" && !Array.isArray(v);
 const minor = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) ? v : null);
@@ -95,6 +97,7 @@ function invoiceDetail(row: StoredBuyerInvoice) {
 				proration,
 			}),
 		),
+		canPay: false,
 		canDownloadPdf:
 			(row.status === "paid" || row.status === "void") &&
 			row.external.startsWith("in_") &&
@@ -121,8 +124,8 @@ const currentInvoice = z.object({
 	amount_paid: z.number().int().nonnegative(),
 	invoice_pdf: z.string().nullish(),
 });
-function pdfUrl(raw: string | null | undefined) {
-	if (!raw) unavailable();
+function verifiedPdf(raw: string | null | undefined) {
+	if (!raw) return null;
 	const url = URL.parse(raw);
 	if (
 		url?.protocol !== "https:" ||
@@ -132,7 +135,7 @@ function pdfUrl(raw: string | null | undefined) {
 		!["invoice.stripe.com", "pay.stripe.com"].includes(url.hostname) ||
 		!url.pathname.endsWith("/pdf")
 	)
-		unavailable();
+		return null;
 	return raw;
 }
 
@@ -141,7 +144,7 @@ export async function buyerInvoice(
 	store: BuyerStore,
 	identity: string | null,
 	cmd: InvoiceCommand,
-	fetchInvoice: (id: string) => Promise<unknown>,
+	fetchInvoice: (id: string, payments: boolean) => Promise<unknown>,
 ) {
 	const permission = await store.permission("invoice_history");
 	const owner = await store.owner(cmd.account, identity);
@@ -166,34 +169,40 @@ export async function buyerInvoice(
 	const [row] = await store.issued(owner, { id: cmd.id });
 	if (!row) invoiceNotFound();
 	const detail = invoiceDetail(row);
-	if (cmd.kind === "get") {
+	const outstanding = row.status === "open";
+	const requested = cmd.kind === "pay" || (cmd.kind === "pdf" && outstanding);
+	const payment =
+		cmd.mirror && (requested || outstanding) ? await store.paymentPermission() : undefined;
+	if (requested && !payment)
+		throw new BillingError("Invoice payments are disabled", "BUYER_BILLING_DISABLED", 403);
+	const candidate = !!payment && paymentCandidate(row);
+	if (cmd.kind === "get" && !candidate) {
 		await verify();
 		return detail;
 	}
-	// Stripe PDFs can include a hosted payment link. Never expose an outstanding invoice through this read.
-	if (!detail.canDownloadPdf) unavailable();
+	if (requested ? !candidate : cmd.kind === "pdf" && !detail.canDownloadPdf) unavailable();
+
+	// Never infer settlement from a redirect. Every action performs a fresh read without charging.
 	let result: unknown;
 	try {
-		result = await fetchInvoice(row.external);
+		result = await fetchInvoice(row.external, candidate);
 	} catch {
-		throw new BillingError(
-			"Stripe invoice could not be verified",
-			"INVOICE_PROVIDER_UNAVAILABLE",
-			503,
-		);
+		if (cmd.kind !== "get")
+			throw new BillingError(
+				"Stripe invoice could not be verified",
+				"INVOICE_PROVIDER_UNAVAILABLE",
+				503,
+			);
 	}
-	const parsed = currentInvoice.safeParse(result);
-	if (!parsed.success) unavailable();
-	const fresh = parsed.data;
-	if (
-		fresh.id !== row.external ||
-		fresh.customer !== owner.external ||
-		fresh.livemode !== store.livemode ||
-		fresh.currency !== row.currency ||
-		fresh.status !== row.status ||
-		fresh.amount_paid !== detail.amountPaidMinor
-	)
-		unavailable();
+	const fresh = currentInvoice.safeParse(result).data;
+	const matches =
+		fresh &&
+		fresh.id === row.external &&
+		fresh.customer === owner.external &&
+		fresh.livemode === store.livemode &&
+		fresh.currency === row.currency &&
+		fresh.status === row.status &&
+		fresh.amount_paid === detail.amountPaidMinor;
 	const [stored] = await store.issued(owner, { id: row.id });
 	if (
 		!stored ||
@@ -203,5 +212,14 @@ export async function buyerInvoice(
 	)
 		unavailable();
 	await verify();
-	return { url: pdfUrl(fresh.invoice_pdf) };
+	if (candidate && (await store.permission("invoice_payments")) !== payment) unavailable();
+	const url =
+		matches && candidate && paymentCandidate(stored) ? hostedInvoicePayment(stored, result) : null;
+	if (cmd.kind === "get")
+		return { ...detail, canPay: !!url, canDownloadPdf: !!url && !!verifiedPdf(fresh?.invoice_pdf) };
+	if (!matches || !fresh || (requested && !url)) unavailable();
+	if (cmd.kind === "pay") return { url };
+	const pdf = verifiedPdf(fresh.invoice_pdf);
+	if (!pdf) unavailable();
+	return { url: pdf };
 }

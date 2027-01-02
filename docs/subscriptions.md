@@ -96,6 +96,30 @@ Redirect the authorized manager immediately. Keep no-store and no-referrer
 headers and exclude URLs, responses and redirects from logging, analytics
 and caching. An already issued URL may remain usable after opt-out.
 
+## Pay an outstanding invoice
+
+Enable [invoice observation](invoicing.md) and [Invoice payments](catalog.md#customer-billing-permissions)
+after Invoice history. Use the same backend role, actor and invoice UUID.
+If the detail has `canPay: true`, show the remaining balance and a separate
+**Pay invoice** button. On click, send `POST /{invoiceId}/payment-link`
+under the self-service invoice base with `{}`. Keep `data.url` private and
+redirect to Stripe's hosted invoice page. Stripe presents the final balance
+and collects payment. Requesting this URL never charges the account.
+
+The invoice must be finalized, open and have a positive, verified remaining
+balance. A sent invoice requires verified `invoice.sent` evidence. For
+automatic collection the latest attempt must have a verified failure or
+authentication signal and a matching PaymentIntent that requires a payment
+method or action. A partial payment can leave an eligible balance. New
+subscription, plan and seat change invoices use their own flows. Ambiguous
+or processing payments and incomplete or stale information block the link.
+An unpaid PDF requires the same checks because it can contain a payment link.
+
+Use signed webhooks and invoice reconciliation to refresh the application.
+A redirect, a card update or a browser query parameter cannot demonstrate
+settlement or authorize access. Refresh status after returning from Stripe.
+A previous link may still work until Stripe invalidates it.
+
 ## Update the account card
 
 [Enable card updates](catalog.md#customer-billing-permissions) for the

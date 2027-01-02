@@ -245,7 +245,7 @@ export interface StripeBillingClientDependency
 	retrieveSubscriptionDiscounts?(
 		subscriptionId: string,
 	): Promise<Array<{ id: string; couponId: string | null }>>;
-	retrieveBuyerInvoice?(invoiceId: string): Promise<unknown>;
+	retrieveBuyerInvoice?(invoiceId: string, payments: boolean): Promise<unknown>;
 	retrieveInvoice?(invoiceId: string): Promise<unknown>;
 	findInvoicesByMetadata?(
 		metadata: Record<string, string>,
@@ -577,10 +577,10 @@ export class StripeBillingService
 			repository.buyerBilling,
 			this.providerAccountIdentity(),
 			cmd,
-			async (id) => {
+			async (id, payments) => {
 				if (!client.retrieveBuyerInvoice)
 					throw new BillingError("Invoice retrieval unavailable", "NOT_CONFIGURED", 503);
-				return client.retrieveBuyerInvoice(id);
+				return client.retrieveBuyerInvoice(id, payments);
 			},
 		);
 	}

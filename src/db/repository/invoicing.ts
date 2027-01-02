@@ -169,6 +169,27 @@ export class InvoiceRepository extends RepositoryModule {
 		);
 		if (!row) throw new Error("Invoice operation lease expired");
 	}
+	// Only called from the verified Stripe observer after retrieving the current document.
+	// Keep evidence on the live customer link. Replaying a signed event is idempotent.
+	async recordBuyerSignal(
+		project: string,
+		customer: string,
+		external: string,
+		identity: string | null,
+		invoice: string,
+		sent: boolean,
+		attempt: number | null,
+	) {
+		await this.database.execute(sql`INSERT INTO buyer_invoice_payment_signals(project_id,invoice_id,provider_customer_id,sent,attempt)
+ SELECT i.project_id,i.id,p.id,${sent},${attempt} FROM billing_invoices i
+ JOIN provider_customers p ON p.project_id=i.project_id AND p.customer_id=i.customer_id AND p.provider='stripe'
+ JOIN customers c ON c.project_id=i.project_id AND c.id=i.customer_id AND c.erased_at IS NULL
+ WHERE i.project_id=${project} AND i.customer_id=${customer} AND i.external_invoice_id=${invoice} AND i.status='open'
+ AND p.external_customer_id=${external} AND p.provider_account_id IS NOT DISTINCT FROM ${identity}
+ ON CONFLICT(project_id,invoice_id,provider_customer_id) DO UPDATE SET
+ sent=buyer_invoice_payment_signals.sent OR EXCLUDED.sent,
+ attempt=greatest(buyer_invoice_payment_signals.attempt,EXCLUDED.attempt)`);
+	}
 	async mirror(
 		project: string,
 		owner: InvoiceOwner,

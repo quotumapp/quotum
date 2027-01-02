@@ -118,6 +118,13 @@ describe("StripeBillingClient", () => {
 		});
 		expect(await client.retrieveBuyerInvoice("in_1")).toMatchObject({ id: "in_1" });
 		expect(calls).toEqual([["in_1", {}, { timeout: 5000, maxNetworkRetries: 0 }]]);
+
+		await client.retrieveBuyerInvoice("in_1", true);
+		expect(calls[1]).toEqual([
+			"in_1",
+			{ expand: ["payments.data.payment.payment_intent"] },
+			{ timeout: 5000, maxNetworkRetries: 0 },
+		]);
 	});
 
 	it("constructs a project invoice client and delivers with an explicit idempotency key", async () => {

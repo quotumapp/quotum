@@ -25,6 +25,13 @@ have null buyer fields. The new permission history starts empty.
 Verify `payment_methods` and `invoice_history` are off. Keep issued invoice
 rows, provider payloads, timestamps, credits and refunds intact. Compare
 invoice counts by account, status and currency before resuming writes.
+The same baseline adds `invoice_payments` and
+`buyer_invoice_payment_signals`. Start with payments off and no inferred
+signals for historical invoices. Update existing Stripe webhook destinations
+for `invoice.sent` and `invoice.payment_action_required` in addition to
+`invoice.payment_failed` and `invoice.paid`. Confirm the Stripe invoice
+mirror, invoice reads and PaymentIntent reads in sandbox before opting in.
+Changing a card and paying an invoice are separate provider actions.
 
 Stop writes and workers. Save and test a backup. Follow steps 1, 2 and 4 of
 the [fresh database procedure](#stored-job-provider-identity). Restore by
