@@ -5,11 +5,13 @@ import { reconcileProviderOperation } from "../../src/billing/provider-operation
 import { PlanGrantRepository } from "../../src/db/repository/plan-grants";
 import type { TransactionalQueryExecutor } from "../../src/db/repository/types";
 import type { RuntimeConnectionResolver } from "../../src/projects/connections";
+import { buyerInvoice } from "../../src/providers/stripe/buyer-invoices";
 import {
 	maintainInvoices,
 	observeInvoiceEvent,
 	recoverInvoice,
 } from "../../src/providers/stripe/invoice-maintenance";
+
 import { StripeInvoicing } from "../../src/providers/stripe/invoicing";
 import { testRequest } from "../helpers/openapi";
 import { createIntegrationApp } from "./helpers/app-fixture";
@@ -356,6 +358,98 @@ describeLocalPostgres(describe, describe.skip)("Stripe receivables", () => {
 		expect([...(await signals())]).toEqual([{ sent: true, attempt: 3 }]);
 		await context.sql`DELETE FROM provider_customers WHERE project_id=${pid} AND provider='stripe' AND external_customer_id='cus_a'`;
 		expect(await signals()).toHaveLength(0);
+	});
+
+	it("requires the verified automatic failure and stops offering payment during processing or after settlement", async () => {
+		const livemode = project.environment === "production";
+		const store = context.repository.buyerBilling.scope(project);
+		await store.setPermission({ action: "invoice_history", enabled: true }, "publisher", true);
+		await store.setPermission({ action: "invoice_payments", enabled: true }, "publisher", true);
+		const id = (await list()).items[0]?.id ?? "";
+		const hosted = "https://invoice.stripe.com/i/receipt";
+		const automatic = Object.assign(invoice("in_a"), {
+			livemode,
+			collection_method: "charge_automatically",
+			billing_reason: "subscription_cycle",
+			attempted: true,
+			attempt_count: 2,
+			hosted_invoice_url: hosted,
+			invoice_pdf: "https://invoice.stripe.com/i/receipt/pdf",
+		});
+		invoices.set("in_a", automatic);
+		const emit = (type: string) =>
+			observeInvoiceEvent(service, project, {
+				type,
+				livemode,
+				data: { object: { id: "in_a", customer: "cus_a", attempt_count: 2 } },
+			});
+		let status = "requires_payment_method";
+		const read = async (external: string, expand: boolean) => {
+			expect(external).toBe("in_a");
+			expect(expand).toBe(true);
+			return {
+				...automatic,
+				payments: {
+					has_more: false,
+					data: [
+						{
+							is_default: true,
+							invoice: "in_a",
+							currency: "usd",
+							livemode,
+							status: "open",
+							amount_requested: 1200,
+							payment: {
+								type: "payment_intent",
+								payment_intent: {
+									id: "pi_fixture",
+									object: "payment_intent",
+									customer: "cus_a",
+									currency: "usd",
+									livemode,
+									amount: 1200,
+									status,
+								},
+							},
+						},
+					],
+				},
+			};
+		};
+		const request = (kind: "get" | "pdf" | "pay") =>
+			buyerInvoice(store, "acct_ar", { account, kind, id, mirror: true }, read);
+		await emit("invoice.updated");
+		await expect(request("pay")).rejects.toMatchObject({ code: "INVOICE_LINK_UNAVAILABLE" });
+		await emit("invoice.payment_failed");
+		expect(await request("get")).toMatchObject({
+			canPay: true,
+			canDownloadPdf: true,
+			status: "open",
+		});
+		expect(await request("pay")).toEqual({ url: hosted });
+		status = "processing";
+		for (const action of ["pay", "pdf"] as const)
+			await expect(request(action)).rejects.toMatchObject({ code: "INVOICE_LINK_UNAVAILABLE" });
+		expect(await request("get")).toMatchObject({
+			canPay: false,
+			canDownloadPdf: false,
+			status: "open",
+		});
+		const paid = {
+			...automatic,
+			status: "paid",
+			amount_paid: 1200,
+			amount_remaining: 0,
+			status_transitions: { ...automatic.status_transitions, paid_at: 1700000300 },
+		};
+		invoices.set("in_a", paid);
+		await emit("invoice.paid");
+		expect(await request("get")).toMatchObject({
+			canPay: false,
+			status: "paid",
+			amountRemainingMinor: 0,
+		});
+		await expect(request("pay")).rejects.toMatchObject({ code: "INVOICE_LINK_UNAVAILABLE" });
 	});
 
 	it("keeps contacts separate and resolves customer defaults only for new documents", async () => {
