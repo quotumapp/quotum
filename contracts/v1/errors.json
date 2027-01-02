@@ -169,6 +169,7 @@
       "sources": [
         "src/db/repository/balance-adjustments.ts",
         "src/db/repository/billing-accounts.ts",
+        "src/db/repository/buyer-billing.ts",
         "src/db/repository/controls-enterprise.ts",
         "src/db/repository/customer-erasures.ts",
         "src/db/repository/customer-management.ts",
@@ -296,6 +297,18 @@
       "code": "BILLING_UNAVAILABLE",
       "sources": [
         "src/platform/app.ts"
+      ]
+    },
+    {
+      "code": "BUYER_BILLING_DISABLED",
+      "sources": [
+        "src/db/repository/buyer-billing.ts"
+      ]
+    },
+    {
+      "code": "BUYER_CUSTOMER_MISMATCH",
+      "sources": [
+        "src/db/repository/buyer-billing.ts"
       ]
     },
     {
@@ -793,6 +806,7 @@
         "src/db/repository.ts",
         "src/db/repository/apple-promotions.ts",
         "src/db/repository/balance-adjustments.ts",
+        "src/db/repository/buyer-billing.ts",
         "src/db/repository/commercial-actions.ts",
         "src/db/repository/customer-erasures.ts",
         "src/db/repository/paddle-checkouts.ts",
@@ -1458,6 +1472,18 @@
       ]
     },
     {
+      "code": "PAYMENT_METHOD_REVIEW_STALE",
+      "sources": [
+        "src/db/repository/buyer-billing.ts"
+      ]
+    },
+    {
+      "code": "PAYMENT_METHOD_UNAVAILABLE",
+      "sources": [
+        "src/providers/stripe/buyer-payment-methods.ts"
+      ]
+    },
+    {
       "code": "PAYMENT_NOT_REFUNDABLE",
       "sources": [
         "src/db/repository/refund-requests.ts",
@@ -1467,7 +1493,8 @@
     {
       "code": "PAYMENT_SETUP_ALREADY_ACTIVE",
       "sources": [
-        "src/billing/payment-setup.ts"
+        "src/billing/payment-setup.ts",
+        "src/db/repository/payment-setup.ts"
       ]
     },
     {

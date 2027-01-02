@@ -8,6 +8,7 @@ import {
 describe("integration catalog fixtures", () => {
 	it("uses public billing tables in dependency reset order", () => {
 		expect(publicBillingTableResetOrder).toEqual([
+			"buyer_billing_permissions",
 			"webhook_deliveries",
 			"domain_events",
 			"webhook_endpoints",

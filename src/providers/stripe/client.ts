@@ -243,13 +243,16 @@ export class StripeBillingClient {
 		return session as unknown as Record<string, unknown>;
 	}
 
-	async retrieveDefaultPaymentMethod(customerId: string): Promise<string | null> {
-		if (this.stripe.customers.retrieve === undefined) {
+	async retrieveBillingCustomer(customerId: string) {
+		if (!this.stripe.customers.retrieve)
 			throw new Error("Stripe customer retrieval is unavailable");
-		}
-		const customer = await this.stripe.customers.retrieve(customerId, {
+		return this.stripe.customers.retrieve(customerId, {
 			expand: ["invoice_settings.default_payment_method"],
 		});
+	}
+
+	async retrieveDefaultPaymentMethod(customerId: string): Promise<string | null> {
+		const customer = await this.retrieveBillingCustomer(customerId);
 		if ("deleted" in customer && customer.deleted) return null;
 		const paymentMethod = customer.invoice_settings.default_payment_method;
 		if (typeof paymentMethod === "string") return paymentMethod;

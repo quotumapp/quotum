@@ -232,6 +232,7 @@ export interface PaymentSetupCreation {
 }
 
 export interface CreatePaymentSetupInput {
+	buyer?: ReservePaymentSetupInput["buyer"];
 	previewToken: string;
 	providerCustomerId: string;
 	providerIdempotencyKey: string;
@@ -264,6 +265,7 @@ export async function createPaymentSetup(
 	const now = context.now?.() ?? new Date();
 	const expiresAt = new Date(now.getTime() + PAYMENT_SETUP_LIFETIME_MS);
 	const reservation = await repository.reservePaymentSetup({
+		buyer: input.buyer,
 		billingAccountId: input.parameters.billingAccountId,
 		previewToken: input.previewToken,
 		providerAccountId: input.parameters.providerAccountId,

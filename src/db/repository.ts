@@ -84,6 +84,8 @@ import {
 	runTransaction,
 	serializableTransactionRetrySqlStates,
 } from "./repository/base";
+import { BuyerBillingRepository } from "./repository/buyer-billing";
+
 import { CommercialActionRepository } from "./repository/commercial-actions";
 import { ControlsEnterpriseRepository } from "./repository/controls-enterprise";
 import { CoreBillingRepository } from "./repository/core";
@@ -265,6 +267,8 @@ export class BillingRepository {
 	private readonly apple: AppleBillingRepository;
 	private readonly autoTopupJobs: AutoTopupJobRepository;
 	private readonly commercialActions: CommercialActionRepository;
+	readonly buyerBilling: BuyerBillingRepository;
+
 	private readonly paymentSetups: PaymentSetupRepository;
 	private readonly google: GoogleBillingRepository;
 	private readonly insights: BillingInsightsRepository;
@@ -311,6 +315,8 @@ export class BillingRepository {
 		this.autoTopupJobs = new AutoTopupJobRepository(database);
 		this.schedules = new ScheduleRepository(database);
 		this.commercialActions = new CommercialActionRepository(database);
+		this.buyerBilling = new BuyerBillingRepository(database);
+
 		this.paymentSetups = new PaymentSetupRepository(database);
 		this.google = new GoogleBillingRepository(database);
 		this.insights = new BillingInsightsRepository(database);

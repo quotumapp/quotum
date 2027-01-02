@@ -14,6 +14,29 @@ later release without it leaves the baselines alone, so its migration job runs a
 existing database; its pull requests can still ask for other steps. From 1.0, schema changes
 arrive as incremental migrations and this procedure is no longer part of an upgrade.
 
+## Customer billing access
+
+**Upgrade requires backup and restore.** From v0.54.0, the
+`003_metering_and_pricing.sql` baseline adds `buyer_billing_permissions` and
+three nullable fields on `payment_setup_sessions` for the initiating buyer,
+operation key and reviewed terms. Keep all existing setups, their provider
+identities, expiry times and pending reconciliation tasks. Historical setups
+have null buyer fields. The new permission history starts empty.
+
+Stop writes and workers. Save and test a backup. Follow steps 1, 2 and 4 of
+the [fresh database procedure](#stored-job-provider-identity). Restore by
+column name and retain the new migration history. Preserve original OAuth
+clients, customers, provider links, receipts, grants and pending operations.
+Do not modify applied checksums. Verify account and setup counts, pending
+jobs, provider identity and disabled permissions before starting the matching
+API and workers. For older sources, also follow each intervening transition.
+
+Rehearse the switch and a restore of the original backup on a separate
+database. If validation fails before writes resume, point the previous
+builds at the untouched source or that verified restore. After writes or
+provider actions resume, reconcile those actions before any rollback. A
+database restore cannot undo a card change on Stripe.
+
 ## Self-service subscription management
 
 **Upgrade requires backup and restore.** The `003_metering_and_pricing.sql`

@@ -1946,6 +1946,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_refund_requests_provider_refund
 CREATE INDEX IF NOT EXISTS idx_billing_refund_requests_customer_created
 	ON refund_requests (project_id, customer_id, created_at DESC);
 
+-- Account-wide self-service capabilities. Each project instance opts in separately.
+CREATE TABLE IF NOT EXISTS buyer_billing_permissions (
+	id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+	action TEXT NOT NULL CHECK (action IN ('payment_methods')),
+	enabled BOOLEAN NOT NULL,
+	actor TEXT NOT NULL CHECK (char_length(actor) BETWEEN 1 AND 200),
+	created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS buyer_billing_permission_history
+	ON buyer_billing_permissions (project_id, action, id DESC);
+
 -- Hosted payment-method setup. A setup saves a method for later off-session charges. Without a plan
 -- it records no purchase, allocation, entitlement or invoice, and the only provider state it changes
 -- is which payment method the customer is charged by default. With a plan, completion starts that
@@ -2004,6 +2017,17 @@ CREATE TABLE IF NOT EXISTS payment_setup_sessions (
 	claimed_at TIMESTAMPTZ,
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+	-- Legacy commercial setups have no buyer. A buyer setup can never attach a plan.
+	buyer_actor TEXT COLLATE "C",
+	buyer_key TEXT COLLATE "C",
+	buyer_review TEXT,
+	CONSTRAINT payment_setup_buyer_check CHECK (
+		num_nonnulls(buyer_actor, buyer_key, buyer_review) = 0 OR
+		(num_nonnulls(buyer_actor, buyer_key, buyer_review) = 3 AND plan_key IS NULL
+		 AND char_length(buyer_actor) BETWEEN 1 AND 200 AND char_length(buyer_key) BETWEEN 1 AND 200
+		 AND char_length(buyer_review) = 64)
+	),
+
 	CONSTRAINT payment_setup_sessions_project_id_id_unique UNIQUE (project_id, id),
 	CONSTRAINT payment_setup_sessions_project_preview_unique UNIQUE (project_id, preview_token),
 	CONSTRAINT payment_setup_sessions_project_customer_fk
@@ -2079,6 +2103,10 @@ CREATE TABLE IF NOT EXISTS payment_setup_sessions (
 		status IS DISTINCT FROM 'completed' OR plan_status IS DISTINCT FROM 'pending'
 	)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS payment_setup_buyer_key
+	ON payment_setup_sessions (project_id, customer_id, buyer_key)
+	WHERE buyer_key IS NOT NULL;
 
 -- One unresolved setup per billing account and provider identity; completed and expired free the slot.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_billing_payment_setup_active

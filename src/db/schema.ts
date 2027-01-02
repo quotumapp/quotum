@@ -1880,6 +1880,25 @@ export const refundRequests = pgTable(
 	],
 );
 
+export const buyerBillingPermissions = pgTable(
+	"buyer_billing_permissions",
+	{
+		id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+		projectId: uuid("project_id")
+			.notNull()
+			.references(() => projects.id, { onDelete: "cascade" }),
+		action: text("action").notNull(),
+		enabled: boolean("enabled").notNull(),
+		actor: text("actor").notNull(),
+		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+	},
+	(t) => [
+		check("buyer_billing_permissions_action_check", sql`${t.action} IN ('payment_methods')`),
+		check("buyer_billing_permissions_actor_check", sql`char_length(${t.actor}) BETWEEN 1 AND 200`),
+		index("buyer_billing_permission_history").on(t.projectId, t.action, t.id.desc()),
+	],
+);
+
 /**
  * Hosted payment-method setup. The SQL baseline is authoritative; this mirrors it, including the
  * partial unique index that keeps one unresolved setup per billing account and provider identity.
@@ -1887,6 +1906,9 @@ export const refundRequests = pgTable(
 export const paymentSetupSessions = pgTable(
 	"payment_setup_sessions",
 	{
+		buyerActor: text("buyer_actor"),
+		buyerKey: text("buyer_key"),
+		buyerReview: text("buyer_review"),
 		id: uuid("id").primaryKey().default(sql`uuidv7()`),
 		projectId: uuid("project_id")
 			.notNull()
@@ -1931,6 +1953,16 @@ export const paymentSetupSessions = pgTable(
 		...timestampColumns(),
 	},
 	(table): PgTableExtraConfigValue[] => [
+		check(
+			"payment_setup_buyer_check",
+			sql`
+ num_nonnulls(${table.buyerActor},${table.buyerKey},${table.buyerReview}) = 0 OR
+ (num_nonnulls(${table.buyerActor},${table.buyerKey},${table.buyerReview}) = 3 AND ${table.planKey} IS NULL AND char_length(${table.buyerActor}) BETWEEN 1 AND 200 AND char_length(${table.buyerKey}) BETWEEN 1 AND 200 AND char_length(${table.buyerReview})=64)`,
+		),
+		uniqueIndex("payment_setup_buyer_key")
+			.on(table.projectId, table.customerId, table.buyerKey)
+			.where(sql`${table.buyerKey} IS NOT NULL`),
+
 		check("payment_setup_sessions_provider_check", sql`${table.provider} = 'stripe'`),
 		check(
 			"payment_setup_sessions_billing_account_id_check",

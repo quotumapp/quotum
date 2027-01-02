@@ -1266,6 +1266,34 @@ describe("merchant platform transactions", () => {
 		).toBe(403);
 	});
 
+	it("audits customer billing permissions independently in each environment", async () => {
+		const browser = new MerchantBrowser(f);
+		await browser.signup();
+		await onboard(browser);
+		const path = "/api/billing/admin/catalog/customer-billing",
+			action = "payment_methods";
+		const read = () => browser.json<unknown[]>(path, undefined, { headers: sandbox });
+		expect(await read()).toContainEqual({ action, enabled: false });
+		const options = { headers: sandbox, key: "enable-card-setup" };
+		for (let i = 0; i < 2; i++)
+			expect(
+				await browser.json<unknown[]>(path, { action, enabled: true }, options),
+			).toContainEqual({ action, enabled: true });
+		expect(await read()).toContainEqual({ action, enabled: true });
+		expect(
+			await f.sql`SELECT id FROM buyer_billing_permissions WHERE actor<>'' AND enabled`,
+		).toHaveLength(1);
+		expect(
+			(
+				await browser.request(
+					path,
+					{ action, enabled: true },
+					{ headers: { ...sandbox, "x-quotum-environment": "production" } },
+				)
+			).status,
+		).toBe(403);
+	});
+
 	it("publishes checkout permission for one sandbox version and requires production step-up", async () => {
 		const browser = new MerchantBrowser(f);
 		await browser.signup();
