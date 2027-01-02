@@ -372,15 +372,17 @@ export function normalizeStripeSubscription(
 		"Stripe subscription price id",
 	);
 	const trialEnd = optionalDateFromStripeSeconds(input.subscription.trial_end);
+	const currentPeriodStart = subscriptionStartsAt(input.subscription);
 	const selfService = typeof metadata.quotumPlanCheckoutId === "string";
+	const atTrialBoundary =
+		trialEnd !== null &&
+		(currentPeriodStart === null || currentPeriodStart.getTime() <= trialEnd.getTime());
 	const expiredTrial =
 		selfService &&
-		trialEnd &&
-		(status === "paused" ||
-			(status === "past_due" &&
-				subscriptionStartsAt(input.subscription)?.getTime() === trialEnd.getTime()));
+		trialEnd !== null &&
+		((status === "paused" && atTrialBoundary) ||
+			(status === "past_due" && currentPeriodStart?.getTime() === trialEnd.getTime()));
 	const expiresAt = expiredTrial ? trialEnd : subscriptionExpiresAt(input.subscription);
-	const currentPeriodStart = subscriptionStartsAt(input.subscription);
 	const subscriptionStatus =
 		selfService && status === "paused"
 			? "expired"

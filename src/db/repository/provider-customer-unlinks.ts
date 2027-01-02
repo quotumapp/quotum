@@ -178,7 +178,7 @@ async function unlinkBlockers(
 				FROM subscriptions s
 				WHERE s.project_id = ${projectId} AND s.customer_id = ${customer.id}
 					AND s.provider = 'stripe'
-					AND s.status IN ('active', 'grace_period', 'billing_retry')
+					AND (s.status IN ('active', 'grace_period', 'billing_retry') OR s.provider_status = 'paused')
 				UNION ALL
 				SELECT 7, 'plan_change', count(*)
 					+ (SELECT count(*) FROM renewal_changes WHERE project_id=${projectId} AND customer_id=${customer.id} AND status IN ('processing','requires_review'))

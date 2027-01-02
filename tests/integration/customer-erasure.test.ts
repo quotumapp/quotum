@@ -768,4 +768,39 @@ localDescribe("customer erasure", () => {
 		const [receipt] = await context.sql`SELECT request_hash FROM customer_erasures LIMIT 1`;
 		expect(receipt.request_hash).toBeNull();
 	});
+
+	it("blocks erasure on paused subscriptions and counts customer_sessions in preview", async () => {
+		const seeded = await seedAccount();
+		const sessionResponse = await testRequest(
+			seeded.app,
+			`/v1/billing-accounts/${canary}/customer-sessions`,
+			{
+				method: "POST",
+				headers: { ...seeded.authHeaders("acme"), "content-type": "application/json" },
+				body: JSON.stringify({ origin: "https://example.test" }),
+			},
+		);
+		expect(sessionResponse.status).toBe(200);
+		await context.sql`
+			INSERT INTO subscriptions (
+				project_id, customer_id, product_id, store_product_id, provider, channel,
+				external_subscription_id, external_product_id, status, provider_status, expires_at
+			)
+			SELECT sp.project_id, c.id, sp.product_id, sp.id, 'stripe', 'web', 'sub_paused_trial',
+				sp.external_product_id, 'expired', 'paused', now() - interval '1 day'
+			FROM store_products sp
+			JOIN products p ON p.id = sp.product_id
+			JOIN customers c ON c.project_id = sp.project_id AND c.billing_account_id = ${canary}
+			WHERE sp.project_id = ${projectId} AND sp.provider = 'stripe'
+				AND p.key = 'premium_monthly'
+			LIMIT 1
+		`;
+		const preview = await seeded.preview();
+		expect(preview.status).toBe(200);
+		const body = (await preview.json()).data;
+		expect(body.rows.customer_sessions).toBe(1);
+		expect(body.blockers).toContainEqual({ kind: "subscription", count: 1 });
+		const refused = await seeded.erase("erase-paused", { acknowledge: ["forfeit_paid_balances"] });
+		expect(refused.status).toBe(409);
+	});
 });

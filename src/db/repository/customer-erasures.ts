@@ -529,6 +529,7 @@ async function previewOf(
 				UNION ALL SELECT 'renewal_changes',count(*) FROM renewal_changes WHERE project_id=${projectId} AND customer_id=${customer.id}
 				UNION ALL SELECT 'plan_changes',count(*) FROM plan_changes WHERE project_id=${projectId} AND customer_id=${customer.id}
 				UNION ALL SELECT 'plan_checkouts', count(*) FROM plan_checkouts WHERE project_id=${projectId} AND customer_id=${customer.id}
+				UNION ALL SELECT 'customer_sessions', count(*) FROM customer_sessions WHERE project_id=${projectId} AND customer_id=${customer.id}
 				UNION ALL SELECT 'checkout_requests', count(*) FROM checkout_requests
 					WHERE project_id = ${projectId} AND customer_id = ${customer.id}
 				UNION ALL SELECT 'payment_setup_sessions', count(*) FROM payment_setup_sessions
@@ -574,8 +575,13 @@ async function erasureBlockers(
 				SELECT 1 AS position, 'subscription' AS kind, count(*) AS count
 				FROM subscriptions s
 				WHERE s.project_id = ${projectId} AND s.customer_id = ${customer.id}
-					AND s.status IN ('active', 'grace_period', 'billing_retry', 'cancelled')
-					AND (s.expires_at IS NULL OR s.expires_at > now())
+					AND (
+						s.provider_status = 'paused'
+						OR (
+							s.status IN ('active', 'grace_period', 'billing_retry', 'cancelled')
+							AND (s.expires_at IS NULL OR s.expires_at > now())
+						)
+					)
 				UNION ALL
 				SELECT 2, 'provider_operation', count(*)
 				FROM provider_operations o
