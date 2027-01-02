@@ -4,6 +4,7 @@ import { registerAdminRoutes } from "./app/admin-routes";
 import { registerAffiliateRoutes } from "./app/affiliate-routes";
 import { registerBalanceAdjustmentRoutes } from "./app/balance-adjustment-routes";
 import { registerBuyerBillingRoutes } from "./app/buyer-billing-routes";
+import { registerBuyerInvoiceRoutes } from "./app/buyer-invoice-routes";
 import { registerCapabilityRoutes } from "./app/capability-routes";
 import { registerCatalogRoutes } from "./app/catalog-routes";
 import { registerControlsRoutes } from "./app/controls-routes";
@@ -616,6 +617,7 @@ export function createApp({
 	});
 	registerPlanRoutes(app, getRepository(), providerRegistry);
 	registerPlanCheckoutRoutes(app, getRepository(), providerRegistry);
+	registerBuyerInvoiceRoutes(app, providerRegistry);
 	registerBuyerBillingRoutes(app, getRepository(), providerRegistry);
 	registerPurchaseRoutes(app, getRepository(), providerRegistry, billingMetrics);
 	registerRenewalChangeRoutes(app, getRepository(), providerRegistry, billingMetrics);

@@ -1893,7 +1893,10 @@ export const buyerBillingPermissions = pgTable(
 		createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 	},
 	(t) => [
-		check("buyer_billing_permissions_action_check", sql`${t.action} IN ('payment_methods')`),
+		check(
+			"buyer_billing_permissions_action_check",
+			sql`${t.action} IN ('payment_methods','invoice_history')`,
+		),
 		check("buyer_billing_permissions_actor_check", sql`char_length(${t.actor}) BETWEEN 1 AND 200`),
 		index("buyer_billing_permission_history").on(t.projectId, t.action, t.id.desc()),
 	],

@@ -787,7 +787,7 @@ the read inventory. Live consume, track, reserve, confirm and release calls are 
 The merchant console's [plan change permissions](catalog.md#self-service-plan-changes)
 and [customer billing controls](catalog.md#customer-billing-permissions)
 require publishing authority. MCP exposes no tool for toggling those permissions,
-approving a buyer's quote or obtaining a buyer's card setup link.
+approving a buyer's quote or obtaining a buyer's card setup link or invoice PDF.
 
 Sandbox-to-production promotion uses three read-only catalog helpers. `compare_catalogs` takes
 `projectKey` only and compares both environments. `validate_catalog` requires `catalog.author` and

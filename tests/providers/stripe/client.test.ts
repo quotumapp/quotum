@@ -104,6 +104,22 @@ describe("StripeBillingClient", () => {
 		expect(calls).toEqual([[params, { timeout: 5000, maxNetworkRetries: 0 }]]);
 	});
 
+	it("retrieves a current buyer invoice once with a bounded read and no payment or line writes", async () => {
+		const { stripe, client } = stripeFixture();
+		await expect(client.retrieveBuyerInvoice("in_1")).rejects.toThrow("unavailable");
+		const calls: unknown[] = [];
+		Object.assign(stripe, {
+			invoices: {
+				async retrieve(...args: unknown[]) {
+					calls.push(args);
+					return { id: "in_1" };
+				},
+			},
+		});
+		expect(await client.retrieveBuyerInvoice("in_1")).toMatchObject({ id: "in_1" });
+		expect(calls).toEqual([["in_1", {}, { timeout: 5000, maxNetworkRetries: 0 }]]);
+	});
+
 	it("constructs a project invoice client and delivers with an explicit idempotency key", async () => {
 		const sdk = invoiceClient(stripeEnv);
 		expect(sdk.invoices.createPreview).toBeFunction();

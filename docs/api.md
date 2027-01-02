@@ -140,6 +140,8 @@ that write nothing and call no provider, plus `POST .../usage/check`. Everything
   Stripe;
 - promotion code validation, the promotion redemption reads and `GET .../gifts`, because codes are
   bearer-like;
+- [billing manager invoices](subscriptions.md#inspect-issued-invoices),
+
 - [account card updates](subscriptions.md#update-the-account-card),
   [self-service checkout](subscriptions.md#self-service-plan-checkout),
   [add-on and pack purchases](subscriptions.md#buy-add-ons-and-credit-packs),

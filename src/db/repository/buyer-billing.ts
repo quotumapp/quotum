@@ -2,10 +2,11 @@ import { sql } from "drizzle-orm";
 import { BillingError } from "../../billing/errors";
 import type { ProjectInstanceContext } from "../../projects/context";
 import { RepositoryModule } from "./base";
+import { type InvoiceSelection, issuedInvoices } from "./buyer-invoices";
 import { executeOne, executeRows } from "./query";
 import type { QueryExecutor } from "./types";
 
-export const buyerActions = ["payment_methods"] as const;
+export const buyerActions = ["payment_methods", "invoice_history"] as const;
 export type BuyerAction = (typeof buyerActions)[number];
 export type BuyerStore = ReturnType<BuyerBillingRepository["scope"]>;
 
@@ -85,6 +86,8 @@ export class BuyerBillingRepository extends RepositoryModule {
 				}),
 			permission: (action: BuyerAction) => buyerPermission(db, pid, action),
 			owner: (account: string, identity: string | null) => billingOwner(db, pid, account, identity),
+			issued: (owner: { id: string; external: string | null }, selection: InvoiceSelection) =>
+				issuedInvoices(db, pid, owner, project.environment === "production", selection),
 			setup: async (
 				customerId: string,
 				selector: { id: string } | { key: string } | { current: true },

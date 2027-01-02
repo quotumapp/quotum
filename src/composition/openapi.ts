@@ -354,6 +354,7 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 	if (
 		route.path.startsWith("/v1/billing-accounts/") &&
 		(route.path.includes("/plan-checkouts") ||
+			route.path.includes("/self-service/invoices") ||
 			route.path.includes("/payment-methods") ||
 			route.path.includes("/seat-changes") ||
 			(route.path.includes("/billing-accounts/") && route.path.includes("/purchases")) ||
@@ -366,6 +367,7 @@ function headerParameters(route: DocumentedRoute): ParameterObject[] {
 		headers.push(header("X-Billing-Actor", true, { type: "string", minLength: 1, maxLength: 200 }));
 	if (route.path.startsWith("/v1/") && mutation) {
 		const actor =
+			route.path.includes("/self-service/invoices") ||
 			route.path.includes("/payment-methods") ||
 			route.path.includes("/seat-changes") ||
 			(route.path.includes("/billing-accounts/") && route.path.includes("/purchases")) ||
